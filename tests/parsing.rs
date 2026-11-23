@@ -4,7 +4,7 @@ use printpdf::{
     BlendMode, BuiltinFont, BuiltinOrExternalFontId, Color, ExtendedGraphicsState, Layer,
     LayerIntent, LayerSubtype, LineCapStyle, LineDashPattern, LineJoinStyle, Mm, Op, OverprintMode,
     PageAnnotId, PdfDocument, PdfPage, PdfParseOptions, PdfSaveOptions, Polygon, PolygonRing, Pt,
-    RenderingIntent, Rgb, SeperableBlendMode, TextItem,
+    RenderingIntent, Rgb, SeparableBlendMode, TextItem,
 };
 
 /// Test that layer creation, serialization, and parsing works correctly
@@ -110,7 +110,7 @@ fn test_extgstate_parsing() {
         .with_overprint_fill(true)
         .with_overprint_mode(OverprintMode::KeepUnderlying)
         .with_stroke_adjustment(true)
-        .with_blend_mode(BlendMode::Seperable(SeperableBlendMode::Multiply))
+        .with_blend_mode(BlendMode::Separable(SeparableBlendMode::Multiply))
         .with_current_stroke_alpha(0.5)
         .with_current_fill_alpha(0.7);
 
@@ -284,12 +284,12 @@ fn test_complex_document_parsing() {
     let gs1 = ExtendedGraphicsState::default()
         .with_line_width(1.5)
         .with_line_cap(LineCapStyle::Butt)
-        .with_blend_mode(BlendMode::Seperable(SeperableBlendMode::Normal));
+        .with_blend_mode(BlendMode::Separable(SeparableBlendMode::Normal));
 
     let gs2 = ExtendedGraphicsState::default()
         .with_line_width(2.5)
         .with_line_cap(LineCapStyle::Round)
-        .with_blend_mode(BlendMode::Seperable(SeperableBlendMode::Multiply))
+        .with_blend_mode(BlendMode::Separable(SeparableBlendMode::Multiply))
         .with_overprint_mode(OverprintMode::KeepUnderlying);
 
     let gs1_id = doc.add_graphics_state(gs1);

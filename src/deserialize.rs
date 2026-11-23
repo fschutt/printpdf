@@ -5000,25 +5000,25 @@ mod extgstate {
 
     /// Helper: Convert a name string into a BlendMode.
     fn parse_blend_mode(s: &str) -> BlendMode {
-        use crate::graphics::{BlendMode, NonSeperableBlendMode, SeperableBlendMode};
+        use crate::graphics::{BlendMode, NonSeparableBlendMode, SeparableBlendMode};
         match s {
-            "Normal" => BlendMode::Seperable(SeperableBlendMode::Normal),
-            "Multiply" => BlendMode::Seperable(SeperableBlendMode::Multiply),
-            "Screen" => BlendMode::Seperable(SeperableBlendMode::Screen),
-            "Overlay" => BlendMode::Seperable(SeperableBlendMode::Overlay),
-            "Darken" => BlendMode::Seperable(SeperableBlendMode::Darken),
-            "Lighten" => BlendMode::Seperable(SeperableBlendMode::Lighten),
-            "ColorDodge" => BlendMode::Seperable(SeperableBlendMode::ColorDodge),
-            "ColorBurn" => BlendMode::Seperable(SeperableBlendMode::ColorBurn),
-            "HardLight" => BlendMode::Seperable(SeperableBlendMode::HardLight),
-            "SoftLight" => BlendMode::Seperable(SeperableBlendMode::SoftLight),
-            "Difference" => BlendMode::Seperable(SeperableBlendMode::Difference),
-            "Exclusion" => BlendMode::Seperable(SeperableBlendMode::Exclusion),
-            "Hue" => BlendMode::NonSeperable(NonSeperableBlendMode::Hue),
-            "Saturation" => BlendMode::NonSeperable(NonSeperableBlendMode::Saturation),
-            "Color" => BlendMode::NonSeperable(NonSeperableBlendMode::Color),
-            "Luminosity" => BlendMode::NonSeperable(NonSeperableBlendMode::Luminosity),
-            _ => BlendMode::Seperable(SeperableBlendMode::Normal),
+            "Normal" => BlendMode::Separable(SeparableBlendMode::Normal),
+            "Multiply" => BlendMode::Separable(SeparableBlendMode::Multiply),
+            "Screen" => BlendMode::Separable(SeparableBlendMode::Screen),
+            "Overlay" => BlendMode::Separable(SeparableBlendMode::Overlay),
+            "Darken" => BlendMode::Separable(SeparableBlendMode::Darken),
+            "Lighten" => BlendMode::Separable(SeparableBlendMode::Lighten),
+            "ColorDodge" => BlendMode::Separable(SeparableBlendMode::ColorDodge),
+            "ColorBurn" => BlendMode::Separable(SeparableBlendMode::ColorBurn),
+            "HardLight" => BlendMode::Separable(SeparableBlendMode::HardLight),
+            "SoftLight" => BlendMode::Separable(SeparableBlendMode::SoftLight),
+            "Difference" => BlendMode::Separable(SeparableBlendMode::Difference),
+            "Exclusion" => BlendMode::Separable(SeparableBlendMode::Exclusion),
+            "Hue" => BlendMode::NonSeparable(NonSeparableBlendMode::Hue),
+            "Saturation" => BlendMode::NonSeparable(NonSeparableBlendMode::Saturation),
+            "Color" => BlendMode::NonSeparable(NonSeparableBlendMode::Color),
+            "Luminosity" => BlendMode::NonSeparable(NonSeparableBlendMode::Luminosity),
+            _ => BlendMode::Separable(SeparableBlendMode::Normal),
         }
     }
 }

@@ -1273,7 +1273,7 @@ impl Default for ExtendedGraphicsState {
             flatness_tolerance: 0.0,
             smoothness_tolerance: 0.0,
             stroke_adjustment: true,
-            blend_mode: BlendMode::Seperable(SeperableBlendMode::Normal),
+            blend_mode: BlendMode::Separable(SeparableBlendMode::Normal),
             soft_mask: None,
             current_stroke_alpha: 1.0, /* 1.0 = opaque, not transparent */
             current_fill_alpha: 1.0,
@@ -1594,87 +1594,88 @@ pub enum SpotFunction {
 ///
 /// Set it with [`ExtendedGraphicsState::with_blend_mode`]. The default is `Normal`, which covers
 /// what is below. Use the constructors such as [`BlendMode::multiply`] to build a value.
-/// Serialized to JSON as the kebab-case name of the inner mode, for example `"color-dodge"`.
+/// Serialized to JSON as the kebab-case name of the inner mode, for example `"color-dodge"`. The
+/// names of the two variants do not appear in the JSON.
 #[derive(Debug, PartialEq, Copy, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", untagged)]
 pub enum BlendMode {
     /// A mode that blends each color channel on its own.
-    Seperable(SeperableBlendMode),
+    Separable(SeparableBlendMode),
     /// A mode that works on hue, saturation and luminosity, so on all channels together.
-    NonSeperable(NonSeperableBlendMode),
+    NonSeparable(NonSeparableBlendMode),
 }
 
 impl BlendMode {
     /// `Normal`: the new color covers the old one.
     pub fn normal() -> BlendMode {
-        BlendMode::Seperable(SeperableBlendMode::Normal)
+        BlendMode::Separable(SeparableBlendMode::Normal)
     }
     /// `Multiply`: darkens, black stays black, white changes nothing.
     pub fn multiply() -> BlendMode {
-        BlendMode::Seperable(SeperableBlendMode::Multiply)
+        BlendMode::Separable(SeparableBlendMode::Multiply)
     }
     /// `Screen`: lightens, white stays white, black changes nothing.
     pub fn screen() -> BlendMode {
-        BlendMode::Seperable(SeperableBlendMode::Screen)
+        BlendMode::Separable(SeparableBlendMode::Screen)
     }
     /// `Overlay`: multiplies or screens depending on the old color.
     pub fn overlay() -> BlendMode {
-        BlendMode::Seperable(SeperableBlendMode::Overlay)
+        BlendMode::Separable(SeparableBlendMode::Overlay)
     }
     /// `Darken`: keeps the darker color of each channel.
     pub fn darken() -> BlendMode {
-        BlendMode::Seperable(SeperableBlendMode::Darken)
+        BlendMode::Separable(SeparableBlendMode::Darken)
     }
     /// `Lighten`: keeps the lighter color of each channel.
     pub fn lighten() -> BlendMode {
-        BlendMode::Seperable(SeperableBlendMode::Lighten)
+        BlendMode::Separable(SeparableBlendMode::Lighten)
     }
     /// `ColorDodge`: brightens the old color according to the new one.
     pub fn color_dodge() -> BlendMode {
-        BlendMode::Seperable(SeperableBlendMode::ColorDodge)
+        BlendMode::Separable(SeparableBlendMode::ColorDodge)
     }
     /// `ColorBurn`: darkens the old color according to the new one.
     pub fn color_burn() -> BlendMode {
-        BlendMode::Seperable(SeperableBlendMode::ColorBurn)
+        BlendMode::Separable(SeparableBlendMode::ColorBurn)
     }
     /// `HardLight`: multiplies or screens depending on the new color.
     pub fn hard_light() -> BlendMode {
-        BlendMode::Seperable(SeperableBlendMode::HardLight)
+        BlendMode::Separable(SeparableBlendMode::HardLight)
     }
     /// `SoftLight`: darkens or lightens softly depending on the new color.
     pub fn soft_light() -> BlendMode {
-        BlendMode::Seperable(SeperableBlendMode::SoftLight)
+        BlendMode::Separable(SeparableBlendMode::SoftLight)
     }
     /// `Difference`: the absolute difference of the colors.
     pub fn difference() -> BlendMode {
-        BlendMode::Seperable(SeperableBlendMode::Difference)
+        BlendMode::Separable(SeparableBlendMode::Difference)
     }
     /// `Exclusion`: like `Difference` with less contrast.
     pub fn exclusion() -> BlendMode {
-        BlendMode::Seperable(SeperableBlendMode::Exclusion)
+        BlendMode::Separable(SeparableBlendMode::Exclusion)
     }
     /// `Hue`: hue of the new color, saturation and luminosity of the old.
     pub fn hue() -> BlendMode {
-        BlendMode::NonSeperable(NonSeperableBlendMode::Hue)
+        BlendMode::NonSeparable(NonSeparableBlendMode::Hue)
     }
     /// `Saturation`: saturation of the new color, hue and luminosity of the old.
     pub fn saturation() -> BlendMode {
-        BlendMode::NonSeperable(NonSeperableBlendMode::Saturation)
+        BlendMode::NonSeparable(NonSeparableBlendMode::Saturation)
     }
     /// `Color`: hue and saturation of the new color, luminosity of the old.
     pub fn color() -> BlendMode {
-        BlendMode::NonSeperable(NonSeperableBlendMode::Color)
+        BlendMode::NonSeparable(NonSeparableBlendMode::Color)
     }
     /// `Luminosity`: luminosity of the new color, hue and saturation of the old.
     pub fn luminosity() -> BlendMode {
-        BlendMode::NonSeperable(NonSeperableBlendMode::Luminosity)
+        BlendMode::NonSeparable(NonSeparableBlendMode::Luminosity)
     }
     /// The PDF name of the mode, as written to the `BM` key.
     pub fn get_id(&self) -> &'static str {
-        use self::{BlendMode::*, NonSeperableBlendMode::*, SeperableBlendMode::*};
+        use self::{BlendMode::*, NonSeparableBlendMode::*, SeparableBlendMode::*};
 
         match self {
-            Seperable(s) => match s {
+            Separable(s) => match s {
                 Normal => "Normal",
                 Multiply => "Multiply",
                 Screen => "Screen",
@@ -1688,7 +1689,7 @@ impl BlendMode {
                 Difference => "Difference",
                 Exclusion => "Exclusion",
             },
-            NonSeperable(n) => match n {
+            NonSeparable(n) => match n {
                 Hue => "Hue",
                 Saturation => "Saturation",
                 Color => "Color",
@@ -1704,7 +1705,7 @@ impl BlendMode {
 /// both from 0.0 to 1.0 per channel.
 #[derive(Debug, PartialEq, Copy, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum SeperableBlendMode {
+pub enum SeparableBlendMode {
     /// The source replaces the backdrop: `s`. The default.
     Normal,
     /// Multiplies the colors: `b * s`. The result is never lighter than either color.
@@ -1737,7 +1738,7 @@ pub enum SeperableBlendMode {
 /// together (ISO 32000-1, 11.3.5.3).
 #[derive(Debug, PartialEq, Copy, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum NonSeperableBlendMode {
+pub enum NonSeparableBlendMode {
     /// Hue of the source, saturation and luminosity of the backdrop.
     Hue,
     /// Saturation of the source, hue and luminosity of the backdrop.
@@ -1747,6 +1748,14 @@ pub enum NonSeperableBlendMode {
     /// Luminosity of the source, hue and saturation of the backdrop.
     Luminosity,
 }
+
+/// Misspelled name of [`SeparableBlendMode`], kept so that existing code compiles.
+#[deprecated(note = "renamed to `SeparableBlendMode`")]
+pub type SeperableBlendMode = SeparableBlendMode;
+
+/// Misspelled name of [`NonSeparableBlendMode`], kept so that existing code compiles.
+#[deprecated(note = "renamed to `NonSeparableBlendMode`")]
+pub type NonSeperableBlendMode = NonSeparableBlendMode;
 
 /// What to preserve when a color cannot be reproduced exactly on the output device (ISO 32000-1,
 /// 8.6.5.8). It is the `RI` key and matters mostly for print.
