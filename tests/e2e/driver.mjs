@@ -2,7 +2,7 @@
 // Usage: node driver.mjs --root <dir-to-serve> --chrome <path-to-chrome> \
 //          --scenarios <scenarios.mjs> --out <artifact-dir>
 //
-// Serves <dir> on an ephemeral port, opens the page, records EVERY console
+// Serves <dir> on an ephemeral port, opens the page, records every console
 // message / pageerror / requestfailed, runs each scenario from the scenario
 // module ({name, run(page, ctx)}), captures a screenshot per scenario, and
 // exits nonzero if any scenario throws or any severe console error occurred.
@@ -50,8 +50,8 @@ const { server, url } = await serve(resolve(args.root));
 const browser = await puppeteer.launch({
   executablePath: args.chrome,
   headless: true,
-  // Generous protocol timeout: a busy wasm page (multi-MB SVG injection) can
-  // stall the renderer long enough for default CDP timeouts to fire.
+  // Long protocol timeout: a busy wasm page (multi-MB SVG injection) can block
+  // the renderer for longer than the default CDP timeouts allow.
   protocolTimeout: 180000,
   args: ['--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage'],
 });
@@ -80,8 +80,8 @@ try {
       failures++;
       console.log(`FAIL ${s.name}: ${e.message ?? e}`);
     }
-    // A hung renderer must show up as that scenario's failure, not kill the
-    // whole run before later scenarios and the console dump.
+    // A hung renderer must show up as the failure of that scenario and must not end
+    // the whole run before the later scenarios and the console dump.
     try {
       await page.screenshot({ path: join(out, `${s.name}.png`), fullPage: true });
     } catch (e) {

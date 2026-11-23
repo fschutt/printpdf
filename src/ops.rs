@@ -210,7 +210,7 @@ impl PdfPage {
         let mut current_font: Option<&ParsedFont> = None;
         let mut cur_font_size: f32 = 12.0;
         // Where the previously shown run *ended* horizontally (text space).
-        // Lets us tell an intra-word positioning move from a real word gap
+        // Tells an intra-word positioning move from a real word gap
         // when a document places every run with its own Tm.
         let mut pen_x: Option<f32> = None;
 
@@ -613,7 +613,7 @@ pub enum Op {
     /// `re` followed by the paint operator of the rectangle's `mode` (`f`, `S`, `B` or `W n`
     /// for fill, stroke, fill and stroke, clip). Without a mode nothing is painted.
     DrawRectangle {
-        /// The rectangle; its `mode` and `winding_order` decide how it is painted.
+        /// The rectangle; its `mode` and `winding_order` determine how it is painted.
         rectangle: Rect,
     },
     /// `m`, `l`, `c` for every ring, `h`, then the paint operator of the polygon's `mode`
@@ -657,7 +657,7 @@ pub enum Op {
         /// Vertical move, in text space units.
         ty: f32,
     },
-    /// `ri`: sets the rendering intent, which says how colors are converted when the output
+    /// `ri`: sets the rendering intent, which selects how colors are converted when the output
     /// device cannot show them exactly.
     SetRenderingIntent {
         /// The intent.

@@ -1,7 +1,7 @@
 //! Selection-box (hOCR-style) extraction tests against the deterministic mock
 //! fonts: every advance is a defined constant (space 250, A..J = 300+50i at
-//! 1000 upm), so box geometry is asserted as arithmetic — no reference
-//! renderer needed.
+//! 1000 upm), so box geometry is checked as arithmetic and no reference
+//! renderer is needed.
 
 #![cfg(feature = "text_layout")]
 
@@ -98,7 +98,7 @@ fn assert_ab_cj_geometry(boxes: &PageTextBoxes, size: f32, ctx: &str) {
     assert_close(w1.bbox[1], baseline - 0.8 * size, &format!("{ctx}: AB top"));
     assert_close(w1.bbox[3], baseline + 0.2 * size, &format!("{ctx}: AB bottom"));
 
-    // Glyph boxes: 2 per word, each exactly the defined advance wide.
+    // Glyph boxes: 2 per word, each as wide as the defined advance.
     assert_eq!(w1.glyphs.len(), 2, "{ctx}");
     assert_close(
         w1.glyphs[0].bbox[2] - w1.glyphs[0].bbox[0],
@@ -116,7 +116,7 @@ fn mock_ttf_boxes_match_defined_metrics() {
     assert_ab_cj_geometry(&boxes[0], 10.0, "ttf/direct");
 }
 
-/// The same geometry must survive save + parse: the parsed ops arrive as
+/// The same geometry must hold after save + parse: the parsed ops are
 /// GlyphIds (with the #280 CID→GID resolution applied for the CID-keyed CFF),
 /// and advances come from the re-parsed embedded font.
 #[test]
@@ -143,8 +143,8 @@ fn boxes_survive_roundtrip_ttf_and_cid_cff() {
 }
 
 /// Character spacing, word spacing and horizontal scaling must be folded into
-/// the pen advance (ISO 32000-1 §9.4.4) — these were historically dropped from
-/// all geometry.
+/// the pen advance (ISO 32000-1 §9.4.4). They used to be left out of all
+/// geometry.
 #[test]
 fn spacing_and_scaling_fold_into_geometry() {
     let mut doc = PdfDocument::new("spacing");
@@ -180,7 +180,7 @@ fn spacing_and_scaling_fold_into_geometry() {
     let line = &boxes[0].lines[0];
     assert_eq!(line.words.len(), 2);
 
-    // Word 1 "AB" width: each glyph is (adv·size + Tc)·Tz wide; the glyph BOX
+    // Word 1 "AB" width: each glyph is (adv·size + Tc)·Tz wide; the glyph box
     // is the scaled advance (Tc is pen movement, not ink).
     let w1 = &line.words[0];
     assert_close(w1.glyphs[0].bbox[2] - w1.glyphs[0].bbox[0], adv_em('A') * size * tz, "A glyph w");

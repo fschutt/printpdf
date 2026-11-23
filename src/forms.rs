@@ -2,7 +2,7 @@
 //!
 //! A PDF form is a tree of *fields* (a text box, a check box, a drop-down, ...) listed under
 //! the `/AcroForm` entry of the document catalog. Each field has a name, a value and one or
-//! more *widgets*: annotations that say on which page, and in which rectangle, the field is
+//! more *widgets*: annotations that give the page and the rectangle in which the field is
 //! drawn. A widget shows its field through an *appearance stream*, a small content stream stored
 //! with the widget. Viewers draw that stream, so a changed value is only visible if the
 //! appearance changes with it.
@@ -931,7 +931,7 @@ pub fn fill_form(
                     continue;
                 }
                 // A widget without an appearance (the viewer was to make
-                // one: /NeedAppearances) gets ours.
+                // one: /NeedAppearances) gets one generated here.
                 let ap = match normal_appearance(&doc, *widget_id) {
                     Some(ap) => ap,
                     None => {
@@ -1030,8 +1030,8 @@ fn set_value(doc: &mut Document, found: &FoundField, field: &mut FormField, valu
                 if let Ok(dict) = doc.get_object_mut(*widget_id).and_then(Object::as_dict_mut) {
                     dict.set("AS", Object::Name(state.into_bytes()));
                 }
-                // A check box drawn by the viewer from its own /AP keeps it;
-                // one without gets ours.
+                // A check box with an /AP of its own keeps it; one without gets
+                // a generated appearance.
                 if !has_own_appearance {
                     let ap = add_appearance(doc, field, &widget, &da);
                     set_normal_appearance(doc, *widget_id, ap, on);
@@ -1207,9 +1207,9 @@ fn own_resources(doc: &Document, page: ObjectId) -> Dictionary {
     Dictionary::new()
 }
 
-/// Appends `content` after the page's own content - the page's content
-/// wrapped in `q` / `Q`, so its graphics state does not leak into ours - and
-/// adds `xobjects` to the page's resources.
+/// Appends `content` after the page's own content and adds `xobjects` to the page's resources.
+/// The page's content is wrapped in `q` / `Q`, so its graphics state does not leak into
+/// `content`.
 fn append_page_content(
     doc: &mut Document,
     page: ObjectId,

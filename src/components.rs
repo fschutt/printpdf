@@ -42,7 +42,7 @@ fn data_field(
     }
 }
 
-// `render_fn` only sees the typed data model, not the image bytes (those are in
+// `render_fn` receives only the typed data model, not the image bytes (those are in
 // `XmlRenderOptions::images`), so it renders an empty `<div>`. The bridge draws the image.
 fn img_render_fn(
     _def: &ComponentDef,
@@ -137,7 +137,7 @@ pub fn dynamic_xml_component_def() -> ComponentDef {
     }
 }
 
-/// The `"printpdf"` component library, holding `img` and `component`.
+/// The `"printpdf"` component library with the components `img` and `component`.
 pub fn printpdf_component_library() -> ComponentLibrary {
     ComponentLibrary {
         name: AzString::from("printpdf"),

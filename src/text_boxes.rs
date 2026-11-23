@@ -1,7 +1,7 @@
 //! Text extraction with positions.
 //!
 //! [`PdfPage::extract_text`] returns only the text of a page. [`PdfPage::extract_text_boxes`]
-//! also says where every line, word and glyph sits, which is what a viewer needs for
+//! also gives the position of every line, word and glyph, which a viewer needs for
 //! hit-testing, selection rectangles and copy and paste: render the page with
 //! [`PdfPage::to_svg`] and draw these boxes over it. The result follows the hOCR hierarchy
 //! (`ocr_page`, `ocr_line`, `ocrx_word`) as serde JSON instead of HTML attributes.
@@ -92,7 +92,7 @@ pub struct PageTextBoxes {
 pub struct TextLine {
     /// Hull of all word boxes, `[x0, y0, x1, y1]` pt, top-left origin.
     pub bbox: BBox,
-    /// The line's baseline y (top-left-origin pt) — where the glyphs sit;
+    /// The line's baseline y (top-left-origin pt), the line the glyphs are placed on;
     /// `bbox` extends above (ascent) and below (descent) of this.
     pub baseline: f32,
     /// The words of the line, in content-stream order.
@@ -261,7 +261,7 @@ struct TextState {
     h_scale: f32,           // Tz, fraction (1.0 = 100%)
     rise: f32,              // Ts, pt
     leading: f32,           // TL, pt
-    /// Line matrix translation: where the current LINE starts (text space).
+    /// Line matrix translation: where the current line starts (text space).
     line_origin: (f32, f32),
     /// Full text matrix from SetTextMatrix, if any (composed on top of
     /// line_origin translation).
@@ -580,7 +580,7 @@ impl PdfPage {
                         adv_em: f32,
                         is_space: bool| {
             // ISO 32000-1 §9.4.4: word spacing applies to single-byte code 32
-            // only — for the simple-font path that is the space char; CID
+            // only. For the simple-font path that is the space char; CID
             // glyphs never get Tw here (2-byte codes).
             let adv_pt = (adv_em * st.font_size
                 + st.char_spacing

@@ -2,7 +2,7 @@ extern crate printpdf;
 use printpdf::*;
 use std::collections::BTreeMap;
 
-/// Comprehensive margin-collapsing tests covering all CSS 2.1 Section 8.3.1 cases
+/// Margin-collapsing tests for every case of CSS 2.1 Section 8.3.1
 fn main() {
     // Test 1: Empty block collapse through
     test_empty_block_collapse_through();

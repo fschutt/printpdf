@@ -227,7 +227,7 @@ interface ShowText {
     items: TextItem[];
 }
 
-// Raw positioned glyph (used by TextItem when text arrives as glyph ids,
+// Raw positioned glyph (used by TextItem when the text is given as glyph ids,
 // e.g. from parsing an existing PDF)
 interface Codepoint {
     // Glyph ID in the font

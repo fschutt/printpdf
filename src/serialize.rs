@@ -1,7 +1,7 @@
 //! Writing a [`PdfDocument`] as PDF bytes.
 //!
 //! A PDF file is a header, a list of numbered objects (dictionaries, arrays, streams, ...), a
-//! cross-reference table that says where each object starts, and a trailer that names the root
+//! cross-reference table that lists where each object starts, and a trailer that names the root
 //! object, the *catalog*. The pages hang off the catalog, and each page has a *content stream*:
 //! the drawing operators of the page. [`crate::deserialize`] describes the layout in more detail.
 //!
@@ -18,7 +18,7 @@
 //!   [`PdfSaveOptions::subset_fonts`]). The 14 standard fonts are written as plain Type1 fonts
 //!   with WinAnsi encoding.
 //! - Layers become optional content groups, bookmarks become the outline, and the conformance
-//!   level of the metadata decides whether an output intent with an ICC profile and an XMP
+//!   level of the metadata determines whether an output intent with an ICC profile and an XMP
 //!   metadata stream are added.
 //! - The trailer gets the document information and a random file identifier.
 //!
@@ -174,7 +174,7 @@ pub fn to_lopdf_doc(
 
     // Conformance levels that need an ICC profile get an output intent.
     if pdf.metadata.info.conformance.must_have_icc_profile() {
-        /// Default ICC profile, necessary if `PdfMetadata::must_have_icc_profile()` return true
+        /// Default ICC profile, necessary if `PdfMetadata::must_have_icc_profile()` returns true
         const ICC_PROFILE_ECI_V2: &[u8] = include_bytes!("./res/CoatedFOGRA39.icc");
         const ICC_PROFILE_LICENSE: &str = include_str!("./res/CoatedFOGRA39.icc.LICENSE.txt");
 
@@ -276,7 +276,7 @@ pub fn to_lopdf_doc(
 
     for internal_font in get_used_internal_fonts(&pdf.pages) {
         // An embedded font that has the same resource name (F1..F14 is common in parsed PDFs)
-        // wins over the standard font, or the page ops would point at the wrong font.
+        // takes precedence over the standard font, or the page ops would point at the wrong font.
         // `resolve_current_font` applies the same rule per op.
         if global_font_dict.has(internal_font.get_pdf_id().as_bytes()) {
             warnings.push(PdfWarnMsg::warning(
@@ -530,9 +530,9 @@ fn builtin_font_to_dict(font: &BuiltinFont) -> LoDictionary {
 /// A run of absolutely-positioned glyphs being coalesced into a single `Tm` +
 /// kerned `TJ` (see the merger in [`translate_operations`]). `pen` is where the
 /// viewer's pen will be after the ops emitted so far, relative to the run
-/// origin, in thousandths of an em — advanced by the same `/W` integers
-/// ([`get_scaled_glyph_width`]) the viewer applies, so emitted kerns reproduce
-/// the absolute glyph positions exactly.
+/// origin, in thousandths of an em. It advances by the same `/W` integers
+/// ([`get_scaled_glyph_width`]) the viewer applies, so the emitted kerns
+/// reproduce the absolute glyph positions.
 struct PendingGlyphRun {
     matrix: [f32; 6],
     font_res: String,
@@ -565,7 +565,7 @@ pub(crate) fn translate_operations(
 
     let mut current_font_resource: Option<String> = None;
     let mut current_font_size: f32 = 0.0;
-    // Text state that changes the viewer's pen arithmetic — the glyph-run
+    // Text state that changes the viewer's pen arithmetic. The glyph-run
     // merger below only runs at the PDF defaults (Tc 0, Tz 100).
     let mut current_char_spacing: f32 = 0.0;
     let mut current_horiz_scaling: f32 = 100.0;
@@ -612,9 +612,9 @@ pub(crate) fn translate_operations(
                     if !(m[0] == 1.0 && m[1] == 0.0 && m[2] == 0.0 && m[3] == 1.0) {
                         break 'merge false;
                     }
-                    // Hold the translation — the next ShowText decides whether
-                    // it extends the open run or anchors a new one. A held Tm
-                    // that nothing consumed is passed through on flush.
+                    // Hold the translation. The next ShowText extends the open run
+                    // or starts a new one. A held Tm that nothing consumed is passed
+                    // through on flush.
                     flush_pending_tm(&mut pending_tm, &mut content);
                     pending_tm = Some(m);
                     true
@@ -676,8 +676,8 @@ pub(crate) fn translate_operations(
                         }
                         None => {
                             // ShowText with no Tm in between continues at the
-                            // natural pen position — only safe if the text state
-                            // is still the run's.
+                            // natural pen position, which is only safe if the text
+                            // state is still the run's.
                             let compatible = glyph_run
                                 .as_ref()
                                 .is_some_and(|r| r.font_res == font_res && r.font_size == fs);
@@ -900,7 +900,7 @@ pub(crate) fn translate_operations(
                 use crate::matrix::CurTransMat;
                 let mut t = CurTransMat::Identity;
                 // `no_auto_scale`: parsed content already carries its placement
-                // in its own matrix ops — suppress the unit-square → pixel-size
+                // in its own matrix ops. Skip the unit-square to pixel-size
                 // convenience scale instead of forcing callers to cancel it.
                 let wh = if transform.no_auto_scale {
                     None
@@ -1027,12 +1027,12 @@ pub(crate) fn translate_operations(
 
 /// Resolve the font selected by the most recent `Tf` into either a built-in face or an
 /// embedded one. Every text-showing operator (`Tj`, `TJ`, `'`, `"`) needs this, because
-/// the two classes encode their strings completely differently.
+/// the two classes encode their strings differently.
 fn resolve_current_font<'a>(
     current_font_resource: &Option<String>,
     font_infos: &'a BTreeMap<FontId, RuntimeFontInfo>,
 ) -> (Option<BuiltinFont>, Option<&'a RuntimeFontInfo>) {
-    // The document's own fonts win: a parsed PDF often names embedded fonts F1..F14, and
+    // The document's own fonts come first: a parsed PDF often names embedded fonts F1..F14, and
     // treating those as standard fonts would WinAnsi-encode text that belongs to a Type0 font.
     // Standard-font naming applies only when no embedded font has the name (the parser uses the
     // same rule).
@@ -1130,9 +1130,9 @@ fn encode_win_ansi(text: &str) -> Vec<u8> {
 
 /// The single WinAnsi byte for `c`, or `None` if the encoding has no such character.
 fn win_ansi_byte(c: char) -> Option<u8> {
-    // WinAnsi agrees with ASCII in 0x20..=0x7E and with Latin-1 in 0xA0..=0xFF. It differs
+    // WinAnsi matches ASCII in 0x20..=0x7E and Latin-1 in 0xA0..=0xFF. It differs
     // only in 0x80..=0x9F, where Latin-1 has C1 control codes and WinAnsi has typographic
-    // punctuation — those are spelled out below.
+    // punctuation. The table below lists those.
     match c as u32 {
         cp @ 0x20..=0x7E => return Some(cp as u8),
         cp @ 0xA0..=0xFF => return Some(cp as u8),
@@ -1173,8 +1173,8 @@ fn win_ansi_byte(c: char) -> Option<u8> {
 
 /// Encode a run of text for whichever font is currently selected.
 ///
-/// The two font classes have completely different byte-level contracts, and getting them
-/// crossed is silent — the page still renders, it just renders the wrong thing:
+/// The two font classes have different byte-level contracts. Using the wrong one raises no
+/// error: the page still renders, but shows the wrong text:
 ///
 /// - **External fonts** are Identity-H CID fonts, so the string is a sequence of
 ///   big-endian `u16` glyph ids (renumbered when the font was subset).
@@ -1192,7 +1192,7 @@ fn encode_text_for_font(
                 remap_gid(Some(font_info), orig).to_be_bytes()
             })
             .collect();
-        // CID strings are always hex — a raw glyph id byte pair is not printable text.
+        // CID strings are always hex: a raw glyph id byte pair is not printable text.
         return LoString(bytes, Hexadecimal);
     }
 
@@ -1216,8 +1216,8 @@ pub(crate) struct RuntimeFontInfo {
     /// When the font is subset, maps each original glyph id -> the renumbered
     /// subset glyph id. The content stream must emit the subset ids so they line
     /// up with the renumbered font program, its `/W` widths and `/ToUnicode`
-    /// (all keyed by the new ids). `None` when the full font is embedded — then
-    /// the content keeps original gids (which match the un-renumbered font).
+    /// (all keyed by the new ids). `None` when the full font is embedded; the
+    /// content then keeps the original gids (which match the un-renumbered font).
     pub gid_remap: Option<BTreeMap<u16, u16>>,
 }
 
@@ -1238,7 +1238,7 @@ pub(crate) struct RuntimeSubsetInfo {
     /// name-keyed CFF embed).
     pub gid_remap: BTreeMap<u16, u16>,
     /// Whether the embedded font program was actually subset (renumbered). Controls
-    /// the `XXXXXX+` subset tag on /BaseFont and /FontName — a full embed must not
+    /// the `XXXXXX+` subset tag on /BaseFont and /FontName; a full embed must not
     /// carry one.
     pub was_subset: bool,
 }
@@ -1517,7 +1517,7 @@ fn rectangle_to_stream_ops(rectangle: &crate::Rect) -> Vec<LoOp> {
         ],
     ));
 
-    // Honor the rectangle's paint mode (as `polygon_to_stream_ops` does); `n` alone would paint
+    // Apply the rectangle's paint mode (as `polygon_to_stream_ops` does); `n` alone would paint
     // nothing.
     let winding = rectangle.winding_order.unwrap_or(WindingOrder::NonZero);
     match rectangle.mode {
@@ -1599,7 +1599,7 @@ pub(crate) fn prepare_fonts_for_serialization(
         let subset_info = create_full_font_runtime_info(font_id, pdf_font, &glyph_usage, warnings);
 
         // If the font was actually subset (renumbered), the content stream must
-        // emit the subset glyph ids — thread the remap into the text encoder.
+        // emit the subset glyph ids, so the remap is passed to the text encoder.
         if !subset_info.gid_remap.is_empty() {
             if let Some(fi) = font_infos.get_mut(font_id) {
                 fi.gid_remap = Some(subset_info.gid_remap.clone());
@@ -1612,7 +1612,7 @@ pub(crate) fn prepare_fonts_for_serialization(
     (font_infos, subset_infos)
 }
 
-/// Create subset info by actually subsetting the font (requires text_layout feature)
+/// Create subset info by subsetting the font (requires text_layout feature)
 #[cfg(feature = "text_layout")]
 fn create_subset_runtime_info(
     font_id: &FontId,
@@ -1628,7 +1628,7 @@ fn create_subset_runtime_info(
             if let Some(subset_font) = ParsedFont::from_bytes(&subset.bytes, 0, &mut font_warnings) {
 
                 // The original-to-new gid renumbering comes from `subset.glyph_mapping`, which
-                // mirrors the glyph order handed to allsorts (see `crate::font::subset_font`). It
+                // mirrors the glyph order passed to allsorts (see `crate::font::subset_font`). It
                 // must not be recovered from the subset font's cmap: shaper-produced glyphs have
                 // no usable char-to-gid entry (a ligature "fi" would resolve to the plain 'f'
                 // outline), and glyphs whose codepoint maps to a different default glyph would
@@ -1707,8 +1707,8 @@ fn create_full_font_runtime_info(
     // The font program embedded as /FontFile2 (or /FontFile3) *is* these bytes.
     // `ParsedFont::from_bytes` guarantees they're retained; a face that lost them
     // cannot be embedded, and writing a zero-length font stream produces a PDF that
-    // readers reject outright ("Cannot extract the embedded font"). Report it as an
-    // error and let the caller decide — never embed silently-empty font data.
+    // readers reject ("Cannot extract the embedded font"). Report it as an
+    // error and leave the handling to the caller; never embed empty font data.
     #[cfg(feature = "text_layout")]
     let font_bytes = pdf_font
         .parsed_font
@@ -1736,9 +1736,9 @@ fn create_full_font_runtime_info(
     let font_index = pdf_font.parsed_font.font_index as usize;
 
     // A collection (`ttcf`) is not a valid font program: repackage the selected face
-    // as a standalone sfnt. (The face keeps its glyph ids, so nothing downstream —
-    // codes, /W, ToUnicode — changes.) If extraction fails, embed the collection
-    // as-is and say so, rather than silently shipping bytes readers reject.
+    // as a standalone sfnt. (The face keeps its glyph ids, so the codes, /W and ToUnicode
+    // do not change.) If extraction fails, embed the collection as-is and warn about it,
+    // instead of writing bytes that readers reject without any hint.
     let font_bytes = if font_bytes.get(..4) == Some(b"ttcf".as_slice()) {
         match crate::font::extract_collection_face(&font_bytes, font_index) {
             Some(face) => face,
@@ -1807,7 +1807,7 @@ fn create_full_font_runtime_info(
         ascent: pdf_font.parsed_font.font_metrics.ascent as i64,
         descent: pdf_font.parsed_font.font_metrics.descent as i64,
         // No renumbering happened, but for CID-keyed CFF the content stream must
-        // still emit charset CIDs instead of gids — thread the full map through the
+        // still emit charset CIDs instead of gids, so the full map goes through the
         // same remap mechanism. Empty (= codes stay original gids) otherwise.
         gid_remap: gid_to_code.unwrap_or_default(),
         was_subset: false,
@@ -1883,7 +1883,7 @@ fn font_program_stream(
 ) -> LoStream {
     // ISO 32000 defines /Length as the encoded stream size and /Length1 as the
     // decoded TrueType program size. lopdf updates /Length when it applies
-    // /FlateDecode, so preserve the original size before handing it the stream.
+    // /FlateDecode, so write /Length1 with the original size before the stream is built.
     if requires_length1 {
         dictionary.set("Length1", Integer(program.len() as i64));
     }
@@ -1902,8 +1902,8 @@ fn add_subset_font_to_pdf(
         .unwrap_or(font_id.0.clone());
 
     // The `XXXXXX+` subset tag (ISO 32000-1, 9.6.4) marks a font program whose glyph
-    // complement was reduced. It must NOT appear on a full embed — and it must appear
-    // identically on /BaseFont (both levels) and the descriptor's /FontName, which are
+    // complement was reduced. It must not appear on a full embed. When it is present, it must
+    // be identical on /BaseFont (both levels) and the descriptor's /FontName, which are
     // required to match.
     let face_name = if subset_info.was_subset {
         format!("{}+{}", font_id.0.clone().get(0..6).unwrap_or(&font_id.0), font_name)
@@ -1912,28 +1912,28 @@ fn add_subset_font_to_pdf(
     };
 
     // The descendant subtype and the /FontFile key must describe what the embedded bytes are, so
-    // decide from the sfnt magic of the program being written, not from `ParsedFont::font_type`,
-    // which reports `TrueType` even for `OTTO` (CFF) faces.
+    // they are taken from the sfnt magic of the program being written, not from
+    // `ParsedFont::font_type`, which reports `TrueType` even for `OTTO` (CFF) faces.
     //
     // `font_tuple` is None when there is no font program to embed at all. A FontDescriptor
-    // with *no* /FontFile entry is a legal non-embedded font that readers substitute for;
-    // a /FontFile entry pointing at a zero-length stream is a corrupt font that they refuse
-    // ("Cannot extract the embedded font ..."). Never emit the latter —
+    // with no /FontFile entry is a legal non-embedded font that readers substitute for;
+    // a /FontFile entry pointing at a zero-length stream is a corrupt font that they reject
+    // ("Cannot extract the embedded font ..."). Never emit the latter;
     // `create_full_font_runtime_info` has already logged that as an error.
     let program = &subset_info.subset_font_bytes;
     let has_font_program = !program.is_empty();
 
     // For a CID-keyed CFF, embed the bare `CFF ` table instead of the whole sfnt:
     // it is the only wrapper under which every viewer family resolves our
-    // charset-CID codes the same way — see `font::extract_cid_keyed_cff` for the
-    // full story. The extracted bytes are the verbatim table the codes were
+    // charset-CID codes the same way (see `font::extract_cid_keyed_cff` for the
+    // details). The extracted bytes are the verbatim table the codes were
     // derived from, so program and codes stay consistent by construction.
     let bare_cid_keyed_cff = crate::font::extract_cid_keyed_cff(program, 0);
     let is_otto = program.starts_with(b"OTTO");
 
     let (sub_type, font_tuple) = if let Some(cff_table) = bare_cid_keyed_cff {
-        // A bare CFF font program goes in /FontFile3 as /Subtype /CIDFontType0C —
-        // for bare table bytes (unlike a whole sfnt), that name is the truthful one.
+        // A bare CFF font program goes in /FontFile3 as /Subtype /CIDFontType0C.
+        // For bare table bytes (unlike a whole sfnt), that is the correct name.
         let font_tuple = has_font_program.then(|| {
             let font_stream = font_program_stream(
                 LoDictionary::from_iter(vec![("Subtype", Name("CIDFontType0C".into()))]),
@@ -1948,7 +1948,7 @@ fn add_subset_font_to_pdf(
     } else if is_otto {
         // A whole OTTO sfnt (name-keyed CFF outlines: codes are glyph ids in every
         // viewer) goes in /FontFile3 as /Subtype /OpenType (PDF 1.6+).
-        // /CIDFontType0C would be a lie: that name means a *bare* CFF table, not an sfnt.
+        // /CIDFontType0C would be wrong here: that name means a bare CFF table, not an sfnt.
         let font_tuple = has_font_program.then(|| {
             let font_stream = font_program_stream(
                 LoDictionary::from_iter(vec![("Subtype", Name("OpenType".into()))]),
@@ -1987,7 +1987,7 @@ fn add_subset_font_to_pdf(
 
     // CapHeight: prefer the real OS/2 sCapHeight (font units, scaled to 1000/em).
     // Fall back to the scaled ascent when the font doesn't expose sCapHeight (or when
-    // text_layout is disabled and metrics are unavailable) — still far better than 0.
+    // text_layout is disabled and metrics are unavailable); that is a better guess than 0.
     #[cfg(feature = "text_layout")]
     let cap_height = subset_info
         .original_font
@@ -1999,12 +1999,12 @@ fn add_subset_font_to_pdf(
     let cap_height = ascent_scaled;
 
     // ItalicAngle, Flags and StemV come from the font's tables: readers use them to synthesise
-    // or substitute a face, and a bold italic that claims to be upright and regular is
+    // or substitute a face, and a bold italic that is described as upright and regular is
     // substituted badly.
     let m = &subset_info.original_font.pdf_font_metrics;
 
-    // ItalicAngle is the slant in degrees, counter-clockwise from vertical — so an italic
-    // face is *negative*. hhea gives the caret slope as a rise/run vector.
+    // ItalicAngle is the slant in degrees, counter-clockwise from vertical, so an italic
+    // face is negative. hhea gives the caret slope as a rise/run vector.
     let italic_angle = if m.caret_slope_rise == 0 {
         0
     } else {
@@ -2013,8 +2013,8 @@ fn add_subset_font_to_pdf(
 
     // FontDescriptor /Flags (PDF 32000-1 Table 123).
     //
-    // Italic is decided from the caret slope alone. `pdf_font_metrics.font_flags` is
-    // head.*flags*, NOT head.macStyle — its bit 1 means "left sidebearing point at x=0",
+    // Italic is taken from the caret slope alone. `pdf_font_metrics.font_flags` is
+    // head.flags, not head.macStyle; its bit 1 means "left sidebearing point at x=0",
     // which most fonts set, so testing it flags every font as italic.
     const FLAG_NONSYMBOLIC: i64 = 1 << 5; // uses the standard Latin character set
     const FLAG_ITALIC: i64 = 1 << 6;
@@ -2088,10 +2088,10 @@ fn add_subset_font_to_pdf(
                 .into_iter()
                 .chain(
                     // Identity is the spec default, but only CIDFontType2 may carry
-                    // the key at all — writing it explicitly costs nothing and keeps
-                    // strict validators quiet. CIDFontType0 resolves CIDs through the
+                    // the key at all. Writing it explicitly costs nothing and keeps
+                    // strict validators from warning. CIDFontType0 resolves CIDs through the
                     // CFF charset instead (which is why the codes we emit are charset
-                    // CIDs for CID-keyed faces — see RuntimeSubsetInfo::gid_remap).
+                    // CIDs for CID-keyed faces; see RuntimeSubsetInfo::gid_remap).
                     (sub_type == "CIDFontType2")
                         .then(|| ("CIDToGIDMap", Name("Identity".into()))),
                 ),
@@ -2278,7 +2278,7 @@ mod tests {
         ops.iter().map(|o| o.operator.clone()).collect()
     }
 
-    // `rectangle_to_stream_ops` must honor `rectangle.mode` (emit S/f/B/B*), not always `n`,
+    // `rectangle_to_stream_ops` must apply `rectangle.mode` (emit S/f/B/B*), not always `n`,
     // which would make the rectangle invisible.
     #[test]
     fn rectangle_honors_paint_mode() {
@@ -2320,7 +2320,7 @@ mod win_ansi_tests {
 
     #[test]
     fn accented_names_become_single_winansi_bytes() {
-        // These are the bytes any WinAnsi reader expects — NOT the UTF-8 bytes.
+        // These are the bytes any WinAnsi reader expects, not the UTF-8 bytes.
         assert_eq!(encode("é"), vec![0xE9]);
         assert_eq!(encode("ü"), vec![0xFC]);
         assert_eq!(encode("ñ"), vec![0xF1]);

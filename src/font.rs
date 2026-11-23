@@ -189,7 +189,7 @@ mod parsed_font {
         /// Adopts a face that azul-layout already parsed, for example one from the HTML layout
         /// font cache.
         ///
-        /// Faces from the cache already carry their source bytes. A face that arrives without
+        /// Faces from the cache already carry their source bytes. A face without
         /// them is kept as it is: [`ParsedFont::has_source_bytes`] returns `false` and saving
         /// reports an error instead of embedding an empty font program.
         pub fn from_azul(inner: AzulParsedFont) -> Self {
@@ -256,7 +256,7 @@ mod parsed_font {
             // produce its bytes cannot be embedded.
             //
             // The retained source bytes are written verbatim. Rebuilding them with
-            // `to_bytes(None)` walks a fixed TrueType table list, which fails for CFF faces
+            // `to_bytes(None)` uses a fixed TrueType table list, which fails for CFF faces
             // and for the subset fonts printpdf writes itself, so it is only the fallback.
             let encoded = match self.source_bytes() {
                 Some(b) => base64::prelude::BASE64_STANDARD.encode(b.as_slice()),
@@ -320,7 +320,7 @@ pub struct ParsedFont {
     pub units_per_em: u16,
     /// Ascent and descent in font units.
     pub font_metrics: FontMetrics,
-    /// Whether the outlines are TrueType (`glyf`) or CFF; decides how the font is embedded.
+    /// Whether the outlines are TrueType (`glyf`) or CFF; this determines how the font is embedded.
     pub font_type: FontType,
     /// Bounding box and slope metrics for the PDF font descriptor.
     pub pdf_font_metrics: PdfFontMetricsStub,
@@ -575,7 +575,7 @@ pub enum FontParseSeverity {
     Error,
 }
 
-/// A problem found while parsing a font; stand-in for azul-layout's `FontParseWarning` in
+/// A problem found while parsing a font. Replaces azul-layout's `FontParseWarning` in
 /// builds without the `text_layout` feature.
 #[cfg(not(feature = "text_layout"))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -610,7 +610,7 @@ pub struct FontMetrics {
 pub struct SubsetFont {
     /// The subset font file (an sfnt).
     pub bytes: Vec<u8>,
-    /// Original glyph id to `(glyph id in the subset, text the glyph stands for)`. The text is
+    /// Original glyph id to `(glyph id in the subset, text of the glyph)`. The text is
     /// several characters for a ligature.
     pub glyph_mapping: BTreeMap<u16, (u16, String)>,
 }
@@ -1006,7 +1006,7 @@ impl Font {
     }
 }
 
-/// Reduces `font` to the glyphs in `glyph_ids` (glyph id to the text it stands for).
+/// Reduces `font` to the glyphs in `glyph_ids` (glyph id to its text).
 ///
 /// Glyph 0 (`.notdef`) is always kept and comes first; the other glyphs are renumbered in
 /// ascending order of their original id, and [`SubsetFont::glyph_mapping`] records the new
@@ -1081,7 +1081,7 @@ pub fn subset_font(font: &ParsedFont, _glyph_ids: &BTreeMap<u16, String>) -> Res
 
 /// Builds the `/ToUnicode` CMap text of an embedded font.
 ///
-/// `glyph_ids` pairs each code used in the content stream with the text it stands for, and
+/// `glyph_ids` pairs each code used in the content stream with its text, and
 /// `font_id` names the CMap. See [`crate::cmap::ToUnicodeCMap::to_cmap_string`].
 pub fn generate_cmap_string(_font: &ParsedFont, font_id: &FontId, glyph_ids: &[(u16, String)]) -> String {
     let mappings = glyph_ids
@@ -1158,10 +1158,10 @@ pub fn cff_charset_gid_to_cid_map(font_bytes: &[u8], index: usize) -> Option<BTr
 
 /// The bare `CFF ` table of an `OTTO` font, for embedding as `/FontFile3` with
 /// `/Subtype /CIDFontType0C`; `None` unless that CFF is CID-keyed (TrueType faces and
-/// name-keyed CFF fonts keep their usual wrappers, where code and glyph id agree in every
+/// name-keyed CFF fonts keep their usual wrappers, where code and glyph id are equal in every
 /// viewer).
 ///
-/// The wrapper decides how FreeType-based viewers resolve the charset CIDs that are written
+/// The wrapper determines how FreeType-based viewers resolve the charset CIDs that are written
 /// to the content stream (see [`cff_charset_gid_to_cid_map`]). For a whole `OTTO` font,
 /// PDFium and poppler use the codes as glyph indices and never read the charset, while
 /// Acrobat and Preview resolve them through it, so no code assignment renders the same in
@@ -1414,7 +1414,7 @@ enum WidthScan {
     /// so the caller keeps scanning after its call.
     ///
     /// Kept apart from `Decided(None)`: a subroutine that reached the first `hstemhm` with an
-    /// even operand count has decided "no width", and scanning on in the caller would read the
+    /// even operand count has found "no width", and scanning on in the caller would read the
     /// next hint group's operand count instead.
     Returned,
 }
@@ -1426,7 +1426,7 @@ enum WidthScan {
 const CFF_WIDTH_SCAN_STEPS: u32 = 10_000;
 
 /// `Decided` with the first operand as the width when `present`, else without a width. The
-/// operand counts that say a width is there all leave at least one operand on the stack.
+/// operand counts that indicate a width all leave at least one operand on the stack.
 #[cfg(feature = "text_layout")]
 fn leading_width(stack: &[f64], present: bool) -> WidthScan {
     WidthScan::Decided(if present { stack.first().copied() } else { None })
@@ -1435,7 +1435,7 @@ fn leading_width(stack: &[f64], present: bool) -> WidthScan {
 /// Scan a Type2 charstring (following `callsubr`/`callgsubr`, depth-limited
 /// like allsorts' own interpreter) up to its first stack-clearing operator,
 /// returning the leading width delta if the operand count proves one is
-/// present. `stack` is threaded through subroutine calls so operands a
+/// present. `stack` is shared with subroutine calls so operands a
 /// subroutine leaves behind are visible to its caller, matching how a real
 /// Type2 interpreter treats `callsubr`/`callgsubr` as inlining. `steps` is what
 /// is left of [`CFF_WIDTH_SCAN_STEPS`]; the scan is `Decided(None)` when it runs
@@ -1735,7 +1735,7 @@ fn build_minimal_sfnt(
         hmtx.extend_from_slice(&0i16.to_be_bytes()); // lsb
     }
 
-    // allsorts requires a `cmap` with a recognised Windows/Unicode subtable. A bare CFF has no
+    // allsorts requires a `cmap` with a Windows/Unicode subtable it can read. A bare CFF has no
     // character mapping of its own; the one written here comes from the glyph names. Without
     // any, it is an empty format 6 table: every lookup returns `None`, where a zero-filled
     // format 0 table would return a bogus `Some(0)`.

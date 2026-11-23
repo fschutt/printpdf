@@ -1,5 +1,5 @@
 //! Regression tests for lenient parsing of structurally unusual (but real-world)
-//! PDFs — the issue #216 class: objects that may be either dictionaries or
+//! PDFs, the issue #216 class: objects that may be either dictionaries or
 //! streams, inheritable page attributes, optional keys, malformed page trees.
 //!
 //! All documents are hand-crafted with lopdf so each case is precise.
@@ -83,8 +83,8 @@ fn media_box_inherited_from_pages_node() {
     assert!((mb.width.0 - 595.0).abs() < 0.1, "inherited MediaBox width, got {:?}", mb);
 }
 
-/// /Contents is optional: a page without it is simply empty.
-/// Used to hard-fail with "Page missing Contents".
+/// /Contents is optional: a page without it is empty.
+/// Parsing used to fail with "Page missing Contents".
 #[test]
 fn page_without_contents_is_empty_not_error() {
     let bytes = build_pdf(true, None, |_, _| {});
@@ -138,7 +138,7 @@ fn pages_kid_without_type_treated_as_page() {
     let mut doc = lopdf::Document::with_version("1.4");
     let pages_id = doc.new_object_id();
     let content_id = doc.add_object(Stream::new(dictionary! {}, b"q Q".to_vec()));
-    // NOTE: no /Type on this page dict.
+    // No /Type on this page dict.
     let page_id = doc.add_object(dictionary! {
         "Parent" => Object::Reference(pages_id),
         "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
@@ -196,7 +196,7 @@ fn cyclic_pages_tree_terminates() {
 }
 
 /// Issue #216 verbatim: the /XObject resource value is a reference to a
-/// STREAM object. `get_dictionary` fails on streams; the parser must fall back
+/// stream object. `get_dictionary` fails on streams; the parser must fall back
 /// to the stream's dict instead of reporting
 /// `Invalid dictionary reference (...): ObjectType { expected: "Dictionary", found: "Stream" }`.
 #[test]
@@ -258,7 +258,7 @@ fn xobject_stream_reference_is_not_a_type_error() {
 /// There are no container magic bytes, so the old byte-sniffing decoder could
 /// never read them back; the parser must build the image from the stream dict
 /// (with the `images` feature) or preserve the stream verbatim (without it).
-/// Either way, the image must survive a save/parse round trip.
+/// Either way, a save/parse round trip must keep the image.
 #[test]
 fn flate_raw_bitmap_image_roundtrips() {
     let pixels: Vec<u8> = vec![
@@ -383,7 +383,7 @@ fn form_xobject_is_preserved_across_roundtrip() {
 }
 
 /// A Form XObject whose dict references other objects (its /Resources) must
-/// have those references *inlined* when preserved — a verbatim object id
+/// have those references *inlined* when preserved. A verbatim object id
 /// would dangle in the re-saved document.
 #[test]
 fn form_xobject_resource_references_are_inlined() {
@@ -431,7 +431,7 @@ fn form_xobject_resource_references_are_inlined() {
 }
 
 /// An image with an unsupported filter must be preserved (and still usable on
-/// re-save) instead of being silently dropped — the "even a simple parse +
+/// re-save) instead of being dropped. This is the "even a simple parse +
 /// save ruins this PDF" part of #216.
 #[test]
 fn undecodable_image_is_preserved_not_dropped() {
@@ -510,8 +510,8 @@ fn layer_property_names_survive_roundtrip() {
     let (parsed, _) = parse_ok(&bytes);
 
     // Every BeginLayer op (BDC /OC) must reference a key that exists in the
-    // parsed layer map — the serializer builds the page's /Properties entries
-    // from exactly this pairing.
+    // parsed layer map. The serializer builds the page's /Properties entries
+    // from this pairing.
     let mut found_op = false;
     for op in &parsed.pages[0].ops {
         if let Op::BeginLayer { layer_id } = op {

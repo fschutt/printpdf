@@ -7,7 +7,7 @@ updates:
     # A release is at least 14 days old before Dependabot proposes it.
     cooldown:
       default-days: 14
-    # Minor and patch updates arrive in one pull request. A major update stays a pull
+    # Minor and patch updates are grouped in one pull request. A major update gets a pull
     # request of its own, because it changes what the crate requires of its users.
     groups:
       cargo-minor-and-patch:

@@ -51,7 +51,7 @@ parsed, except for the `@footnote` area described below. `<header>` and
 Known issue: `show_page_numbers`, `header_text` and `footer_text` are accepted
 but currently draw nothing. azul-layout sets this text in the first font
 registered in its renderer resources, and printpdf registers none, so the text
-is silently dropped. Repeating headers and footers are not available yet.
+is dropped without a warning. Repeating headers and footers are not available yet.
 
 ## Images and fonts
 
@@ -66,7 +66,7 @@ is silently dropped. Repeating headers and footers are not available yet.
 
 ## Page breaks
 
-- `break-before`, `break-after` and `break-inside: avoid` are honoured.
+- `break-before`, `break-after` and `break-inside: avoid` are applied.
 - `widows` and `orphans` apply to paragraphs; a line is never cut in half.
 - Table rows are not split across pages, and `<thead>` is repeated on each
   continuation page.
@@ -87,7 +87,7 @@ and `absolute`, `overflow`, `columns`, list items, `text-align: justify`,
 multi-column block places it in the margin beside its line. This is an
 extension, not CSS.
 
-Properties that the engine does not know are ignored. If something does not
+Properties that the engine does not support are ignored. If something does not
 render the way a browser would draw it, [open an issue](https://github.com/fschutt/printpdf/issues)
 with the smallest HTML that shows it.
 

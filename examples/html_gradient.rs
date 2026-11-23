@@ -1,8 +1,8 @@
 //! HTML CSS gradients -> PDF shadings example.
 //!
 //! Renders divs with `background: linear-gradient(...)` / `radial-gradient(...)`
-//! to a PDF, proving the gradients become PDF axial (ShadingType 2) / radial
-//! (ShadingType 3) shadings painted with the `sh` operator.
+//! to a PDF and checks that the gradients become PDF axial (ShadingType 2) and
+//! radial (ShadingType 3) shadings, painted with the `sh` operator.
 //!
 //! Run with:
 //!     cargo run --example html_gradient --features html
@@ -83,8 +83,8 @@ fn main() {
 
     // ---- Evidence #3: the serialized PDF contains shading dictionaries. ----
     // (`/ShadingType` and `/FunctionType` live in resource-object dictionaries,
-    // which are not compressed, so a raw byte scan finds them — the same
-    // technique the html_image example uses for `/Subtype/Image`.)
+    // which are not compressed, so a raw byte scan finds them. The html_image
+    // example uses the same technique for `/Subtype/Image`.)
     let pdf_bytes = doc.save(&PdfSaveOptions::default(), &mut Vec::new());
     std::fs::write("html_gradient.pdf", &pdf_bytes).expect("write html_gradient.pdf");
     println!("Wrote html_gradient.pdf ({} bytes)", pdf_bytes.len());

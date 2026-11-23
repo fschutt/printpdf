@@ -7,7 +7,7 @@
 //! # How a PDF stores an image
 //!
 //! A bitmap is an *image XObject* (see [`xobject`](crate::xobject)): a stream of samples and a
-//! dictionary that says how to read them (ISO 32000-1, 8.9.5):
+//! dictionary that describes how to read them (ISO 32000-1, 8.9.5):
 //!
 //! - `/Width` and `/Height` in pixels,
 //! - `/ColorSpace`, here `DeviceGray` or `DeviceRGB`, and `/BitsPerComponent` (1, 8 or 16),

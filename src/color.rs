@@ -1,10 +1,11 @@
 //! Colors and color spaces.
 //!
-//! A PDF has no single "color": every color is given in a *color space* that says how many numbers
-//! make up a color and what they mean. The device color spaces are the ones used here. DeviceGray
-//! takes one number (0 is black, 1 is white). DeviceRGB takes red, green and blue, for screens.
-//! DeviceCMYK takes cyan, magenta, yellow and black, for print. Use RGB for documents that are
-//! read on screen, CMYK when a print shop asks for it, and grey for black and white content.
+//! A PDF has no single "color": every color is given in a *color space* that defines how many
+//! numbers make up a color and what they mean. The device color spaces are the ones used here.
+//! DeviceGray takes one number (0 is black, 1 is white). DeviceRGB takes red, green and blue, for
+//! screens. DeviceCMYK takes cyan, magenta, yellow and black, for print. Use RGB for documents
+//! that are read on screen, CMYK when a print shop requires it, and grey for black and white
+//! content.
 //!
 //! A color of this crate is a [`Color`], an enum over [`Rgb`], [`Cmyk`], [`Greyscale`] and
 //! [`SpotColor`]. All components are `f32` values from 0.0 to 1.0, never 0 to 255. Out-of-range
@@ -12,7 +13,7 @@
 //! Set colors with [`Op::SetFillColor`](crate::Op::SetFillColor) (text and filled shapes) and
 //! [`Op::SetOutlineColor`](crate::Op::SetOutlineColor) (strokes).
 //!
-//! An ICC profile is a data file that ties device numbers to real colors. An [`IccProfile`] is a
+//! An ICC profile is a data file that maps device numbers to real colors. An [`IccProfile`] is a
 //! profile plus the metadata needed to embed it. The `icc_profile` field of a color holds an id,
 //! but is ignored when the color is written: colors are always written in the device color spaces.
 //! An embedded profile is only used as the output intent that PDF/A conformance requires.
@@ -329,7 +330,7 @@ impl SpotColor {
     }
 }
 
-/// Color model of an ICC profile, which decides the number of components.
+/// Color model of an ICC profile, which sets the number of components.
 #[derive(Debug, Copy, Clone, PartialEq)]
 pub enum IccProfileType {
     /// Four components, alternate space DeviceCMYK.

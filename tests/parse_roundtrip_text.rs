@@ -51,8 +51,8 @@ fn text_page(items: Vec<TextItem>, font: PdfFontHandle) -> PdfPage {
     PdfPage::new(Mm(210.0), Mm(297.0), ops)
 }
 
-/// Builtin-font text whose byte length is EVEN. The parity heuristic used to
-/// decode "Hi" as the single 16-bit glyph id 0x4869.
+/// Builtin-font text whose byte length is even. A parity heuristic once
+/// decoded "Hi" as the single 16-bit glyph id 0x4869.
 #[test]
 fn builtin_font_even_length_text_roundtrips() {
     let mut doc = PdfDocument::new("even");
@@ -72,7 +72,7 @@ fn builtin_font_even_length_text_roundtrips() {
 }
 
 /// Builtin-font text with odd byte length used to become per-byte "glyph ids"
-/// that were re-encoded as 2-byte hex strings — NUL-interleaved WinAnsi.
+/// that were re-encoded as 2-byte hex strings (NUL-interleaved WinAnsi).
 #[test]
 fn builtin_font_odd_length_text_roundtrips_bytewise() {
     let mut doc = PdfDocument::new("odd");
@@ -96,8 +96,8 @@ fn builtin_font_odd_length_text_roundtrips_bytewise() {
     assert!(!all_text(&parsed2).contains('\u{FFFD}'));
 }
 
-/// WinAnsi codepoints outside ASCII (€, em-dash, umlauts) must survive
-/// decode + re-encode.
+/// WinAnsi codepoints outside ASCII (€, em-dash, umlauts) must come back
+/// unchanged after decode + re-encode.
 #[test]
 fn builtin_font_winansi_specials_roundtrip() {
     let text = "Caf\u{E9} \u{2014} \u{20AC}5 \u{201E}quote\u{201C}";
@@ -167,8 +167,8 @@ fn external_font_text_roundtrips_twice() {
 }
 
 /// Build a document whose *embedded* font is stored under the resource name
-/// "F1" — which collides with printpdf's F1-F14 builtin naming convention.
-/// Foreign PDFs use F0/F1/F2... resource names for embedded fonts all the time.
+/// "F1", which collides with printpdf's F1-F14 builtin naming convention.
+/// Foreign PDFs often use F0/F1/F2... as resource names of embedded fonts.
 fn doc_with_embedded_font_named_f1() -> Vec<u8> {
     let roboto = ParsedFont::from_bytes(ROBOTO_TTF, 0, &mut Vec::new()).unwrap();
     let mut doc = PdfDocument::new("f1-collision");
@@ -185,9 +185,9 @@ fn doc_with_embedded_font_named_f1() -> Vec<u8> {
     save(&doc)
 }
 
-/// PARSE side of the F1 collision: the old parser mapped the resource name
-/// "F1" straight to builtin Times-Roman, garbling the decode. The document's
-/// actual font resources must take priority over the F1-F14 naming heuristic.
+/// Parse side of the F1 collision: mapping the resource name "F1" straight to
+/// builtin Times-Roman garbles the decode. The document's actual font
+/// resources must take priority over the F1-F14 naming heuristic.
 #[test]
 fn embedded_font_named_f1_is_not_misdetected_as_builtin() {
     let bytes = doc_with_embedded_font_named_f1();
@@ -206,23 +206,14 @@ fn embedded_font_named_f1_is_not_misdetected_as_builtin() {
     assert!(set_font_external, "SetFont must resolve F1 to the embedded font");
 }
 
-/// SAVE side of the F1 collision — executable repro of a bug in
-/// src/serialize.rs (`resolve_current_font`, and the `global_font_dict`
-/// key space): when the current font resource is called "F1",
-/// `BuiltinFont::from_id("F1")` claims it as Times-Roman *before* the
-/// document's own `font_infos` are consulted, so the text is written as
-/// WinAnsi bytes against a Type0/Identity-H font (mojibake), and the builtin
-/// font dict can overwrite the embedded font's entry in the global font
-/// dictionary.
-///
-/// Fix (serialize.rs, out of scope for the parser): in
-/// `resolve_current_font`, look up `font_infos.get(&FontId(r))` FIRST and
-/// only fall back to `BuiltinFont::from_id(r)` when the resource is not an
-/// actual font of the document; keep builtin font dict keys from clobbering
-/// same-named embedded fonts in `global_font_dict`.
+/// Save side of the F1 collision. When the current font resource is called
+/// "F1", `resolve_current_font` (src/serialize.rs) looks it up in the
+/// document's own `font_infos` first and falls back to
+/// `BuiltinFont::from_id("F1")` (Times-Roman) only when the document has no
+/// such font. Taking it as a builtin font writes the text as WinAnsi bytes
+/// against a Type0/Identity-H font (mojibake), and the builtin font dict
+/// can overwrite the embedded font's entry in `global_font_dict`.
 #[test]
-// Un-ignored 2026-07-17: resolve_current_font now consults embedded fonts first
-// and builtin dicts no longer clobber same-named embedded entries.
 fn embedded_font_named_f1_text_survives_roundtrip() {
     let bytes = doc_with_embedded_font_named_f1();
     let parsed = parse(&bytes);
@@ -233,7 +224,7 @@ fn embedded_font_named_f1_text_survives_roundtrip() {
 }
 
 /// `'` (move-to-next-line-show-text) used to parse into `Op::Unknown`, which
-/// the secure serializer drops — deleting the text on round trip.
+/// the secure serializer drops, so the text was deleted on a round trip.
 #[test]
 fn apostrophe_operator_text_survives_roundtrip() {
     use lopdf::{dictionary, Object, Stream};
@@ -278,7 +269,7 @@ fn apostrophe_operator_text_survives_roundtrip() {
     assert!(text.contains("first line"), "missing Tj text: {text:?}");
     assert!(text.contains("quoted line"), "missing ' text: {text:?}");
 
-    // And it must survive a printpdf round trip.
+    // And a printpdf round trip must keep it.
     let parsed2 = parse(&save(&parsed));
     let text2 = all_text(&parsed2);
     assert!(text2.contains("quoted line"), "' text lost on round trip: {text2:?}");
@@ -314,7 +305,7 @@ fn cid_font_without_tounicode_gets_synthesized_mapping() {
         "FontDescriptor" => Object::Reference(descriptor_id),
         "CIDToGIDMap" => "Identity",
     });
-    // NOTE: no /ToUnicode here on purpose.
+    // No /ToUnicode here, on purpose.
     let font_id = doc.add_object(dictionary! {
         "Type" => "Font",
         "Subtype" => "Type0",

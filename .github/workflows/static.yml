@@ -1,11 +1,11 @@
 # Deploys the wasm demo to GitHub Pages (https://fschutt.github.io/printpdf/).
 #
-# Runs on release tags and manually. The build is scripts/build-demo.sh — the
-# SAME script the demo-e2e workflow tests on every push, so what deploys is
-# what was tested. (The previous version of this workflow was manual-only and
-# regex-injected base64 fonts into script.js; the demo on Pages went 5 months
-# stale without anyone noticing, which is how the "save error" of early 2026
-# survived long after the underlying bug was fixed.)
+# Runs on release tags and manually. The build is scripts/build-demo.sh, the same script
+# that the demo-e2e workflow tests on every push, so what is deployed is what was tested.
+# (An earlier version of this workflow ran only by hand and injected base64 fonts into
+# script.js with a regex. The demo on Pages was five months out of date before anyone
+# noticed, and the "save error" of early 2026 was still visible there long after the
+# bug was fixed.)
 name: Deploy demo to Pages
 
 on:

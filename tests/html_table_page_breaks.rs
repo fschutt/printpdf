@@ -1,29 +1,29 @@
 #![cfg(feature = "html")]
-//! Regression test for fschutt/azul#478 — "Page-break placement regressed:
+//! Regression test for fschutt/azul#478, "Page-break placement regressed:
 //! pages break ~1/3 early, capacity itself is unchanged".
 //!
-//! A single `<table>` of identical single-line rows on a default A4 page, no
-//! `break-*` / `page-break-*` CSS at all (the reporter's fixture, verbatim).
+//! A single `<table>` of identical single-line rows on a default A4 page, with no
+//! `break-*` / `page-break-*` CSS (the reporter's fixture, verbatim).
 //! With printpdf 0.12.6 a 46-row table paginated as 45 + 1; with 0.12.7/0.12.8
-//! (break-aware pagination ON, `layout_document_paged_v2`) the same table
-//! came out as 29 + 17 — every page except the last was cut about a third
+//! (break-aware pagination on, `layout_document_paged_v2`) the same table
+//! came out as 29 + 17: every page except the last was cut about a third
 //! short, although 45 rows still fit on one page when nothing has to break.
 //!
 //! The test calibrates the page capacity itself (the largest row count that
-//! still fits on ONE page, found by bisection) so it does not depend on the
+//! still fits on one page, found by bisection) so it does not depend on the
 //! platform's `sans-serif` face, and then checks that once the table has to
 //! break, every non-final page is still filled to capacity.
 //!
-//! Cause: azul-layout 0.0.16 widens an overflow-visible node's text clip to
-//! its "scroll content size", which is floored at the BORDER box, from the
+//! Cause: azul-layout 0.0.16 widens the text clip of an overflow-visible node to
+//! its "scroll content size", which is floored at the border box, from the
 //! content-box origin (`solver3/display_list.rs`), so a `td { padding: 3px }`
-//! clip runs 3px into the next row and every row's keep-together range
+//! clip runs 3px into the next row and the keep-together range of every row
 //! overlaps the next. `page_breaks::snap_break_up` then took each overlap as
-//! nesting: after snapping to a row's top the break was "inside" the previous
+//! nesting: after snapping to the top of a row the break was "inside" the previous
 //! row, snapped again, and climbed row by row until the `max_push_distance`
-//! budget (0.33 × page) was spent. Both are fixed in azul: only a range that
-//! ENCLOSES the range just left may pull the break further up, and a box's
-//! own padding no longer counts as overflow. The fixes are in azul-layout 0.0.17
+//! budget (0.33 × page) was used up. Both are fixed in azul: only a range that
+//! encloses the range just left may pull the break further up, and the padding
+//! of a box no longer counts as overflow. The fixes are in azul-layout 0.0.17
 //! (the tests were `#[ignore]`d while the pins were 0.0.16).
 
 use std::collections::BTreeMap;
@@ -103,7 +103,7 @@ fn page_text(page: &PdfPage) -> String {
     text
 }
 
-/// Data rows per page: each `<tr>` carries exactly one "Row NNNN" cell.
+/// Data rows per page: each `<tr>` has one "Row NNNN" cell.
 /// (Whitespace glyphs may be dropped, so match "Row", not "Row ".)
 fn rows_per_page(doc: &PdfDocument) -> Vec<usize> {
     doc.pages
@@ -112,7 +112,7 @@ fn rows_per_page(doc: &PdfDocument) -> Vec<usize> {
         .collect()
 }
 
-/// The largest row count that still renders as a single page — found by
+/// The largest row count that still renders as a single page, found by
 /// bisection so the test holds for whatever `sans-serif` resolves to.
 fn single_page_capacity() -> usize {
     let mut fits = 1;
@@ -139,7 +139,7 @@ fn azul_issue_478_overflowing_table_fills_the_first_page() {
     );
 
     // One row more than fits: the break must land right where the page runs
-    // out (the last row that no longer fits moves), NOT a third of a page up.
+    // out (the last row that no longer fits moves), not a third of a page up.
     let doc = render(capacity + 1);
     let rows = rows_per_page(&doc);
     assert_eq!(rows.iter().sum::<usize>(), capacity + 1, "every row is rendered once: {rows:?}");

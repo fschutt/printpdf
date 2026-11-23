@@ -1,4 +1,4 @@
-// Browser ground-truth for the invoice layout bugs. Renders the SAME two cases
+// Browser ground-truth for the invoice layout bugs. Renders the same two cases
 // as examples/repro_invoice_layout.rs at azul's content width and reports the
 // vertical geometry (in pt, top-down) so we can diff against printpdf.
 //
@@ -72,9 +72,10 @@ const pt = (v) => (v == null ? null : +(v * PX2PT).toFixed(2));
 async function render(html, want) {
   const page = await browser.newPage();
   await page.setViewport({ width: CONTENT_PX, height: 1400, deviceScaleFactor: 1 });
-  // Force STANDARDS mode (CSS1Compat): azul always lays out in standards mode, but
-  // a doctype-less document puts Chromium in quirks mode (BackCompat), which changes
-  // body/first-child margin collapsing and silently skews the ground truth.
+  // Force standards mode (CSS1Compat): azul always lays out in standards mode, but
+  // a document without a doctype puts Chromium in quirks mode (BackCompat), which changes
+  // the margin collapsing of body and its first child and skews the ground truth without
+  // a warning.
   const doc = html.trimStart().toLowerCase().startsWith('<!doctype')
     ? html
     : `<!DOCTYPE html>${html}`;

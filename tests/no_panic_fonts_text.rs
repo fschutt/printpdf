@@ -383,7 +383,7 @@ fn to_unicode_stream_over_the_size_limit_is_an_error() {
             get_to_unicode_cmap_from_font(&small_font, &doc).map(|m| m.mappings.len()),
         )
     });
-    assert!(big_result.is_err(), "a 17 MiB CMap stream must be refused: {big_result:?}");
+    assert!(big_result.is_err(), "a 17 MiB CMap stream must be rejected: {big_result:?}");
     assert_eq!(small_result, Ok(1));
 }
 
@@ -619,7 +619,7 @@ mod fonts {
             let font = ParsedFont::from_bytes(&ttf, 0, &mut Vec::new())?;
             Some(get_normalized_widths_codes(&font, &[(1, 1), (2, 2)]))
         });
-        // The parser may refuse such a font. When it does not, no width is absurd.
+        // The parser may reject such a font. When it accepts it, no width is absurd.
         if let Some(widths) = widths {
             for w in widths {
                 if let Object::Array(a) = w {
@@ -1116,7 +1116,7 @@ const ONE_TO_ONE_CMAP: &[u8] = b"/CIDInit /ProcSet findresource begin 12 dict be
     1 begincodespacerange <00> <FF> endcodespacerange\n\
     1 beginbfchar <41> <0041> endbfchar\nendcmap\n";
 
-/// A one-page PDF whose text `(A)` sits in a span with the redundant `/ActualText (A)`. The
+/// A one-page PDF whose text `(A)` is in a span with the redundant `/ActualText (A)`. The
 /// font's ToUnicode stream is padded with `padding` spaces. `split` puts the span's `BDC` and
 /// its `EMC` into two content streams.
 fn actual_text_pdf(padding: usize, split: bool, pages: usize, share: bool) -> Vec<u8> {
@@ -1224,8 +1224,8 @@ fn optimize_text_leaves_shared_content_streams_alone() {
 
 #[test]
 fn optimize_text_keeps_a_span_with_marked_content_inside() {
-    // The inner span reads as its text and goes; the outer one has marked content inside and
-    // stays.
+    // The inner span reads as its text and is dropped; the outer one has marked content inside
+    // and is kept.
     let content = b"BT /F1 12 Tf 10 10 Td /Span << /ActualText (A) >> BDC \
         /Span << /ActualText (A) >> BDC (A) Tj EMC EMC ET"
         .to_vec();

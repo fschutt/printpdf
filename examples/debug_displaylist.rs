@@ -55,7 +55,7 @@ p { margin: 10px 0; }
     let images = BTreeMap::new();
     let fonts = BTreeMap::new();
     
-    // Test WITHOUT headers first to see baseline behavior
+    // Test without headers first to see the baseline behavior
     println!("=== Generating WITHOUT headers ===");
     let options_no_header = GeneratePdfOptions {
         page_width: Some(210.0),

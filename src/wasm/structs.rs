@@ -4,7 +4,7 @@
 //! calls the function here, and serializes the `*Output` (or the error string) back. These types
 //! and functions are available on every target, so native code can use the same operations
 //! without the JSON and base64 round trip. Each operation has a sync function and an `_async`
-//! twin that gives the same result.
+//! variant with the same result.
 
 use std::collections::BTreeMap;
 

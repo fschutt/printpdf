@@ -1,11 +1,11 @@
 // Headless e2e scenarios for the printpdf wasm demo. Each scenario drives the
-// REAL page (no API shortcuts): typing, tab switches, file uploads, downloads.
+// real page (no API shortcuts): typing, tab switches, file uploads, downloads.
 // Run via driver.mjs; every scenario also fails on any console error it causes.
 import { dirname, join } from 'node:path';
 import { stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
-// Test assets sit next to this file. ctx.root is the directory that is served (the demo
+// Test assets are next to this file. ctx.root is the directory that is served (the demo
 // in _site/), which does not contain tests/.
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -64,8 +64,8 @@ export const scenarios = [
     {
         name: '01-boot',
         async run(page) {
-            // Module loaded and ran to the point of exposing its state, with no
-            // boot error surfaced in the error bar.
+            // The module loaded and exposes its state, and the error bar shows no boot
+            // error.
             await page.waitForFunction(
                 () => window.__printpdf_state !== undefined,
                 { timeout: 120000 },
@@ -87,7 +87,7 @@ export const scenarios = [
     {
         name: '03-recipe-example-embeds-image',
         async run(page) {
-            // Wait for a NEW render, not the still-satisfied invoice condition —
+            // Wait for a new render, not for the invoice condition that is still true:
             // asserting on the old doc was a race that failed this scenario.
             const before = await page.evaluate(() => window.__printpdf_state.renderCount);
             await page.select('#html-examples', 'recipe');
@@ -99,7 +99,7 @@ export const scenarios = [
             const s = await stateOf(page);
             if (s.pages < 1) throw new Error('recipe rendered no pages');
             if (s.xobjects < 1) throw new Error(
-                `recipe references cat.jpg — expected >=1 xobject, got ${s.xobjects}`);
+                `recipe references cat.jpg: expected >=1 xobject, got ${s.xobjects}`);
         },
     },
     {
@@ -127,7 +127,7 @@ export const scenarios = [
             const input = await page.$('#pdf-file-upload');
             await input.uploadFile(downloadedPdf);
             await page.waitForFunction(
-                // The summary bar is the truthful "parsed" signal — the JSON
+                // The summary bar is the reliable sign that parsing finished: the JSON
                 // editor may hold only a short size-cap notice for huge docs.
                 () => !document.getElementById('parse-summary').hidden
                     && document.querySelectorAll('.pdf-viewer .page svg').length >= 1,
@@ -136,7 +136,7 @@ export const scenarios = [
             const s = await stateOf(page);
             if (s.pages < 1) throw new Error('re-parsed document has no pages');
             if (s.fonts < 1) throw new Error(
-                'our own saved PDF must re-parse with its (subset) fonts — got 0 ' +
+                'our own saved PDF must re-parse with its (subset) fonts, got 0 ' +
                 '(regression: ParsedFont serde / subset re-parse)');
         },
     },
@@ -146,8 +146,8 @@ export const scenarios = [
             await page.click('#tab-sign');
             const sig = await page.$('#signature-image-upload');
             await sig.uploadFile(join(here, 'assets/signature.png'));
-            // The decode is async (Pdf_DecodeImage) — clicking apply before it
-            // finishes places nothing. Wait for the ready flag.
+            // The decode is async (Pdf_DecodeImage): clicking apply before it finishes
+            // places no image. Wait for the ready flag.
             await page.waitForFunction(
                 () => window.__printpdf_state.signatureReady === true,
                 { timeout: 60000 },

@@ -7,7 +7,7 @@
 //! glyph ids. The SVG preview (`PdfPage::to_svg`, the web demo's page view) did
 //! not: it wrote each shaped glyph back out as its *Unicode* text, one `<text>`
 //! element per glyph, and the browser shaped every one of those characters on
-//! its own. A lone letter has no neighbours to join to, so the preview showed
+//! its own. A lone letter has no adjacent letters to join to, so the preview showed
 //! the isolated form of every letter at the position of its contextual form,
 //! and a parsed PDF's visual-order run was bidi-reversed a second time. The
 //! preview now paints the glyph ids it was given with their outlines, and keeps
@@ -37,7 +37,7 @@ const TEXT: &str = "مرحبا بالعالم لا";
 
 /// HarfBuzz's shaping of `TEXT` in this font (`hb-shape`, script arab,
 /// direction rtl), in visual order, left to right: the glyph id, its name in
-/// the font, and the text it stands for.
+/// the font, and the text it represents.
 const EXPECTED_VISUAL: [(u16, &str, &str); 15] = [
     (29, "uniFEFB lam-alef ligature", "لا"),
     (2, "space", " "),
@@ -254,7 +254,7 @@ fn to_unicode(pdf: &lopdf::Document) -> BTreeMap<u16, String> {
 fn pdf_writes_the_shaped_glyph_ids_and_tounicode_restores_the_text() {
     let doc = render();
 
-    // Without subsetting the codes ARE the font's glyph ids (Identity-H,
+    // Without subsetting the codes are the font's glyph ids (Identity-H,
     // /CIDToGIDMap /Identity): the content stream must carry the contextual
     // forms, left to right, not a codepoint -> cmap re-mapping.
     let mut w = Vec::new();
@@ -349,7 +349,7 @@ fn is_arabic(c: char) -> bool {
     ('\u{0600}'..='\u{06FF}').contains(&c) || ('\u{FB50}'..='\u{FEFF}').contains(&c)
 }
 
-/// Every `<text>` holding Arabic must be unpainted (the selection layer):
+/// Every `<text>` that contains Arabic must be unpainted (the selection layer):
 /// a painted one is the browser drawing its own, unjoined, shaping.
 fn assert_no_painted_arabic_text(svg: &str) {
     for el in svg.split("<text").skip(1) {
@@ -374,8 +374,8 @@ fn svg_preview_draws_the_shaped_glyphs_not_reshaped_unicode() {
 
     assert_no_painted_arabic_text(&svg);
 
-    // Every non-blank glyph is painted from the outline of exactly the glyph
-    // id the shaper chose, at exactly the position the PDF puts it.
+    // Every non-blank glyph is painted from the outline of the glyph id the
+    // shaper chose, at the position the PDF puts it.
     let mut placed: Vec<PlacedGlyph> = placed_glyphs(&doc)
         .into_iter()
         .filter(|g| g.text != " ")
@@ -418,7 +418,7 @@ fn svg_preview_draws_the_shaped_glyphs_not_reshaped_unicode() {
 fn svg_preview_of_a_parsed_pdf_draws_the_shaped_glyphs() {
     // The demo's "open PDF" path: a saved PDF parsed back. Its text is one
     // merged visual-order TJ run per line; the preview must pen-advance through
-    // it with the font's widths rather than hand the run to the browser, which
+    // it with the font's widths rather than pass the run to the browser, which
     // would bidi-reverse visual-order text a second time.
     let doc = render();
     let mut w = Vec::new();

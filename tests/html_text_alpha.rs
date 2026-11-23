@@ -1,4 +1,4 @@
-//! Text color alpha must survive the HTML bridge.
+//! The HTML bridge must keep the alpha of the text color.
 //!
 //! The bridge used to emit `SetFillColor` from the RGB channels only, so
 //! `color: transparent` painted opaque black text and `rgba(…, 0.5)` painted
@@ -152,7 +152,7 @@ fn saved_pdf_contains_invisible_text_and_alpha() {
 }
 
 /// A translucent inline background (`<span style="background-color: rgba(…)">`)
-/// must be filled through an ExtGState in every q scope that paints it — including
+/// must be filled through an ExtGState in every q scope that paints it, including
 /// the glyph-run background pass, which used to paint it opaque.
 #[test]
 fn translucent_inline_background_gets_fill_alpha() {

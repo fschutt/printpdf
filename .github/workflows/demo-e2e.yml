@@ -1,12 +1,12 @@
-# HEADLESS END-TO-END TESTS FOR THE WASM DEMO.
+# Headless end-to-end tests for the wasm demo.
 #
-# Builds the same artifact the GitHub Pages deploy ships (scripts/build-demo.sh),
-# serves it, and drives the real UI in headless Chrome: boot the wasm module,
-# render the HTML examples (fonts + images), download the produced PDF, re-upload
-# it through the Parse & Edit tab (the exact flow that used to die with a font
-# deserialization error on stale deploys), stamp a signature image, save again —
-# failing on any scenario error or any browser console error. The downloaded
-# PDFs are then validated with poppler, which shares no code with printpdf.
+# Builds the artifact that the GitHub Pages deploy ships (scripts/build-demo.sh), serves it
+# and drives the real UI in headless Chrome: boots the wasm module, renders the HTML
+# examples (fonts and images), downloads the produced PDF, uploads it again through the
+# Parse & Edit tab (this flow failed with a font deserialization error on stale deploys),
+# places a signature image and saves again. Any scenario error or browser console error
+# fails the job. The downloaded PDFs are then checked with poppler, which shares no code
+# with printpdf.
 #
 # tests/e2e/driver.mjs + scenarios.mjs are the same files you can run locally:
 #   bash scripts/build-demo.sh

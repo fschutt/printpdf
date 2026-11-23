@@ -3,7 +3,7 @@
 //! A CMap ("character map") is a small PostScript-like text stream. Two kinds matter for fonts:
 //!
 //! - A **ToUnicode CMap** is the `/ToUnicode` entry of a font. It maps each character code the
-//!   content stream uses (for embedded fonts, the glyph id) to the Unicode text it stands for.
+//!   content stream uses (for embedded fonts, the glyph id) to the Unicode text it represents.
 //!   Viewers use it for copy, paste and search; without it the text of an embedded font is
 //!   unreadable. See [`ToUnicodeCMap`], which also writes one for the fonts printpdf embeds.
 //! - A **CID CMap** is the `/Encoding` of a composite (Type0) font. It splits the bytes of a
@@ -26,7 +26,7 @@ use lopdf::{Dictionary, Document, Object};
 use crate::text::CMap;
 
 /// The most codes a single `bfrange` may cover. Real CMaps map codes of 1 to 4 bytes, so no
-/// legitimate range spans more than 64k entries. The stream comes from the file, and a line
+/// valid range spans more than 64k entries. The stream comes from the file, and a line
 /// such as `<00000000> <FFFFFFFF> <0041>` would otherwise expand to 2^32 entries.
 const MAX_BFRANGE_ENTRIES: u64 = 65_536;
 
@@ -40,11 +40,11 @@ const MAX_TOUNICODE_ENTRIES: usize = 1 << 20;
 /// string is compared with every range.
 const MAX_CODESPACE_RANGES: usize = 1024;
 
-/// The most bytes of a CMap stream that are read, after decompression. Even a CMap that
-/// reaches [`MAX_TOUNICODE_ENTRIES`] is smaller.
+/// The most bytes of a CMap stream that are read, after decompression. Even a CMap with
+/// [`MAX_TOUNICODE_ENTRIES`] entries is smaller.
 pub(crate) const MAX_CMAP_STREAM_BYTES: usize = 16 << 20;
 
-/// A ToUnicode CMap: character codes (CIDs) mapped to the Unicode text they stand for.
+/// A ToUnicode CMap: character codes (CIDs) mapped to the Unicode text they represent.
 ///
 /// A mapping targets one or more Unicode scalar values, several for a ligature such as "fi".
 #[derive(Debug)]
@@ -66,9 +66,9 @@ enum CMapToken {
     Word(String),
 }
 
-/// Tokenize a CMap stream. PostScript is whitespace/delimiter separated, so
-/// `1 beginbfchar<0003><0020>endbfchar` on a single line is legal — a line-based
-/// parser silently loses those mappings. Comments (`%` to end of line) are skipped.
+/// Tokenize a CMap stream. PostScript tokens are separated by whitespace and delimiters, so
+/// `1 beginbfchar<0003><0020>endbfchar` on a single line is legal. A line-based parser would
+/// lose those mappings without an error. Comments (`%` to end of line) are skipped.
 fn tokenize_cmap(input: &str) -> Vec<CMapToken> {
     let mut tokens = Vec::new();
     let mut chars = input.chars().peekable();
@@ -244,8 +244,7 @@ impl ToUnicodeCMap {
                                 // Reject reversed and oversized ranges: `end - start + 1`
                                 // would underflow, and a huge span would expand to millions
                                 // of entries. The caller turns the error into a warning, so a
-                                // hostile CMap costs the font its ToUnicode map and nothing
-                                // else.
+                                // hostile CMap only removes the ToUnicode map of its font.
                                 let Some(span) = end.checked_sub(start) else {
                                     return Err(format!(
                                         "bfrange: end {:04X} < start {:04X}",
@@ -272,8 +271,8 @@ impl ToUnicodeCMap {
                                                 }
                                                 CMapToken::Hex(target) => {
                                                     // Ignore surplus entries beyond the
-                                                    // declared range instead of erroring:
-                                                    // partial data beats no data.
+                                                    // declared range instead of returning
+                                                    // an error, so the rest is still used.
                                                     if let Some(code) = codes.next() {
                                                         let uni = hex_to_unicode_scalars(target)?;
                                                         spend(&mut budget, 1, uni.len())?;
@@ -368,7 +367,7 @@ impl ToUnicodeCMap {
             font_name, font_name
         );
 
-        // Group mappings by high byte for better organization
+        // Group mappings by high byte, so that a bfchar block never mixes high bytes
         let mut grouped_by_high_byte: BTreeMap<u8, Vec<(u32, &Vec<u32>)>> = BTreeMap::new();
 
         for (&cid, unicode_values) in &self.mappings {
@@ -392,7 +391,7 @@ impl ToUnicodeCMap {
                 result.push_str(&format!("{} beginbfchar\n", chunk.len()));
                 for &(cid, unicode_values) in chunk {
                     // Encode the full target as UTF-16BE so multi-char mappings
-                    // (ligatures) and non-BMP chars survive the round trip.
+                    // (ligatures) and non-BMP chars are kept in a round trip.
                     let mut target_hex = String::new();
                     for &u in unicode_values {
                         match std::char::from_u32(u) {
@@ -472,7 +471,7 @@ impl CidCMap {
 
     /// Parses an embedded CMap stream.
     ///
-    /// Returns the CMap and, when the stream says `usecmap` with a base other than
+    /// Returns the CMap and, when the stream uses `usecmap` with a base other than
     /// `Identity-H` or `Identity-V`, that base's name: it cannot be resolved without Adobe's
     /// data files, and the caller should warn about it.
     ///
@@ -624,7 +623,7 @@ impl CidCMap {
         }
 
         // A CMap with no codespace at all cannot split codes; assume the
-        // ubiquitous 2-byte space rather than failing the whole font.
+        // usual 2-byte space rather than failing the whole font.
         if cmap.codespace.is_empty() {
             cmap.codespace.push((2, [0, 0, 0, 0], [0xFF, 0xFF, 0, 0]));
         }
@@ -661,7 +660,7 @@ impl CidCMap {
                 })
             });
             let len = matched.unwrap_or_else(|| {
-                // No full match: shortest range whose FIRST byte matches, else 1.
+                // No full match: shortest range whose first byte matches, else 1.
                 self.codespace
                     .iter()
                     .filter(|(l, lo, hi)| *l >= 1 && lo[0] <= first && first <= hi[0])

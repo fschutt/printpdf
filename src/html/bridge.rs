@@ -97,8 +97,8 @@ impl BridgeResources {
 ///
 /// The id only depends on the `src` (`HtmlImg_` and the `src` with everything but letters and
 /// digits replaced by `_`), so the bridge that writes the `UseXobject` op and the code that
-/// registers the image agree without sharing state. Two `src` values that differ only in such
-/// characters get the same id.
+/// registers the image compute the same id without sharing state. Two `src` values that
+/// differ only in such characters get the same id.
 pub fn image_xobject_id(src_key: &str) -> XObjectId {
     // Avoid characters that are awkward in a PDF name.
     let sanitized: String = src_key
@@ -139,7 +139,7 @@ thread_local! {
     pub(crate) static HTML_IMAGE_DECODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-// azul hands an HTML `<img>` to the display list as a `NullImage` whose `tag` is the `src`
+// azul puts an HTML `<img>` into the display list as a `NullImage` whose `tag` is the `src`
 // string; the bytes are looked up by it.
 fn html_image_src(item: &DisplayListItem) -> Option<String> {
     match item {
@@ -525,7 +525,7 @@ impl CoordTransform {
 /// Maps SVG geometry from the user space of its `<svg>` to PDF points on the page.
 ///
 /// A shape's coordinates are in the `viewBox` of the nearest `<svg>`, and the
-/// display list says which box (`bounds`, CSS px) that view box was laid out
+/// display list gives the box (`bounds`, CSS px) that the view box was laid out
 /// into. The mapping is the one azul's own renderers use
 /// (`svg_user_space_mapping`): the view box is scaled onto the box, each axis by
 /// itself. Without a view box the geometry is in CSS px already, relative to
@@ -871,7 +871,7 @@ fn convert_display_list_item_with_margins<'a, T: ParsedFontTrait + 'static>(
             styles,
             border_radius,
         } => {
-            // Use comprehensive border rendering with margin support
+            // Render the four sides with their styles and radii, shifted by the page margins.
             // Convert bounds from CSS px to PDF pt
             let bounds_pt = bounds_px_to_pt(bounds.inner());
             let config = BorderConfig {
@@ -892,7 +892,7 @@ fn convert_display_list_item_with_margins<'a, T: ParsedFontTrait + 'static>(
             // The display-list `ImageRef` for an HTML `<img>` is a `NullImage`
             // whose `tag` carries the original `src` string (set by azul's
             // `xml_node_to_dom_fast`). We use that key to look up the decoded
-            // bytes — already registered as a PDF Image XObject on the document —
+            // bytes (already registered as a PDF Image XObject on the document)
             // and emit a `UseXobject` op positioned at `bounds`.
             let Some(src_key) = html_image_src(item) else { return; };
             let Some((xobject_id, raw_image)) = images.get(&src_key) else { return; };
@@ -1175,7 +1175,7 @@ fn convert_display_list_item_with_margins<'a, T: ParsedFontTrait + 'static>(
 
         DisplayListItem::PushImageMaskClip { bounds, geometry, .. } => {
             // What follows, up to the matching pop, is painted through a mask.
-            // The fill of an SVG shape arrives like this: the fill colour (or
+            // The fill of an SVG shape is described like this: the fill colour (or
             // gradient) as a rectangle, under a mask made from the path. Where
             // the item carries that path, the PDF clips to it, which is exact at
             // any zoom. The scope is opened in every case so that the pop below
@@ -1189,7 +1189,7 @@ fn convert_display_list_item_with_margins<'a, T: ParsedFontTrait + 'static>(
                         .map(|line| crate::graphics::PolygonRing { points: line.points })
                         .collect();
                 let mut polygon = if rings.is_empty() {
-                    // A path that encloses nothing lets nothing through. A clip
+                    // A path that encloses nothing clips everything away. A clip
                     // operator needs a path, so this one is a rectangle of no size.
                     make_rect_polygon_pt(0.0, 0.0, 0.0, 0.0)
                 } else {
@@ -1215,11 +1215,11 @@ fn convert_display_list_item_with_margins<'a, T: ParsedFontTrait + 'static>(
         }
 
         _ => {
-            // Remaining items not yet wired for PDF:
+            // Remaining items that are not converted to PDF yet:
             //  - PushScrollFrame/PushStackingContext/Push(Backdrop)Filter/
             //    PushTextShadow and their Pops, VirtualView*, ScrollBar*,
             //    Selection/Cursor (screen-only).
-            // These intentionally emit nothing (and crucially no unbalanced q/Q).
+            // These emit nothing, so they leave no unbalanced q/Q either.
         }
     }
 }
@@ -1284,8 +1284,8 @@ fn render_unified_layout_impl<T: ParsedFontTrait + 'static>(
             current_color = Some(run.color);
         }
 
-        // Set font if it changed OR if we're starting a new text section (BEFORE text section)
-        // Note: Font must be set inside each text section (BT...ET), so we set it every time
+        // Set the font before each text section, changed or not: a font must be set inside
+        // each text section (BT...ET).
         let font_id = FontId(format!("F{}", run.font_hash));
         ops.push(Op::SetFont {
             font: crate::ops::PdfFontHandle::External(font_id.clone()),
@@ -1341,7 +1341,7 @@ fn render_unified_layout_impl<T: ParsedFontTrait + 'static>(
 /// Build a `BDC /Span << /ActualText (UTF-16BE) >>` marked-content op. Wrapping a
 /// run of individually-positioned glyphs in this span makes PDF text extraction
 /// (copy/paste, selection, accessibility) use `text` verbatim instead of trying to
-/// reconstruct it from per-glyph positions — which otherwise inserts a spurious
+/// reconstruct it from per-glyph positions, which otherwise inserts a spurious
 /// space between every glyph. Close the span with `Op::EndMarkedContent`.
 fn actualtext_span_begin(text: &str) -> Op {
     crate::text::actual_text_span(text)
@@ -1770,7 +1770,7 @@ mod tests {
         assert!((gs.current_fill_alpha() - 128.0 / 255.0).abs() < 1e-3, "fill alpha set");
     }
 
-    /// An opaque Rect (alpha == 255) must NOT create any ExtGState.
+    /// An opaque Rect (alpha == 255) must not create any ExtGState.
     #[test]
     fn opaque_rect_has_no_extgstate() {
         let bounds = WindowLogicalRect(LogicalRect {
@@ -1792,7 +1792,7 @@ mod tests {
         assert!(bridge_res.extgstates.is_empty(), "opaque fill needs no ExtGState");
     }
 
-    /// End-to-end serialization: a document carrying the decoded image as an
+    /// End-to-end serialization: a document with the decoded image as an
     /// Image XObject must serialize to a PDF containing `/Subtype /Image`.
     #[cfg(all(feature = "images", feature = "jpeg"))]
     #[test]
@@ -1819,7 +1819,7 @@ mod tests {
 
         let bytes = doc.save(&crate::PdfSaveOptions::default(), &mut Vec::new());
         // lopdf renders the dict without spaces (e.g. `/Subtype/Image`); accept
-        // both forms to be robust to lopdf formatting changes.
+        // both forms in case lopdf changes its formatting.
         let contains = |needle: &[u8]| bytes.windows(needle.len()).any(|w| w == needle);
         let has_image = contains(b"/Subtype/Image") || contains(b"/Subtype /Image");
         assert!(
@@ -1829,7 +1829,7 @@ mod tests {
         );
         // The cat.jpg is a JPEG, so it round-trips as a DCTDecode-filtered stream.
         // (The serializer may down-scale the pixels to fit a size budget, so we do
-        // not assert exact dimensions — only that an image stream is present.)
+        // not assert exact dimensions, only that an image stream is present.)
         let has_filter = contains(b"/Filter/DCTDecode") || contains(b"/Filter /DCTDecode");
         assert!(has_filter, "image XObject should be a DCTDecode (JPEG) stream");
         let has_width = contains(b"/Width") && contains(b"/Height");
@@ -1878,8 +1878,8 @@ mod tests {
         .expect("bridge conversion")
     }
 
-    /// The stroke of an SVG shape reaches the bridge as a `StrokedPath` carrying its geometry and
-    /// is written as a stroked path, curve and all.
+    /// The stroke of an SVG shape is a `StrokedPath` item with its geometry. The bridge writes it
+    /// as a stroked path, curve and all.
     #[test]
     fn stroked_svg_path_is_written_as_a_pdf_stroke() {
         // <svg width="120" height="60" viewBox="0 0 120 60"> laid out at (10, 20):
@@ -1999,7 +1999,7 @@ mod tests {
         assert!((line.points[1].p.y.0 - 839.0).abs() < 1e-2);
     }
 
-    /// A stroke nobody could see writes nothing at all, not even an empty q/Q.
+    /// An invisible stroke writes no operators, not even an empty q/Q pair.
     #[test]
     fn invisible_stroke_writes_nothing() {
         let item = |color: ColorU, width: f32| DisplayListItem::StrokedPath {
@@ -2049,8 +2049,8 @@ mod tests {
     }
 
     /// The fill of an SVG shape is its fill colour painted as a rectangle under a mask made from
-    /// the path. The PDF clips to the path before the rectangle is filled, and leaves the clip
-    /// afterwards.
+    /// the path. The PDF clips to the path before the rectangle is filled, and the clip ends
+    /// after the fill.
     #[test]
     fn svg_fill_is_clipped_to_its_path() {
         // <path d="M10 50 L60 10 L110 50 Z" fill-rule="evenodd"/> in a 120x60 view box

@@ -1,7 +1,8 @@
 //! Turns a text layout into PDF operations.
 //!
-//! A PDF content stream has no line breaking, kerning rules or bidirectional text: it only says
-//! "show these glyphs at these positions". Working that out is the job of a text layout engine.
+//! A PDF content stream has no line breaking, kerning rules or bidirectional text: it only
+//! contains instructions such as "show these glyphs at these positions". Working that out is the
+//! job of a text layout engine.
 //! printpdf uses the one of azul-layout, which turns text and fonts into a [`UnifiedLayout`]
 //! (lines of positioned glyph ids). [`layout_to_ops`] and [`layout_to_ops_with_offset`] turn
 //! such a layout into [`Op`]s that draw it. They are also available as
@@ -258,8 +259,8 @@ impl ShapedText {
 ///
 /// For each glyph run (consecutive glyphs of one font, size and color) it emits
 /// `SetFillColor` when the color changes, `SetFont`, and a text section with one
-/// `SetTextMatrix` and `ShowText` per glyph. A run that asks for bold from a face without a
-/// bold cut is drawn filled and stroked, inside its own graphics state.
+/// `SetTextMatrix` and `ShowText` per glyph. A bold run in a face without a bold cut is drawn
+/// filled and stroked, inside its own graphics state.
 ///
 /// Layout space has its origin at the top left with y down, PDF space at the bottom left, so
 /// every y is flipped with `page_height`. Layout lengths are used as pt.
@@ -334,8 +335,8 @@ pub fn layout_to_ops_with_offset<T: ParsedFontTrait + 'static>(
             size: Pt(run.font_size_px),
         });
 
-        // Bold asked of a face with no bold cut is drawn thickened, as the
-        // screen draws it: filled and stroked in the text's colour, in a
+        // Bold text in a face with no bold cut is drawn thickened, as the
+        // screen does it: filled and stroked in the text's colour, in a
         // graphics state of its own so the stroke settings end with the run.
         if run.synthetic_bold {
             ops.push(Op::SaveGraphicsState);

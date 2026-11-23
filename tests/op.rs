@@ -48,7 +48,7 @@ fn test_op_graphics_state() {
 #[test]
 fn test_op_layer() {
     // `BeginOptionalContent` and `BeginLayer` both serialize to `BDC /OC /X`,
-    // so the parser cannot tell them apart. It deliberately returns
+    // so the parser cannot tell them apart. It returns
     // `BeginLayer`: that is the op the serializer correlates with the page's
     // /Properties dictionary, which keeps the layer reference resolvable
     // across a save/parse round trip.
@@ -309,7 +309,7 @@ fn test_op_transform() {
 }
 
 /// #254: `ShowText` outside `StartTextSection`/`EndTextSection` produces a PDF
-/// most viewers show as blank. The save must say so instead of staying silent.
+/// most viewers show as blank. The save must report it as a warning of severity `Error`.
 #[test]
 fn show_text_outside_text_section_warns() {
     let mut doc = PdfDocument::new("no_text_section");
@@ -328,7 +328,7 @@ fn show_text_outside_text_section_warns() {
         "expected an outside-text-section error, got: {warnings:#?}"
     );
 
-    // The properly wrapped equivalent must NOT warn.
+    // The same ops wrapped in a text section must not warn.
     let mut doc = PdfDocument::new("with_text_section");
     let ops = vec![
         Op::StartTextSection,

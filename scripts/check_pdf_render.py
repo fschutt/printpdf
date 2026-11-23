@@ -1,24 +1,23 @@
 #!/usr/bin/env python3
-"""Empirical FreeType-family render check for a printpdf-produced PDF.
+"""Render check of a printpdf-produced PDF for the FreeType family of viewers.
 
-`verify_pdf_font.py` proves the *Acrobat/Preview* view of the file (charset
-semantics) and structurally rejects the one encoding that CANNOT satisfy both
-viewer families (sfnt-wrapped CID-keyed CFF with a non-identity charset,
-#280/#281). This script closes the loop on the OTHER family by actually
-running poppler — the same FreeType-based resolution PDFium/Chrome uses:
+`verify_pdf_font.py` checks the Acrobat and Preview view of the file (charset
+semantics). It also rejects, from the structure alone, the one encoding that cannot
+satisfy both families of viewers (an sfnt-wrapped CID-keyed CFF with a non-identity
+charset, #280/#281). This script covers the other family by running poppler, which
+resolves codes like PDFium and Chrome (FreeType):
 
-  1. `pdffonts` must not classify any font as "CID Type 0C (OT)" (poppler's
-     name for a CID-keyed CFF still inside an OpenType wrapper) when
-     --forbid-otto-cid-cff is given. Independent tripwire for #280: fontTools
-     and poppler have to agree the wrapper is gone.
-     (Only pass the flag for PDFs whose fonts are all CID-keyed — a name-keyed
-     CFF legitimately embeds as a whole sfnt and gets the same label.)
-  2. `pdftoppm` renders page 1 and the count of dark pixels must reach
-     --min-ink. The #280 inversion drew codes as glyph indices: most CIDs
-     exceeded the subset's glyph count and the page came out near-blank
-     (~7400 dark px correct vs near-0 broken, at -r 100). Wrong-but-inked
-     glyphs are the structural guard's job; THIS floor catches the
-     blank/missing-glyph family, whatever causes it next time.
+  1. With --forbid-otto-cid-cff, `pdffonts` must not report any font as
+     "CID Type 0C (OT)" (poppler's name for a CID-keyed CFF that is still inside an
+     OpenType wrapper). This is a second check for #280: fontTools and poppler must
+     agree that the wrapper is gone. Pass the flag only for PDFs whose fonts are all
+     CID-keyed; a name-keyed CFF is embedded as a whole sfnt and gets the same label.
+  2. `pdftoppm` renders page 1 and the count of dark pixels must reach --min-ink.
+     With the #280 inversion, codes were rendered as glyph indices: most CIDs were
+     larger than the glyph count of the subset and the page was near-blank (about
+     7400 dark px when correct, near 0 when broken, at -r 100). Glyphs that are wrong
+     but inked are caught by the structural check; the minimum ink catches blank
+     pages and missing glyphs, whatever the cause.
 
 Exit code != 0 on any failure. Requires poppler-utils.
 """
@@ -52,7 +51,7 @@ def dark_pixels(pdf, dpi):
         capture_output=True,
     )
     pgm = proc.stdout
-    # A PDF poppler cannot render at all fails the ink floor by definition.
+    # A PDF that poppler cannot render at all fails the minimum ink check.
     if proc.returncode != 0 or not pgm.startswith(b'P5'):
         print(f'pdftoppm exited {proc.returncode} for {pdf}: {proc.stderr.decode(errors="replace").strip()}')
         return 0
@@ -91,7 +90,7 @@ def main():
     ink = dark_pixels(args.pdf, args.dpi)
     if ink < args.min_ink:
         print(f'FAIL: {args.pdf}: page 1 renders with {ink} dark pixels '
-              f'(< {args.min_ink}) at {args.dpi} dpi — poppler is drawing '
+              f'(< {args.min_ink}) at {args.dpi} dpi: poppler draws '
               f'blanks/notdef where the text should be.')
         ok = False
     else:

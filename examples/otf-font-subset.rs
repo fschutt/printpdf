@@ -1,8 +1,8 @@
 //! Same document as `otf-font.rs`, saved with `subset_fonts: true`.
 //!
 //! Writes `font_subset.pdf`. CI validates both PDFs with
-//! `scripts/verify_pdf_font.py` (fontTools) — the subset path exercises the
-//! allsorts CFF subsetter, whose subset charset keeps the ORIGINAL font's CIDs,
+//! `scripts/verify_pdf_font.py` (fontTools). The subset path uses the allsorts
+//! CFF subsetter, whose subset charset keeps the CIDs of the original font,
 //! so the Identity-H codes must be those CIDs, not the renumbered gids (#280).
 
 use printpdf::*;

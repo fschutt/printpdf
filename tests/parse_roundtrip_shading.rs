@@ -1,7 +1,7 @@
-//! Regression tests: `/Shading` resources and `sh` ops survive the round trip.
-//! Before extract_shadings + the `sh` parser arm, gradients silently vanished
-//! on every parse→save cycle (the resource was dropped and the op deleted by
-//! the default `secure` save).
+//! Regression tests: the round trip keeps `/Shading` resources and `sh` ops.
+//! Without extract_shadings and the `sh` parser arm, every parse→save cycle lost
+//! the gradients without a warning (the resource was dropped and the op deleted
+//! by the default `secure` save).
 
 use printpdf::*;
 

@@ -39,14 +39,14 @@ file at the object level; use qpdf for that.
 ## The JSON format
 
 The JSON is a public format, so it is versioned. `ppdf json` writes
-`"$schema": "printpdf-json/1"` as the first key and `ppdf pdf` refuses another
-major version. Documents without a `$schema` are accepted. The old array form of
-raw pixel data stays readable.
+`"$schema": "printpdf-json/1"` as the first key and `ppdf pdf` rejects another
+major version. Documents without a `$schema` are accepted. The older array form of
+raw pixel data is still read.
 
 Fonts and image pixels are base64 strings of several megabytes. `--strip-binaries
 DIR` moves every string over 512 characters that is base64 into `DIR/<hash>.b64`
 and leaves `{"$file": "<hash>.b64"}`; `ppdf pdf --binaries DIR` restores them. The
-file holds the string exactly as it was, so the round trip is lossless, and a
+file holds the string unchanged, so the round trip is lossless, and a
 reference may only name a plain file inside `DIR`. `ppdf fonts -o` and
 `ppdf images -o` write the decoded files.
 
@@ -92,7 +92,7 @@ Per page:
 
 ### What limits the quality
 
-These are gaps in the PDF reader that decide how good the text boxes are, not
+These are gaps in the PDF reader. They affect the quality of the text boxes, not
 whether OCR is possible:
 
 - Resources are not scoped per page, so `/F1` can collide between pages.
@@ -101,5 +101,4 @@ whether OCR is possible:
 - `/Widths` is not used as the source of glyph advances.
 - MediaBox origins and CropBox are not handled by `to_svg`.
 
-The first two matter most for OCR. They come from an earlier audit of the PDF
-reader and have not been fixed yet.
+The first two matter most for OCR and are not fixed yet.

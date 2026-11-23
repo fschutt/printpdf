@@ -475,7 +475,7 @@ fn a_pdf_without_its_trailer_is_still_read() {
     let bytes = std::fs::read(&pdf).unwrap();
     let dir = scratch("damaged");
 
-    // the cross reference table and trailer are gone
+    // the cross reference table and trailer are cut off
     let cut = path(&dir, "cut.pdf");
     std::fs::write(&cut, &bytes[..bytes.len() - 400]).unwrap();
     assert!(ok(&["text", &cut]).text().contains("Page one"));

@@ -1,7 +1,7 @@
 #![cfg(all(feature = "html", feature = "images"))]
 
 //! Native tests for the `Pdf_RegisterFonts` / `Pdf_DecodeImage` wasm API
-//! endpoints (the sync twins run natively; the async wasm exports are thin
+//! endpoints (the `*Sync` functions run natively; the async wasm exports are thin
 //! wrappers over the same inner functions).
 
 use printpdf::wasm::api::{Pdf_DecodeImageSync, Pdf_HtmlToDocumentSync, Pdf_RegisterFontsSync};
@@ -26,7 +26,7 @@ fn registered_fonts_participate_in_every_render() {
     assert_eq!(r["status"], 0, "register: {r}");
     assert_eq!(r["data"]["registered"], 1);
 
-    // No fonts in the call itself — the registered one must still resolve.
+    // The call has no fonts of its own; the registered one must still resolve.
     let r = call(
         Pdf_HtmlToDocumentSync,
         json!({

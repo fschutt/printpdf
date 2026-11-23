@@ -1,9 +1,9 @@
-//! `from_html` never answers `Ok` with an empty document.
+//! `from_html` does not return `Ok` with an empty document.
 //!
 //! A page the HTML loader could not read used to come back as `Ok(PdfDocument)`
 //! with no pages and the reason only in `warnings` (pdfocr #11: a noncharacter in
 //! the text dropped the whole page). A conversion either gives pages or an `Err`
-//! that says why; the warnings keep their details either way.
+//! that gives the reason; the warnings keep their details either way.
 
 #![cfg(feature = "html")]
 
@@ -11,8 +11,8 @@ use std::collections::BTreeMap;
 
 use printpdf::{GeneratePdfOptions, PdfDocument};
 
-/// Characters XML 1.0 excludes from `Char` (a strict loader refuses them; a
-/// normalizing one replaces them). Whatever the loader does, the answer is pages
+/// Characters XML 1.0 excludes from `Char` (a strict loader rejects them; a
+/// normalizing one replaces them). Whatever the loader does, the result is pages
 /// or an error, never an empty `Ok`.
 #[test]
 fn text_with_characters_xml_excludes_gives_pages_or_an_error() {

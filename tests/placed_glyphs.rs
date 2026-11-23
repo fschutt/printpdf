@@ -1,6 +1,6 @@
-//! `show_placed_glyphs`: glyphs drawn exactly where a text layout put them - one kerned `TJ`
-//! per stretch of a font, marks raised with the text rise - and read as the layout's text
-//! through an `/ActualText` span where their own `/ToUnicode` text can not say it.
+//! `show_placed_glyphs`: glyphs drawn where a text layout put them (one kerned `TJ` per
+//! stretch of a font, marks raised with the text rise) that read as the text of the layout,
+//! through an `/ActualText` span where their own `/ToUnicode` text cannot give it.
 //!
 //! Uses the deterministic mock font (see `scripts/gen_mock_fonts.py`): 1000 units/em, gid 2.. =
 //! 'A'.. with advance 300 + 50 i, so every expected kern is exact.
@@ -161,7 +161,7 @@ fn saved(glyphs: &[PlacedGlyph], text: &str) -> Vec<u8> {
 #[test]
 fn letters_drawn_with_one_glyph_read_as_the_layouts_text() {
     // "AB" drawn with A's glyph twice (as two Arabic letters share one body): the glyphs'
-    // /ToUnicode text can not tell them apart, so the span keeps its /ActualText
+    // /ToUnicode text cannot distinguish them, so the span keeps its /ActualText
     let shared = [glyph(2, 0.0, 0.0, "A"), glyph(2, 3.0, 0.0, "B")];
     let ops = page_ops(&saved(&shared, "AB"));
     assert_eq!(actual_texts(&ops), ["AB"], "{ops:#?}");

@@ -1,26 +1,25 @@
-# POST-RELEASE WATCHDOG.
+# Post-release checks of the published crate.
 #
-# Everything in ci.yaml builds the WORKING TREE with whatever dependency resolution the
-# runner computes that day. A consumer installs the PUBLISHED ARTIFACT with their own
-# resolution — an existing workspace lockfile, an older toolchain, a different day's
-# registry. 0.11.0/0.11.1 shipped uninstallable exactly through that gap (#279): lopdf
-# 0.44's `time` feature only compiles against `time` >= 0.3.48, CI's fresh resolution
-# on a current toolchain picked 0.3.53 and stayed green, and every consumer whose
-# lockfile or MSRV-aware resolver landed on time <= 0.3.47 got a compile error in lopdf.
+# Everything in ci.yaml builds the working tree with whatever dependency resolution the
+# runner computes that day. A consumer installs the published crate with their own
+# resolution: an existing workspace lockfile, an older toolchain, a different day's
+# registry. 0.11.0 and 0.11.1 shipped uninstallable through that gap (#279): lopdf 0.44's
+# `time` feature only compiles against `time` >= 0.3.48, the fresh resolution of CI on a
+# current toolchain picked 0.3.53 and passed, and every consumer whose lockfile or
+# MSRV-aware resolver landed on time <= 0.3.47 got a compile error in lopdf.
 #
-# This workflow closes the gap AFTER the fact: it installs the *published crates.io
-# artifact* into a pristine project, with no checkout and no lockfile, the way a consumer
-# does. It runs:
+# This workflow checks after the release. It installs the published crate from crates.io
+# into a new project, with no checkout and no lockfile, the way a consumer does. It runs:
 #
-#   - on every push to master:  verifies the version currently named in Cargo.toml, i.e.
-#     the release commit for 0.11.x goes RED within minutes if that release is broken.
-#     For commits whose message starts with "release", it polls crates.io for up to
-#     20 minutes (publish and push order is not fixed) and FAILS if the version never
-#     appears — a release commit asserts a release exists.
-#   - daily (cron): verifies the latest published version against the CURRENT dependency
-#     ecosystem. A new release of any dependency in our semver ranges can break
-#     resolution without any commit here; this is the only job that notices.
-#   - manually (workflow_dispatch), optionally for an explicit version.
+#   - on every push to master: checks the version named in Cargo.toml, so that a release
+#     commit fails within minutes if its release is broken. For commits whose message
+#     starts with "release", it polls crates.io for up to 20 minutes (the order of publish
+#     and push is not fixed) and fails if the version never appears, because a release
+#     commit claims that a release exists.
+#   - daily (cron): checks the latest published version against the current dependency
+#     versions. A new release of a dependency within our semver ranges can break
+#     resolution without a commit here, and only this job notices.
+#   - manually (workflow_dispatch), optionally for a given version.
 name: Post-release checks
 
 on:
@@ -44,7 +43,8 @@ concurrency:
 
 env:
   # Sparse-index entry for printpdf: one JSON line per published version, with `yanked`.
-  # Unauthenticated, uncached-enough, and much friendlier than the crates.io API.
+  # Needs no authentication and is cached only briefly. Preferred over the crates.io API
+  # for polling.
   INDEX_URL: https://index.crates.io/pr/in/printpdf
 
 jobs:
@@ -64,8 +64,8 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_VERSION: ${{ inputs.version }}
-          # Via env, not inline interpolation: commit messages are attacker-ish input
-          # (quotes, backticks) and must not be spliced into the script text.
+          # Passed through env, not interpolated inline: commit messages are untrusted input
+          # (quotes, backticks) and must not be inserted into the script text.
           HEAD_COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
           set -euo pipefail
@@ -95,8 +95,8 @@ jobs:
               | jq -e --arg v "$VERSION" 'select(.vers == $v and (.yanked | not))' > /dev/null
           }
 
-          # A push whose head commit message starts with "release" claims this version
-          # is being published right now — wait for the index instead of skipping.
+          # A push whose head commit message starts with "release" is treated as a publish
+          # in progress for this version: wait for the index instead of skipping.
           RELEASE_COMMIT=false
           if [ "$EVENT_NAME" = "push" ] \
              && printf '%s' "$HEAD_COMMIT_MESSAGE" | head -n1 | grep -qi '^release'; then
@@ -130,7 +130,7 @@ jobs:
             exit 1
           fi
           if [ "$PUBLISHED" = false ]; then
-            echo "::notice::printpdf $VERSION is not on crates.io — nothing to verify (normal for pre-release pushes)."
+            echo "::notice::printpdf $VERSION is not on crates.io, so there is nothing to verify (normal for pre-release pushes)."
           fi
 
   # Install the published crate the way a consumer does: pristine project, no checkout,
@@ -149,8 +149,8 @@ jobs:
           - { name: "default features, windows", os: windows-latest, args: "" }
           - { name: "default features, macos", os: macos-latest, args: "" }
           - { name: "no default features", os: ubuntu-latest, args: "--no-default-features" }
-          # The exact repro from #279, plus a regression step below that re-checks it
-          # with an old `time` pinned in the consumer's lockfile.
+          # The repro from #279, and a step below that checks it again with an old `time`
+          # pinned in the consumer's lockfile.
           - { name: "jpeg only (issue #279)", os: ubuntu-latest, args: "--no-default-features --features jpeg", regression279: true }
           - { name: "all image formats", os: ubuntu-latest, args: "--no-default-features --features images,png,jpeg,gif,tiff,bmp,webp,ico,tga,hdr,dds,pnm" }
           - { name: "svg", os: ubuntu-latest, args: "--no-default-features --features svg" }
@@ -171,7 +171,7 @@ jobs:
           set -euo pipefail
           cargo new "$RUNNER_TEMP/consumer"
           cd "$RUNNER_TEMP/consumer"
-          # $ADD_ARGS is intentionally word-split.
+          # $ADD_ARGS is not quoted, so that it is word-split.
           cargo add "printpdf@=$VERSION" $ADD_ARGS
           if [ -n "$TARGET" ]; then
             cargo check --target "$TARGET"
@@ -184,17 +184,18 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/consumer"
-          # Consumers rarely have a fresh lockfile, so the published crate must build
-          # at its declared dependency FLOORS — a floor that doesn't compile is exactly
-          # how #279 shipped (every time <= 0.3.47 broke inside lopdf's `time` feature).
+          # Consumers rarely have a fresh lockfile, so the published crate must build at its
+          # declared dependency floors. A floor that does not compile is how #279 shipped
+          # (every time <= 0.3.47 broke inside lopdf's `time` feature).
           # time 0.3.36 and image 0.25.2 are printpdf's declared floors.
-          # Unpinnable (floors moved) = skip; the scenario is then inexpressible.
+          # A pin that is not possible (the floors moved) is skipped: that scenario can no
+          # longer be built.
           PINNED=false
           if cargo update -p time --precise 0.3.36; then PINNED=true; else
-            echo "::notice::time 0.3.36 no longer pinnable in this graph — skipping that scenario."
+            echo "::notice::time 0.3.36 can no longer be pinned in this graph, so that scenario is skipped."
           fi
           if cargo update -p image --precise 0.25.2; then PINNED=true; else
-            echo "::notice::image 0.25.2 no longer pinnable in this graph — skipping that scenario."
+            echo "::notice::image 0.25.2 can no longer be pinned in this graph, so that scenario is skipped."
           fi
           if [ "$PINNED" = true ]; then
             cargo check

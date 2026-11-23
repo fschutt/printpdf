@@ -1,22 +1,21 @@
 //! Verification against *external* PDF tools (poppler).
 //!
-//! Everything else in this repo checks printpdf against printpdf. That is exactly how
-//! issue #277 escaped: the writer emitted an empty `/FontFile2`, the reader was happy to
-//! read a font resource back, and the round-trip test went green while Acrobat refused
-//! the file outright.
+//! Every other test in this repo checks printpdf against printpdf. That is how issue #277
+//! escaped: the writer emitted an empty `/FontFile2`, the reader still found a font
+//! resource, the round-trip test passed, and Acrobat rejected the file.
 //!
-//! These tests use `pdffonts` and `pdftotext` (poppler) as an oracle that shares no code
-//! with printpdf. They answer the two questions a user actually cares about:
+//! These tests use `pdffonts` and `pdftotext` (poppler), which share no code with printpdf,
+//! to check two things:
 //!
-//!   1. **Does the font embed cleanly?** — `pdffonts` prints
+//!   1. Does the font embed cleanly? `pdffonts` prints
 //!      `Syntax Error: Embedded font file may be invalid` when it cannot parse the
-//!      embedded program. That single line is the entire content of issue #277.
-//!   2. **Is the text copy-able?** — `pdftotext` extracts text the same way a reader's
-//!      copy/paste and a search engine's indexer do, by inverting `/ToUnicode`. If the
-//!      CMap is wrong, the page can *look* perfect and still yield mojibake.
+//!      embedded program. That line is the symptom of issue #277.
+//!   2. Is the text copy-able? `pdftotext` extracts text the way a reader's copy and paste
+//!      and a search indexer do, by inverting `/ToUnicode`. With a wrong CMap the page can
+//!      look correct and still extract as mojibake.
 //!
 //! The tests skip themselves when poppler is not installed, so a bare `cargo test` still
-//! works; CI installs `poppler-utils` so they always run there.
+//! works. CI installs `poppler-utils`, so they run there.
 
 #![cfg(feature = "text_layout")]
 
@@ -39,13 +38,13 @@ const NOTO_JP_OTF: &[u8] = include_bytes!("../examples/assets/fonts/NotoSansJP-R
 // poppler plumbing
 // ---------------------------------------------------------------------------
 
-/// True only when *every* poppler tool these tests need is present and actually works.
+/// True when every poppler tool these tests need is present and works.
 ///
-/// A spawn-only check is not enough. The Windows CI runner has something called
-/// `pdftotext` on its PATH but no `pdffonts` at all, so a per-tool check let the tests
-/// start and then fail mid-run — some with "program not found", others with a broken pipe
-/// or silently empty output. Demand a real poppler version banner from each tool, and gate
-/// every test on all of them.
+/// Checking that a tool starts is not enough. The Windows CI runner has a program called
+/// `pdftotext` on its PATH but no `pdffonts`, so a per-tool check let the tests start and
+/// then fail mid-run: some with "program not found", others with a broken pipe or with empty
+/// output and no error. Each tool must print a poppler version banner, and every test is
+/// gated on all of them.
 fn poppler_ready() -> bool {
     ["pdffonts", "pdftotext"].iter().all(|tool| {
         Command::new(tool)
@@ -53,7 +52,7 @@ fn poppler_ready() -> bool {
             .output()
             .map(|out| {
                 // poppler prints "<tool> version X.Y.Z / Copyright ... The Poppler
-                // Developers" — on stderr for most builds.
+                // Developers", on stderr in most builds.
                 let banner = format!(
                     "{}{}",
                     String::from_utf8_lossy(&out.stdout),
@@ -68,9 +67,9 @@ fn poppler_ready() -> bool {
 
 /// Run a poppler tool with the PDF on stdin, returning (stdout, stderr).
 ///
-/// Callers pass the trailing file arguments themselves: poppler spells "read stdin" as a
-/// `-` in the input-file slot, and `pdftotext` needs a *second* `-` for the output slot,
-/// or it writes to `<stdin>.txt` on disk and prints nothing.
+/// Callers pass the trailing file arguments themselves. poppler reads stdin when the input
+/// file is `-`, and `pdftotext` needs a second `-` for the output file, or it writes
+/// `<stdin>.txt` to disk and prints nothing.
 fn poppler(tool: &str, pdf: &[u8], args: &[&str]) -> (String, String) {
     let mut child = Command::new(tool)
         .args(args)
@@ -94,7 +93,7 @@ fn poppler(tool: &str, pdf: &[u8], args: &[&str]) -> (String, String) {
     )
 }
 
-/// `pdffonts` — one row per font, plus any syntax errors on stderr.
+/// The output of `pdffonts`: one row per font, plus any syntax errors on stderr.
 struct PdfFontsReport {
     stderr: String,
     rows: Vec<PdfFontsRow>,
@@ -132,12 +131,12 @@ impl PdfFontsReport {
     }
 
     /// The line from issue #277. Poppler prints it when the `/FontFile*` stream is not a
-    /// font it can parse — which an empty stream certainly is not.
+    /// font it can parse, as with an empty stream.
     fn assert_no_font_errors(&self, ctx: &str) {
         assert!(
             !self.stderr.contains("Embedded font file may be invalid"),
             "{ctx}: pdffonts rejected the embedded font program.\n\
-             This is issue #277 — the PDF is structurally valid but no reader can render \
+             This is issue #277: the PDF is structurally valid but no reader can render \
              the text.\npdffonts stderr:\n{}",
             self.stderr.trim()
         );
@@ -156,7 +155,7 @@ impl PdfFontsReport {
     }
 }
 
-/// `pdftotext` — this is literally what copy/paste and search do.
+/// The text of the PDF as `pdftotext` extracts it, the way copy and paste and search do.
 fn extract_text(pdf: &[u8]) -> String {
     // `pdftotext - -` : PDF from stdin, extracted text to stdout.
     let (stdout, _) = poppler("pdftotext", pdf, &["-", "-"]);
@@ -227,7 +226,7 @@ macro_rules! require_poppler {
 // pdffonts: does the font program embed cleanly?
 // ===========================================================================
 
-/// The exact reproduction from issue #277, checked with the exact tool the reporter used.
+/// The reproduction from issue #277, checked with the tool the reporter used.
 ///
 /// 0.10.0 output:
 /// ```text
@@ -250,11 +249,11 @@ fn pdffonts_accepts_the_embedded_truetype_program() {
             .find(|r| r.name.contains("Roboto"))
             .unwrap_or_else(|| panic!("subset={subset}: Roboto not listed by pdffonts"));
 
-        assert!(row.embedded, "subset={subset}: pdffonts says Roboto is not embedded");
+        assert!(row.embedded, "subset={subset}: pdffonts reports Roboto as not embedded");
         assert!(
             row.has_unicode,
-            "subset={subset}: pdffonts says Roboto has no Unicode map — text will not be \
-             copy-able"
+            "subset={subset}: pdffonts reports no Unicode map for Roboto, so the text will not \
+             be copy-able"
         );
     }
 }
@@ -271,14 +270,14 @@ fn pdffonts_accepts_the_embedded_cff_program() {
 }
 
 // ===========================================================================
-// pdftotext: is the text actually copy-able?
+// pdftotext: is the text copy-able?
 // ===========================================================================
 
-/// Round-trip through poppler's text extractor — the same path as Ctrl+C in a reader.
+/// Round trip through poppler's text extractor, the same path as Ctrl+C in a reader.
 ///
-/// This catches a whole class of bugs that leave the *rendering* perfect: a `/ToUnicode`
-/// CMap keyed by the wrong glyph ids, subset renumbering applied to the CMap but not the
-/// content stream (or vice versa), or a missing CMap entirely.
+/// This catches bugs that leave the rendering correct: a `/ToUnicode` CMap keyed by the
+/// wrong glyph ids, subset renumbering applied to the CMap but not to the content stream (or
+/// the other way round), or a missing CMap.
 #[test]
 fn pdftotext_roundtrips_external_font_text() {
     require_poppler!();
@@ -348,11 +347,11 @@ fn pdftotext_roundtrips_builtin_font_text() {
 /// read : "GrÃ¼ÃŸe aus KÃ¶ln"
 /// ```
 ///
-/// `WinAnsiEncoding` is a single-byte encoding that *does* contain ä/ö/ü/é/£, so this text
-/// is perfectly representable and must round-trip. printpdf was writing the raw UTF-8
-/// bytes, so `ü` (U+00FC, UTF-8 `C3 BC`) arrived as the two WinAnsi characters `Ã¼`. The
-/// cause was `Encoding::SimpleEncoding(b"WinAnsiEncoding")`, a name lopdf 0.39 does not
-/// recognise — it silently fell through to `text.as_bytes()`.
+/// `WinAnsiEncoding` is a single-byte encoding that contains ä/ö/ü/é/£, so this text can be
+/// represented and must round-trip. printpdf wrote the raw UTF-8 bytes, so `ü` (U+00FC,
+/// UTF-8 `C3 BC`) was read as the two WinAnsi characters `Ã¼`. The cause was
+/// `Encoding::SimpleEncoding(b"WinAnsiEncoding")`: lopdf 0.39 does not recognise that name,
+/// and the text fell through to `text.as_bytes()` without a warning.
 #[test]
 fn pdftotext_roundtrips_builtin_font_non_ascii() {
     require_poppler!();
@@ -414,10 +413,10 @@ fn pdftotext_roundtrips_builtin_and_external_together() {
     }
 }
 
-/// The `'` and `"` operators show text exactly like `Tj` does, so they must encode for the
-/// selected font too. They used to emit `text.as_bytes()` unconditionally — raw UTF-8,
-/// which is wrong for a WinAnsi built-in font *and* wrong for an Identity-H external font
-/// (where the bytes have to be glyph ids).
+/// The `'` and `"` operators show text like `Tj` does, so they must encode for the selected
+/// font too. They used to emit `text.as_bytes()` unconditionally, which is raw UTF-8: wrong
+/// for a WinAnsi built-in font and wrong for an Identity-H external font (where the bytes
+/// have to be glyph ids).
 #[test]
 fn pdftotext_roundtrips_quote_operators() {
     require_poppler!();
@@ -435,8 +434,8 @@ fn pdftotext_roundtrips_quote_operators() {
                     size: Pt(24.0),
                 },
                 Op::SetLineHeight { lh: Pt(28.0) },
-                // `'` moves to the *next* line before showing, so start near the top of the
-                // page — from the default origin it would draw below y=0, off the page.
+                // `'` moves to the next line before showing, so start near the top of the
+                // page: from the default origin it would draw below y=0, off the page.
                 Op::SetTextCursor {
                     pos: Point {
                         x: Mm(20.0).into(),

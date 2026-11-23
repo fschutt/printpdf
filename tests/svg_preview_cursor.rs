@@ -20,6 +20,6 @@ fn set_text_cursor_text_is_on_page_not_at_bottom() {
     let m = seg.split("matrix(").nth(1).expect("a matrix()").split(')').next().unwrap();
     let f: f32 = m.split_whitespace().nth(5).unwrap().parse().unwrap();
     // PDF y=760 near the top -> SVG y = ph - 760 ~= 82, well within the page and
-    // nowhere near the bottom (ph).
+    // far from the bottom (ph).
     assert!(f > 0.0 && f < ph * 0.5, "text baseline f={f} should be near the top, not the bottom (ph={ph})");
 }

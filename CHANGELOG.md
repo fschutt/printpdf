@@ -26,6 +26,7 @@ All notable changes to printpdf are documented in this file. The format follows
 - `xml_to_pdf_pages` and `xml_to_pdf_pages_debug` return `Err` when the page, or the area inside the margins, is NaN or outside 1 to 1,000,000 pt.
 - A page of a parsed document that cannot be read becomes an empty page with a warning instead of failing the whole document.
 - printpdf depends on `glyph-names` and `encoding_rs` directly (both were in the tree through allsorts).
+- **Breaking:** `SeperableBlendMode`, `NonSeperableBlendMode`, `BlendMode::Seperable` and `BlendMode::NonSeperable` are spelled `SeparableBlendMode`, `NonSeparableBlendMode`, `BlendMode::Separable` and `BlendMode::NonSeparable`. The two old type names remain as deprecated aliases; the variants have no alias. JSON is unchanged: `BlendMode` is untagged, so a document holds only the name of the inner mode (`"multiply"`, `"hue"`).
 - `Pt` and `Mm` order by `f32::total_cmp` (-0.0 sorts before 0.0, NaN last), so `==` and `cmp` can differ within the 0.0005 tolerance of `==`. `Px` addition and subtraction saturate. `PageState` has two more public fields, `untracked_saves` and `untracked_marked_content`.
 
 ### Documentation
@@ -35,13 +36,13 @@ All notable changes to printpdf are documented in this file. The format follows
 ### Removed
 
 - **Breaking:** the `font_embedding` and `image_optimization` fields of `GeneratePdfOptions`. `from_html` never read them: fonts are always embedded, and image recompression is `PdfSaveOptions::image_optimization`. JSON that still contains the fields is accepted and the fields are ignored.
-- **Breaking:** `render_to_svg` and `render_to_svg_async` are no longer public. Use `PdfPage::to_svg`, `PdfPage::to_svg_async` or `PdfDocument::page_to_svg`; `PdfToSvgOptions` stays.
+- **Breaking:** `render_to_svg` and `render_to_svg_async` are no longer public. Use `PdfPage::to_svg`, `PdfPage::to_svg_async` or `PdfDocument::page_to_svg`; `PdfToSvgOptions` is unchanged.
 - Unused files: the working notes of the image decoding change, `subset.ttf`, `build.sh`, a disabled shape test and two example files that were never registered. `CHANGELOG2.md` is merged into this file.
 
 ### Fixed
 
 - Saving a document no longer panics when every bookmark points at a page that does not exist, for example after the pages were removed from a parsed document. The outline `/Count` now counts only the bookmarks that are written.
-- Reading a CMap (`/ToUnicode` or a Type0 `/Encoding`) no longer panics on a multi-byte character inside a hex token such as `<000é000>`; the token is an error and only costs that font its map.
+- Reading a CMap (`/ToUnicode` or a Type0 `/Encoding`) no longer panics on a multi-byte character inside a hex token such as `<000é000>`; the token is an error, and only that font loses its map.
 - A `begincidrange` whose destination runs past `u32::MAX` maps the affected codes to CID 0 (notdef) instead of overflowing.
 - Hostile files no longer make the parser loop, run out of memory or overflow the stack. A bookmark `/Next` cycle stops with a warning. References that fan out (a 2 KB file took 1.6 GB) are inlined within a budget of 2 million objects and 256 MiB per document. A page tree whose `/Count` is huge no longer panics with `capacity overflow` (the parser, `optimize_text` and the form reader read the page list page by page). Image and soft-mask sizes that overflow are rejected. A form field value that refers to itself overflowed the stack: values are read to a depth of 8 and 4096 objects.
 - Every stream read from a document inflates to at most 256 MiB (CMaps 16 MiB), and `RawImage::decode_from_bytes` sets limits of 512 MiB and 2^20 pixels per side.
@@ -49,7 +50,7 @@ All notable changes to printpdf are documented in this file. The format follows
 - ToUnicode and CID CMaps are limited to 2^20 entries and 1024 codespace ranges, a `usecmap` chain no longer takes quadratic time, and the CFF width scan stops after 10,000 steps per glyph (subroutine fan-out hung it). `/W` runs and the synthetic sfnt of a CFF font no longer overflow.
 - A multi-byte first character of a timezone offset, and offset parts that overflow, no longer panic in the date parser.
 - The arc of a rounded corner is cut into at most 256 segments (a radius of 1e5 made a million points).
-- A simple font with an embedded CFF program (`/Subtype /Type1` with `/FontFile3 /Type1C`, as Quartz, Distiller and ps2pdf write it) survives parse and save. A bare CFF font had no character map, so no character found a glyph on save and the font was dropped, with the text unreadable. The font now gets a map from its glyph names (Adobe Glyph List).
+- A simple font with an embedded CFF program (`/Subtype /Type1` with `/FontFile3 /Type1C`, as Quartz, Distiller and ps2pdf write it) is kept through parse and save. A bare CFF font had no character map, so no character matched a glyph on save, and the font was dropped and its text became unreadable. The font now gets a map from its glyph names (Adobe Glyph List).
 - The text of a simple font follows its `/Encoding` (`StandardEncoding`, `MacRomanEncoding`, `WinAnsiEncoding` and `/Differences`) and the built-in encoding of its CFF program, where it used to read every code as WinAnsi (`ƒtats-Unis` for `États-Unis`). With poppler as the reference, parse, save and parse again keeps 100% of the words of an Apple CFF PDF and about 80% of two TeX PDFs; it was 0%, 7% and 5%.
 - The SVG output (`PdfPage::to_svg`, `PdfDocument::page_to_svg`, the wasm `Pdf_PageToSvg`) escapes every string it takes from a PDF: the tags of marked content, marker ids, layer ids and names, link targets, font names and the names of unknown operators. A crafted PDF could add an `onmouseover` attribute or a `<script>` element through them, which runs wherever the SVG is inlined into a page, as the web demo does. A link other than `http`, `https`, `mailto`, `tel` or a relative reference (`javascript:`, `data:`) is left out with a warning. Font names in the `@font-face` rule and the `<text>` elements keep only letters, digits and `.`, `-`, `+`, `_`.
 

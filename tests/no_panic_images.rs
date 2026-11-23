@@ -1,6 +1,6 @@
-//! Images that disagree with themselves, files that ask for too much, and pages that nest too
-//! deeply must give an error, a warning or a degraded result. They must not panic, hang or
-//! allocate from an unchecked size (on `wasm32` a panic traps the whole module).
+//! Images whose size, format and data do not match, files that need too much memory, and pages
+//! that nest too deeply must give an error, a warning or a degraded result. They must not panic,
+//! hang or allocate from an unchecked size (on `wasm32` a panic traps the whole module).
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::mpsc;
@@ -406,7 +406,7 @@ mod with_images {
                     let r = im.resize_to_fit_size(100);
                     (r, im.pixels.is_empty(), im.width, im.height)
                 });
-                // either refused, or untouched, or scaled to something small
+                // either an error, or an untouched image, or one scaled to something small
                 if result.0.is_ok() && !result.1 {
                     assert!(result.2.saturating_mul(result.3) <= 100, "{format:?} {w}x{h}");
                 }
@@ -741,7 +741,7 @@ mod with_images {
 
     // --- decoding files ---
 
-    /// A PNG file whose header says `width` x `height` and that has no pixel data to speak of.
+    /// A PNG file whose header declares `width` x `height` and that has hardly any pixel data.
     #[cfg(feature = "png")]
     fn png_with_header(width: u32, height: u32, bit_depth: u8, color_type: u8) -> Vec<u8> {
         fn crc32(data: &[u8]) -> u32 {
@@ -896,7 +896,7 @@ mod with_images {
         assert_eq!(opened, svg.matches("</g>").count(), "groups are balanced");
         assert!(
             warnings.iter().any(|w| w.msg.contains("nest")),
-            "a warning says the nesting is cut off: {warnings:?}"
+            "a warning reports that the nesting is cut off: {warnings:?}"
         );
     }
 
@@ -1092,7 +1092,7 @@ mod with_images {
             });
             for reply in [replies.0, replies.1] {
                 let reply: serde_json::Value =
-                    serde_json::from_str(&reply).expect("the API answers with JSON");
+                    serde_json::from_str(&reply).expect("the API returns JSON");
                 assert_eq!(reply["status"], 0, "{reply}");
             }
         }

@@ -33,8 +33,8 @@ only built with the `js-sys` feature.
 - Enums with data are `{ "type": "<variant>", "data": ... }`.
 - Field names are `camelCase` for the document model (`PdfDocument`, `PdfPage`) and for
   the request and response objects (`returnByteArray`, `maxImageSize`).
-- Two option structs keep `snake_case`, and a wrongly spelled name is silently
-  ignored: `GeneratePdfOptions` (`page_width`) and `PdfSaveOptions` (`subset_fonts`).
+- Two option structs keep `snake_case`, and a misspelled name is ignored without an
+  error: `GeneratePdfOptions` (`page_width`) and `PdfSaveOptions` (`subset_fonts`).
 - Binary data (images, fonts, PDF bytes) is a base64 string. A `data:...;base64,`
   prefix is accepted on input. A number array is accepted as well.
 

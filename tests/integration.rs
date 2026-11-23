@@ -1,4 +1,4 @@
-// HTML layout — only compiled with the `html` feature.
+// HTML layout; compiled only with the `html` feature.
 #![cfg(feature = "html")]
 
 // tests/wasm_api_tests.rs
@@ -255,7 +255,7 @@ fn test_html_to_document() {
     println!("Generated document:");
     println!("  Number of pages: {}", output.pages.len());
     
-    // Print ALL PDF operations for the first page
+    // Print all PDF operations of the first page
     if !output.pages.is_empty() {
         println!("\n=== ALL PDF OPERATIONS FOR PAGE 0 ===");
         for (idx, op) in output.pages[0].ops.iter().enumerate() {
@@ -502,7 +502,7 @@ fn test_html_uses_positioned_glyphs_not_text_operators() {
 /// 
 /// Verifies:
 /// - List markers are generated (•)
-/// - List items are properly positioned (not overlapping)
+/// - List items are positioned without overlap
 /// - Counter auto-increment works for list-items
 #[test]
 fn test_html_unordered_list() {
@@ -587,7 +587,7 @@ li { display: list-item; margin: 5px 0; }
     assert!(!y_positions.is_empty(), "Should have at least 1 Y position");
     assert!(unique_y_positions.len() >= 2, "Should have at least 2 unique Y positions (header + list items)");
     
-    // Verify that unique positions are actually different (no exact overlap between lines)
+    // Verify that unique positions differ (no exact overlap between lines)
     for i in 1..unique_y_positions.len() {
         assert_ne!(
             unique_y_positions[i], unique_y_positions[i-1],
@@ -721,7 +721,7 @@ li { display: list-item; margin: 3px 0; }
 /// 
 /// Verifies:
 /// - Unicode characters in markers work (Α, Β, Γ)
-/// - Font fallback system handles Greek properly
+/// - The font fallback system handles Greek letters
 /// - query_for_text() integration works
 #[test]
 fn test_html_greek_numerals() {

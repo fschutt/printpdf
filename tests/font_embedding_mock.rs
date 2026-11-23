@@ -1,25 +1,25 @@
 //! Deterministic font-embedding tests against the mock fonts from
 //! `scripts/gen_mock_fonts.py` (committed under `tests/assets/fonts/mock/`).
 //!
-//! The three mock fonts share IDENTICAL, exactly-defined metrics (1000 units per
-//! em, every glyph a DISTINCT advance width), so these tests verify glyph
-//! *identity* and layout *math* against constants — the strategy azul-layout uses
-//! for its text tests — instead of trusting a second font parser:
+//! The three mock fonts share the same defined metrics (1000 units per em, a different
+//! advance width for every glyph), so these tests check glyph identity and layout math
+//! against constants, as azul-layout does for its text tests, instead of trusting a second
+//! font parser:
 //!
 //! ```text
 //! glyph    char   advance
-//! .notdef   —       500
+//! .notdef   -       500
 //! space    ' '      250
-//! A..J     A..J   300+50*i      (A=300, B=350, … J=750 — all distinct)
+//! A..J     A..J   300+50*i      (A=300, B=350, … J=750, all distinct)
 //! ```
 //!
-//! `mock_cff_cid.otf` is the #280 regression shape: a CID-keyed CFF whose charset
-//! is NOT identity and NOT monotonic (gid 2..11 ↦ CID 901, 811, 821, …, 891;
-//! space ↦ 700). A spec-following viewer (Acrobat, Preview) resolves every
-//! Identity-H code as a CID *through that charset* (ISO 32000-1, 9.7.4.2), so
-//! the content stream, `/W` and `/ToUnicode` must all be keyed by those CIDs.
-//! printpdf used to emit raw glyph ids — PDFium's code==GID fallback made that
-//! look fine in Chrome while Acrobat showed wrong or missing glyphs.
+//! `mock_cff_cid.otf` has the shape of the #280 bug: a CID-keyed CFF whose charset is
+//! neither identity nor monotonic (gid 2..11 ↦ CID 901, 811, 821, …, 891; space ↦ 700).
+//! A viewer that follows the spec (Acrobat, Preview) resolves every Identity-H code as a
+//! CID through that charset (ISO 32000-1, 9.7.4.2), so the content stream, `/W` and
+//! `/ToUnicode` must all be keyed by those CIDs. printpdf used to emit raw glyph ids.
+//! PDFium falls back to code == GID, which made that look correct in Chrome while Acrobat
+//! showed wrong or missing glyphs.
 //!
 //! Regenerate the fonts with `python3 scripts/gen_mock_fonts.py` (fontTools);
 //! the tests only read the committed binaries.
@@ -39,8 +39,8 @@ const MOCK_TTF: &[u8] = include_bytes!("./assets/fonts/mock/mock_ttf.ttf");
 const MOCK_CFF_NAMED: &[u8] = include_bytes!("./assets/fonts/mock/mock_cff_named.otf");
 const MOCK_CFF_CID: &[u8] = include_bytes!("./assets/fonts/mock/mock_cff_cid.otf");
 
-/// Uses A (first), J/I (last glyphs), B twice, and a space — order deliberately
-/// not the glyph order, so code sequences can't accidentally pass sorted.
+/// Uses A (first), J/I (last glyphs), B twice, and a space. The order is not the glyph
+/// order, so a sorted code sequence cannot pass by accident.
 const TEXT: &str = "ABC JIB";
 
 /// The defined advance width (1/1000 em units == font units at upm 1000).
@@ -281,7 +281,7 @@ fn viewer_resolve(program: &[u8], code: u16) -> u16 {
             .iter()
             .find_map(|(gid, cid)| (*cid == code).then_some(gid))
             .unwrap_or_else(|| {
-                panic!("code {code} is not a CID of the embedded charset — a viewer draws .notdef")
+                panic!("code {code} is not a CID of the embedded charset: a viewer draws .notdef")
             }),
         None => code,
     }
@@ -314,7 +314,7 @@ fn assert_mock_font_invariants(
     let codes = content_stream_codes(&pdf);
     let chars: Vec<char> = TEXT.chars().collect();
 
-    // -- container honesty ---------------------------------------------------
+    // -- container matches the program ---------------------------------------
     assert_eq!(font.cid_subtype, expected_subtype, "{ctx}: descendant subtype");
     assert_eq!(font.font_file_key, expected_font_file, "{ctx}: font file key");
     assert_eq!(
@@ -323,8 +323,8 @@ fn assert_mock_font_invariants(
         "{ctx}: font program magic"
     );
 
-    // -- subset tag discipline ----------------------------------------------
-    // 6-uppercase-letter tag iff actually subset, and BaseFont == FontName.
+    // -- subset tag ---------------------------------------------------------
+    // 6-uppercase-letter tag iff the font is subset, and BaseFont == FontName.
     let tagged = font.base_font.len() > 7 && font.base_font.as_bytes()[6] == b'+';
     assert_eq!(
         tagged, subset,
@@ -392,8 +392,8 @@ fn assert_mock_font_invariants(
         .join(" ");
     assert_eq!(extracted, "ABC JIB", "{ctx}: extracted text");
 
-    // Re-save and dissect again: the second generation must uphold the same
-    // code/glyph/width consistency (this is where a wrong CID->GID parse shows).
+    // Re-save and dissect again: the second generation must pass the same code, glyph
+    // and width checks (a wrong CID->GID parse shows up here).
     let mut resave_warnings = Vec::new();
     let resaved = parsed.save(&save_opts(subset), &mut resave_warnings);
     let font2 = written_font(&resaved);
@@ -440,7 +440,7 @@ fn mock_ttf_subset() {
 #[test]
 fn mock_cff_named_full_embed() {
     // Name-keyed CFF: code == gid in every viewer, so the whole OTTO sfnt is
-    // embedded as `/Subtype /OpenType` (`/CIDFontType0C` would be a lie — that
+    // embedded as `/Subtype /OpenType` (`/CIDFontType0C` would be wrong: that
     // name means a bare CFF table).
     assert_mock_font_invariants(
         MOCK_CFF_NAMED,
@@ -468,8 +468,8 @@ fn mock_cff_named_subset() {
 fn mock_cff_cid_full_embed() {
     // CID-keyed CFF: embedded as the bare `CFF ` table (`/CIDFontType0C`) so
     // FreeType-based viewers flag the face CID-keyed and resolve codes through
-    // the charset the same way Acrobat/Preview do (#280) — see
-    // `font::extract_cid_keyed_cff`. The table's own header starts with the CFF
+    // the charset the same way Acrobat/Preview do (#280). See
+    // `font::extract_cid_keyed_cff`. The table header starts with the CFF
     // major/minor version bytes, not `OTTO`.
     assert_mock_font_invariants(
         MOCK_CFF_CID,
@@ -493,10 +493,10 @@ fn mock_cff_cid_subset() {
     );
 }
 
-/// #280 canary, spelled out: for a CID-keyed CFF the Identity-H codes must be
-/// the charset CIDs — NOT glyph ids. The allsorts subsetter preserves the
-/// original CIDs in the subset charset, so the expected code sequence is the
-/// same with and without subsetting, and never equals the gid sequence.
+/// The #280 check: for a CID-keyed CFF the Identity-H codes must be the charset
+/// CIDs, not glyph ids. The allsorts subsetter keeps the original CIDs in the
+/// subset charset, so the expected code sequence is the same with and without
+/// subsetting, and never equals the gid sequence.
 #[test]
 fn cid_keyed_cff_codes_are_charset_cids() {
     for subset in [false, true] {
@@ -507,7 +507,7 @@ fn cid_keyed_cff_codes_are_charset_cids() {
         assert_eq!(
             codes, expected,
             "subset={subset}: content stream must emit the charset CIDs \
-             (901 for 'A', 700 for space, …), not glyph ids — Acrobat and \
+             (901 for 'A', 700 for space, …), not glyph ids: Acrobat and \
              Preview resolve codes through the charset (#280)"
         );
     }
@@ -524,7 +524,7 @@ fn parse_resolves_cids_through_charset() {
         .expect("parse");
 
     // The embedded program is the full mock font: glyph ids are the generation
-    // order (.notdef, space, A..J), NOT the CIDs.
+    // order (.notdef, space, A..J), not the CIDs.
     let expected_gids: BTreeMap<char, u16> = ('A'..='J')
         .enumerate()
         .map(|(i, c)| (c, 2 + i as u16))

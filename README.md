@@ -34,7 +34,7 @@ Experimental features:
     - Good enough for basic page layouting, book rendering, reports and forms,
       with automatic page-breaking
 
-NOT supported are:
+Not supported:
 
 - Patterns (tiling and shading patterns as fill or stroke colors)
 - File attachments
@@ -188,7 +188,7 @@ fn main() {
 
     let mut warnings = Vec::new();
 
-    // Text-showing ops must sit between StartTextSection and EndTextSection -
+    // Text-showing ops must be between StartTextSection and EndTextSection;
     // most viewers drop text outside of one (save() warns if you forget).
     let page1_contents = vec![
         Op::StartTextSection,

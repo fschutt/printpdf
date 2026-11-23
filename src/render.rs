@@ -90,7 +90,7 @@ impl PdfToSvgOptions {
     }
 }
 
-// The deepest `q` nesting that is kept. ISO 32000-1 (Annex C) puts the limit of a conforming file
+// The deepest `q` nesting that is kept. ISO 32000-1 (Annex C) sets the limit of a conforming file
 // at 28. A page that nests deeper is cut off, as every `q` copies the whole state.
 const MAX_GRAPHICS_STATE_DEPTH: usize = 256;
 
@@ -1135,7 +1135,7 @@ fn get_svg_transform(
     let mut transform = String::new();
 
     // The path points are already flipped to the page, u = (x, H - y), so the transform is
-    // flip . CTM . flip, which rewritten in u is (a x + c y + e, H - (b x + d y + f)).
+    // flip . CTM . flip. In u this is (a x + c y + e, H - (b x + d y + f)).
     let ctm_array = ctm.as_array();
     if *ctm != CurTransMat::Identity {
         let [a, b, c, d, e, f] = ctm_array;
@@ -1214,7 +1214,7 @@ impl GlyphOutlineDefs {
 /// Glyph ids from a shaper (`TextItem::GlyphIds`) are painted with the glyphs' own outlines, as
 /// the PDF shows them. Writing them as Unicode text would let the browser shape them a second
 /// time (isolated Arabic letters, broken ligatures). The `<text>` is still written, unpainted,
-/// so the preview stays selectable and searchable.
+/// so the text in the preview can still be selected and searched.
 ///
 /// Everything else (`TextItem::Text`, standard fonts, faces without outlines) is a painted
 /// `<text>`.
@@ -1397,8 +1397,8 @@ fn render_glyph_outlines(
 // Horizontal scaling (Tz) is folded into the x axis (text space, innermost), so
 // it scales both the glyph shapes and the pen advances, as in PDF.
 fn text_space_to_svg(gst: &GraphicsStateVec, page_height: f32) -> [f32; 6] {
-    // The glyph position lives entirely in this matrix (translation part), so
-    // the <text> x/y attributes stay at 0 to avoid double-applying the offset.
+    // The glyph position is set entirely by this matrix (translation part), so
+    // the <text> x/y attributes stay at 0 and the offset is not applied twice.
     //
     // Text is positioned two ways: azul's from_html sets a full text matrix (Tm),
     // while direct-API and parsed PDFs position with SetTextCursor / line breaks
@@ -1524,9 +1524,9 @@ fn render_text_items_to_svg(
                 // Each Codepoint may carry cid: Option<String> with the Unicode character
                 for cp in glyphs {
                     // A glyph with no Unicode attached must still occupy its slot:
-                    // dropping it silently un-syncs the preview from the PDF (the
-                    // extraction path shows U+FFFD for the same glyph — keep the
-                    // two consistent).
+                    // dropping it puts the preview out of step with the PDF (the
+                    // extraction path shows U+FFFD for the same glyph, and the two
+                    // must match).
                     let text = cp.cid.clone().unwrap_or_else(|| '\u{FFFD}'.to_string());
                     let escaped = escape_xml_text(&text);
                     if x_offset != 0.0 {
@@ -1544,7 +1544,7 @@ fn render_text_items_to_svg(
             }
             TextItem::Offset(offset) => {
                 // Convert from thousandths of an em to points
-                // In PDF, positive offset means moving LEFT (decreasing X)
+                // In PDF, a positive offset moves left (decreasing X)
                 x_offset -= *offset * font_size.0 / 1000.0;
             }
         }

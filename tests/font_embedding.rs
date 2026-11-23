@@ -1,18 +1,17 @@
 //! Structural verification of font embedding.
 //!
-//! These tests deliberately do **not** go through printpdf's own parser to check
-//! printpdf's writer — a bug that is symmetric across both would cancel itself out and
-//! the test would still pass. Instead they crack the produced PDF open with `lopdf`,
-//! walk down to the actual `/FontFile2` (or `/FontFile3`) stream, and assert on the
-//! bytes that a real reader (Acrobat, pdfium, poppler) would see.
+//! These tests do not use printpdf's own parser to check printpdf's writer: a bug that is
+//! the same on both sides would cancel out and the test would pass. They open the produced
+//! PDF with `lopdf`, find the `/FontFile2` (or `/FontFile3`) stream and check the bytes that
+//! a reader (Acrobat, pdfium, poppler) sees.
 //!
 //! # What broke in 0.10.0 (issue #277)
 //!
-//! azul-layout's `ParsedFont::from_bytes` stopped retaining the source font bytes (a
-//! deliberate perf change — layout and rasterization never read them, and holding them
-//! duplicated a 4.27 MiB `.ttc` once per face). printpdf read them straight off the
-//! struct and `.unwrap_or_default()`'d the `None` into an **empty `Vec<u8>`**, so every
-//! external font embedded as a zero-length `/FontFile2`:
+//! azul-layout's `ParsedFont::from_bytes` stopped retaining the source font bytes. This was
+//! a performance change: layout and rasterization never read them, and keeping them
+//! duplicated a 4.27 MiB `.ttc` once per face. printpdf read them off the struct and turned
+//! the `None` into an **empty `Vec<u8>`** with `.unwrap_or_default()`, so every external font
+//! embedded as a zero-length `/FontFile2`:
 //!
 //! ```text
 //! $ pdffonts font-test.pdf
@@ -21,17 +20,17 @@
 //! HEIGID+Roboto-Medium  CID TrueType  Identity-H  yes yes yes   <- "emb yes", but empty
 //! ```
 //!
-//! The PDF was 2,727 bytes instead of 165,238 and no glyph rendered. Nothing warned,
-//! nothing failed — the old round-trip test still passed, because it only asserted that
-//! *some* font resource came back.
+//! The PDF was 2,727 bytes instead of 165,238 and no glyph rendered. No warning or error
+//! came up, and the old round-trip test still passed, because it only checked that some
+//! font resource came back.
 //!
-//! So the invariants below are the ones that would have caught it:
-//!   - the font program is present, non-empty, and a *parseable sfnt*;
+//! The invariants below would have caught it:
+//!   - the font program is present, non-empty and a parseable sfnt;
 //!   - every glyph id in the content stream exists in that embedded program;
 //!   - `/W` and `/ToUnicode` are keyed by those same glyph ids;
-//!   - `/ToUnicode` maps them back to the exact source text (no mojibake);
-//!   - a font that genuinely cannot be embedded raises an error and omits `/FontFile2`
-//!     rather than writing an empty one.
+//!   - `/ToUnicode` maps them back to the source text (no mojibake);
+//!   - a font that cannot be embedded raises an error and omits `/FontFile2` instead of
+//!     writing an empty one.
 
 #![cfg(feature = "text_layout")]
 
@@ -46,7 +45,7 @@ use printpdf::{
 const ROBOTO_TTF: &[u8] = include_bytes!("../examples/assets/fonts/RobotoMedium.ttf");
 const NOTO_JP_OTF: &[u8] = include_bytes!("../examples/assets/fonts/NotoSansJP-Regular.otf");
 
-/// Text from the issue, plus a non-ASCII script to keep the CMap honest.
+/// Text from the issue, plus a non-ASCII script that exercises the CMap.
 const LATIN: &str = "Roboto";
 const CYRILLIC: &str = "Привет, как дела?";
 
@@ -113,7 +112,7 @@ fn assert_no_errors(warnings: &[PdfWarnMsg], ctx: &str) {
 // Structural inspection of the produced PDF (via lopdf, not printpdf's parser)
 // ---------------------------------------------------------------------------
 
-/// A font exactly as it appears in the written PDF.
+/// A font as it appears in the written PDF.
 #[derive(Debug)]
 struct EmbeddedFont {
     base_font: String,
@@ -192,8 +191,8 @@ fn parse_w_array(doc: &Document, w: &Object) -> Vec<(u16, i64)> {
     out
 }
 
-/// Walk Catalog -> Pages -> Page -> Resources -> Font and pull out every font, as
-/// written. Deliberately independent of printpdf's own deserializer.
+/// Walk Catalog -> Pages -> Page -> Resources -> Font and collect every font as written.
+/// Independent of printpdf's own deserializer.
 fn fonts_in(pdf: &[u8]) -> Vec<EmbeddedFont> {
     let doc = Document::load_mem(pdf).expect("lopdf must be able to load the PDF");
     let mut out = Vec::new();
@@ -273,7 +272,7 @@ fn fonts_in(pdf: &[u8]) -> Vec<EmbeddedFont> {
     out
 }
 
-/// Every glyph id the page's content stream actually draws.
+/// Every glyph id the page's content stream draws.
 ///
 /// With Identity-H encoding, `Tj`/`TJ` string operands are big-endian u16 glyph ids.
 fn content_stream_gids(pdf: &[u8]) -> Vec<u16> {
@@ -316,10 +315,10 @@ fn is_sfnt(bytes: &[u8]) -> bool {
 }
 
 // ===========================================================================
-// The #277 regression: the font program must actually be there
+// The #277 regression: the font program must be there
 // ===========================================================================
 
-/// The exact scenario from issue #277: `subset_fonts: false`, an external TTF.
+/// The scenario from issue #277: `subset_fonts: false`, an external TTF.
 ///
 /// In 0.10.0 this produced a 2,727-byte PDF whose `/FontFile2` stream was empty.
 #[test]
@@ -341,8 +340,8 @@ fn truetype_font_program_is_embedded_without_subsetting() {
     let program = font.program();
     assert!(
         !program.is_empty(),
-        "/FontFile2 stream is EMPTY — this is issue #277. The font parsed, the font dict \
-         was written, /W and /ToUnicode are present, and the PDF looks structurally fine \
+        "/FontFile2 stream is empty (issue #277). The font parsed, the font dict was \
+         written, /W and /ToUnicode are present, and the PDF looks structurally fine \
          to everything except a real PDF reader, which cannot extract the font."
     );
     assert!(
@@ -351,7 +350,7 @@ fn truetype_font_program_is_embedded_without_subsetting() {
         &program[..program.len().min(8)]
     );
 
-    // Embedding the *full* font must actually embed the full font.
+    // A full embed writes the whole font: more than half of the source size.
     assert!(
         program.len() > ROBOTO_TTF.len() / 2,
         "full-font embed wrote only {} bytes for a {}-byte font",
@@ -362,17 +361,17 @@ fn truetype_font_program_is_embedded_without_subsetting() {
     // The 0.10.0 PDF was 2,727 bytes. A PDF that embeds a 162 KB font cannot be.
     assert!(
         pdf.len() > 100_000,
-        "PDF is only {} bytes — the font program is missing (0.10.0 produced 2,727)",
+        "PDF is only {} bytes: the font program is missing (0.10.0 produced 2,727)",
         pdf.len()
     );
 
-    // And the embedded program must be a font, not just font-shaped bytes.
+    // The embedded program must itself parse as a font.
     let reparsed = ParsedFont::from_bytes(program, 0, &mut Vec::new())
         .expect("the embedded /FontFile2 must itself parse as a font");
     assert!(reparsed.num_glyphs() > 0);
 }
 
-/// Same, with subsetting on — the path the HTML renderer uses, and the default.
+/// Same, with subsetting on. This is the path the HTML renderer uses, and the default.
 #[test]
 fn truetype_font_program_is_embedded_with_subsetting() {
     let (pdf, warnings) = pdf_with_font(ROBOTO_TTF, LATIN, true);
@@ -401,10 +400,10 @@ fn truetype_font_program_is_embedded_with_subsetting() {
 /// A CFF/OpenType face must embed as `/FontFile3` + `CIDFontType0`, not `/FontFile2`.
 ///
 /// Regression test: `NotoSansJP-Regular.otf` begins with the `OTTO` magic, so its outlines
-/// are CFF — but printpdf used to write it as `CIDFontType2` + `/FontFile2`, both of which
-/// mean "TrueType `glyf` outlines". The font dictionary was lying about the bytes it
-/// carried. (`ParsedFont::font_type` reports `TrueType` even for OTTO faces, so the
-/// subtype is now taken from the sfnt magic of the program actually being embedded.)
+/// are CFF. printpdf used to write it as `CIDFontType2` + `/FontFile2`, both of which mean
+/// "TrueType `glyf` outlines", so the font dictionary named the wrong format for the
+/// embedded bytes. (`ParsedFont::font_type` reports `TrueType` even for OTTO faces, so the
+/// subtype is taken from the sfnt magic of the program being embedded.)
 #[test]
 fn cff_opentype_font_program_is_embedded() {
     let (pdf, warnings) = pdf_with_font(NOTO_JP_OTF, "こんにちは", true);
@@ -426,12 +425,12 @@ fn cff_opentype_font_program_is_embedded() {
 // Agreement between the content stream, the font program, /W and /ToUnicode
 // ===========================================================================
 
-/// Every glyph the page draws must exist in the font that got embedded.
+/// Every glyph the page draws must exist in the embedded font.
 ///
-/// Subsetting renumbers glyph ids. If the content stream keeps emitting the *original*
-/// ids while the embedded program has been renumbered (Identity-H means CID == GID),
-/// every glyph points at the wrong outline — the page renders as garbage even though
-/// the PDF is structurally valid and copy/paste still works.
+/// Subsetting renumbers glyph ids. If the content stream keeps emitting the original ids
+/// while the embedded program has been renumbered (Identity-H means CID == GID), every
+/// glyph points at the wrong outline. The page renders as garbage even though the PDF is
+/// structurally valid and copy and paste still works.
 #[test]
 fn content_stream_glyph_ids_exist_in_the_embedded_font() {
     for subset in [false, true] {
@@ -452,7 +451,7 @@ fn content_stream_glyph_ids_exist_in_the_embedded_font() {
         for gid in &gids {
             assert!(
                 *gid != 0,
-                "subset={subset}: content stream draws .notdef (gid 0) — the glyph was not \
+                "subset={subset}: content stream draws .notdef (gid 0), so the glyph was not \
                  found in the embedded font"
             );
             assert!(
@@ -465,12 +464,11 @@ fn content_stream_glyph_ids_exist_in_the_embedded_font() {
     }
 }
 
-/// `/ToUnicode` must map the glyph ids the content stream emits back to the *exact*
-/// source text.
+/// `/ToUnicode` must map the glyph ids the content stream emits back to the source text.
 ///
-/// This is what makes copy/paste and search work. It is also the assertion the previous
-/// test suite got wrong: it accepted either the real text *or* the literal mojibake
-/// `"\n\u{6}\u{4}\u{c}\t…"`, which meant a scrambled CMap passed as "fine".
+/// This is what makes copy and paste and search work. An earlier version of this test
+/// accepted either the real text or the literal mojibake `"\n\u{6}\u{4}\u{c}\t…"`, so a
+/// scrambled CMap passed.
 #[test]
 fn tounicode_maps_content_glyph_ids_back_to_the_source_text() {
     for text in [LATIN, CYRILLIC] {
@@ -500,8 +498,8 @@ fn tounicode_maps_content_glyph_ids_back_to_the_source_text() {
 
             assert_eq!(
                 recovered, text,
-                "{text:?} subset={subset}: /ToUnicode does not round-trip the source text — \
-                 copy/paste out of this PDF would yield {recovered:?}"
+                "{text:?} subset={subset}: /ToUnicode does not round-trip the source text: \
+                 copy and paste out of this PDF would give {recovered:?}"
             );
         }
     }
@@ -527,14 +525,14 @@ fn widths_are_keyed_by_content_glyph_ids_and_normalised() {
             // in 1/1000 em a Latin letter is ~400-700.
             assert!(
                 w < 2000,
-                "subset={subset}: gid {gid} has width {w} — looks like raw font units, not \
-                 1/1000 em (issue #271)"
+                "subset={subset}: gid {gid} has width {w}, which looks like raw font units, \
+                 not 1/1000 em (issue #271)"
             );
         }
     }
 }
 
-/// FontDescriptor metrics must be normalised to 1/1000 em, and CapHeight must be real.
+/// FontDescriptor metrics must be normalised to 1/1000 em, and CapHeight must not be 0.
 ///
 /// Regression test for issue #271 (metrics emitted in raw font units; CapHeight hardcoded
 /// to 0).
@@ -558,7 +556,7 @@ fn font_descriptor_metrics_are_normalised_to_1000_em() {
     // Roboto's upm is 2048; raw ascent is ~1946. Scaled it must be ~950.
     assert!(
         (0..=1500).contains(&ascent),
-        "/Ascent = {ascent}: not in 1/1000 em (raw font units leaked through — issue #271)"
+        "/Ascent = {ascent}: not in 1/1000 em (raw font units leaked through, issue #271)"
     );
     assert!(
         (-1000..0).contains(&descent),
@@ -566,7 +564,7 @@ fn font_descriptor_metrics_are_normalised_to_1000_em() {
     );
     assert_ne!(
         cap_height, 0,
-        "/CapHeight is 0 — readers use it for fallback metrics (issue #271)"
+        "/CapHeight is 0, but readers use it for fallback metrics (issue #271)"
     );
     assert!(
         (0..=1500).contains(&cap_height),
@@ -622,7 +620,7 @@ fn italic_font_descriptor_reports_the_slant() {
     let angle = int("ItalicAngle");
     assert!(
         angle < 0,
-        "/ItalicAngle is {angle}; an italic face slants right, which is a NEGATIVE angle \
+        "/ItalicAngle is {angle}; an italic face slants right, which is a negative angle \
          (it was hardcoded to 0 for every font)"
     );
     assert!(
@@ -637,25 +635,25 @@ fn italic_font_descriptor_reports_the_slant() {
 }
 
 // ===========================================================================
-// The safety net: a font that cannot be embedded must fail loudly, not silently
+// A font that cannot be embedded must be reported as an error
 // ===========================================================================
 
-/// If a face somehow reaches serialization without its source bytes, printpdf must
-/// report an error and omit `/FontFile2` entirely.
+/// If a face reaches serialization without its source bytes, printpdf must report an error
+/// and omit `/FontFile2`.
 ///
-/// An absent `/FontFile2` is a legal non-embedded font that readers substitute for. An
-/// *empty* `/FontFile2` is a corrupt font they reject outright. 0.10.0 wrote the latter,
-/// and said nothing.
+/// A missing `/FontFile2` is a valid non-embedded font, and readers substitute another font
+/// for it. An empty `/FontFile2` is a corrupt font, and readers reject it. 0.10.0 wrote the
+/// empty one and reported no error.
 #[test]
 fn font_without_source_bytes_errors_and_omits_the_font_program() {
-    // Construct the pathological case on purpose: azul's own constructor, which does not
-    // retain the source bytes, adopted without going through `ParsedFont::from_bytes`.
+    // Build the case on purpose: azul's constructor does not retain the source bytes, and
+    // `from_azul` takes the face over without `ParsedFont::from_bytes`.
     let azul = printpdf::font::AzulParsedFont::from_bytes(ROBOTO_TTF, 0, &mut Vec::new())
         .expect("parse");
     let font = ParsedFont::from_azul(azul);
 
-    // Precondition for this test to mean anything: on an azul-layout whose `from_bytes`
-    // *does* retain bytes, this face is embeddable and there is nothing to assert.
+    // Precondition: with an azul-layout whose `from_bytes` retains the bytes, this face is
+    // embeddable and there is nothing to assert.
     if font.has_source_bytes() {
         eprintln!("skipped: this azul-layout retains source bytes in from_bytes");
         return;
@@ -679,29 +677,29 @@ fn font_without_source_bytes_errors_and_omits_the_font_program() {
     );
     assert!(
         errs.iter().any(|e| e.msg.contains("source bytes")),
-        "the error should say why: {:#?}",
+        "the error should give the reason: {:#?}",
         errs.iter().map(|e| &e.msg).collect::<Vec<_>>()
     );
 
     let font = &fonts_in(&pdf)[0];
     assert!(
         font.font_file_key.is_none(),
-        "expected NO /FontFile* entry, got {:?} with {} bytes — an empty font program is \
+        "expected no /FontFile* entry, got {:?} with {} bytes. An empty font program is \
          worse than none: readers reject the whole font",
         font.font_file_key,
         font.font_program.as_ref().map(|p| p.len()).unwrap_or(0)
     );
 }
 
-/// `ParsedFont::from_bytes` must always retain the bytes needed for embedding — this is
-/// the invariant the whole fix rests on, asserted directly.
+/// `ParsedFont::from_bytes` must always retain the bytes needed for embedding. The fix for
+/// #277 depends on this, so it is checked directly.
 #[test]
 fn parsed_font_from_bytes_retains_source_bytes() {
     for (name, bytes) in [("Roboto.ttf", ROBOTO_TTF), ("NotoSansJP.otf", NOTO_JP_OTF)] {
         let font = ParsedFont::from_bytes(bytes, 0, &mut Vec::new()).expect("parse");
         assert!(
             font.has_source_bytes(),
-            "{name}: ParsedFont::from_bytes dropped the source bytes — every font embedded \
+            "{name}: ParsedFont::from_bytes dropped the source bytes, so every font embedded \
              from it would be an empty /FontFile2 (issue #277)"
         );
         assert_eq!(
@@ -712,11 +710,12 @@ fn parsed_font_from_bytes_retains_source_bytes() {
     }
 }
 
-/// A `PdfFont` that survives a serde round-trip must still be embeddable.
+/// A `PdfFont` that goes through a serde round trip must still be embeddable.
 ///
-/// azul's `Serialize for ParsedFont` writes `to_bytes(None).unwrap_or_default()` — on a
-/// face with no retained bytes that silently serializes to an *empty* font. printpdf
-/// owns both halves of this so the round-trip cannot quietly hollow a font out.
+/// azul's `Serialize for ParsedFont` writes `to_bytes(None).unwrap_or_default()`, which
+/// serializes a face with no retained bytes to an empty font without an error. printpdf
+/// implements both `Serialize` and `Deserialize` for `ParsedFont`: the round trip keeps the
+/// source bytes or fails with an error.
 #[test]
 fn serde_roundtrip_keeps_the_font_embeddable() {
     let font = ParsedFont::from_bytes(ROBOTO_TTF, 0, &mut Vec::new()).expect("parse");
@@ -748,8 +747,8 @@ fn serde_roundtrip_keeps_the_font_embeddable() {
 // Built-in fonts, multiple fonts, and the full round-trip
 // ===========================================================================
 
-/// Built-in fonts are the 14 standard faces — they must *not* embed a program, and
-/// must not be turned into CID fonts.
+/// Built-in fonts are the 14 standard faces. They must not embed a program and must not be
+/// turned into CID fonts.
 #[test]
 fn builtin_font_is_referenced_not_embedded() {
     let mut doc = PdfDocument::new("builtin");
@@ -782,7 +781,7 @@ fn builtin_font_is_referenced_not_embedded() {
     assert!(fonts[0].base_font.contains("Helvetica"));
 }
 
-/// The issue's own repro: a built-in and an external font on the same page. In 0.10.0
+/// The repro from the issue: a built-in and an external font on the same page. In 0.10.0
 /// only Helvetica rendered.
 #[test]
 fn builtin_and_external_font_on_the_same_page() {
@@ -825,7 +824,7 @@ fn builtin_and_external_font_on_the_same_page() {
     assert_eq!(embedded.len(), 1, "exactly one font should be embedded");
     assert!(
         !embedded[0].program().is_empty(),
-        "the external font's program is empty — this is the 0.10.0 bug: Helvetica rendered, \
+        "the external font's program is empty (the 0.10.0 bug): Helvetica rendered, \
          Roboto did not"
     );
 }
@@ -848,7 +847,7 @@ fn roundtrip_recovers_font_resource_and_text() {
 
         assert!(
             !parsed.resources.fonts.map.is_empty(),
-            "subset={subset}: no font resources came back — the embedded program was not a \
+            "subset={subset}: no font resources came back, so the embedded program was not a \
              parseable font"
         );
 
@@ -863,13 +862,13 @@ fn roundtrip_recovers_font_resource_and_text() {
 }
 
 
-/// printpdf must link exactly ONE copy of the font parser.
+/// printpdf must link one copy of the font parser.
 ///
-/// It used to link two: `allsorts-azul 0.17` directly, and `0.16` again underneath
-/// `rust-fontconfig`. Two copies of a font parser means two incompatible `ParsedFont`,
-/// `CmapTarget`, `FontData` … so a type from one cannot cross into the other, and the
-/// binary carries the whole parser twice. rust-fontconfig 4.4.5 moved to 0.17 to fix it;
-/// this keeps it fixed.
+/// It used to link two: `allsorts-azul 0.17` directly, and `0.16` underneath
+/// `rust-fontconfig`. Two copies mean two incompatible sets of `ParsedFont`, `CmapTarget`,
+/// `FontData` and so on, so a type from one cannot be passed to the other, and the binary
+/// contains the parser twice. rust-fontconfig 4.4.5 moved to 0.17; this test fails if a
+/// second copy returns.
 #[test]
 fn only_one_allsorts_is_linked() {
     let out = std::process::Command::new(env!("CARGO"))
@@ -898,9 +897,9 @@ fn only_one_allsorts_is_linked() {
     assert_eq!(
         versions.len(),
         1,
-        "printpdf links {} copies of allsorts-azul: {versions:?}. Two font parsers means two \
-         incompatible sets of font types and a needlessly fat binary — check what pulled the \
-         extra one in with `cargo tree -i allsorts-azul@<version>`.",
+        "printpdf links {} copies of allsorts-azul: {versions:?}. Two font parsers mean two \
+         incompatible sets of font types and a larger binary. Find what pulled in the \
+         extra one with `cargo tree -i allsorts-azul@<version>`.",
         versions.len()
     );
 }

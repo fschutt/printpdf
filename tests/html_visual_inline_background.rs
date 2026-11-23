@@ -1,16 +1,16 @@
 //! Visual/structural regression test for issue #220 finding F4:
-//! an inline element's `background-color` must paint UNDER its own text.
+//! an inline element's `background-color` must be painted under its text.
 //!
-//! azul's display list sequences a text block as
+//! azul's display list emits a text block as
 //!
 //!     TextLayout (shaping data) .. Rect(s) (inline backgrounds) .. Text runs
 //!
 //! Screen renderers paint the trailing `Text` runs, so the background rects land
 //! underneath. The PDF bridge draws text from the `TextLayout` item instead (the
-//! `Text` runs carry no cid/shaping data) — and used to do so at the
-//! `TextLayout`'s own position, i.e. BEFORE the background rects, which then
-//! painted over the glyphs: `<span class="highlight">printpdf</span>` showed an
-//! opaque yellow box with invisible text.
+//! `Text` runs carry no cid/shaping data). It used to do so at the position of the
+//! `TextLayout`, which is before the background rects, so the rects painted over
+//! the glyphs: `<span class="highlight">printpdf</span>` showed an opaque yellow
+//! box with invisible text.
 //!
 //! Fixed in `display_list_to_printpdf_ops_with_margins` (src/html/bridge.rs):
 //! TextLayout emission is deferred to the position of its `Text` runs.
@@ -63,9 +63,9 @@ fn is_bg_color(col: &Color) -> bool {
 }
 
 /// Structural guard: in the page op stream (which serializes 1:1 into the
-/// content stream), every #ffffcc background fill must be emitted BEFORE the
+/// content stream), every #ffffcc background fill must be emitted before the
 /// BT..ET text section that shows the span's glyphs. Before the fix the two
-/// azul `Rect` items for the span were translated AFTER the paragraph's text
+/// azul `Rect` items for the span were translated after the paragraph's text
 /// sections, covering the glyphs.
 #[test]
 fn inline_background_rects_precede_span_text() {
@@ -121,7 +121,7 @@ fn inline_background_rects_precede_span_text() {
     assert!(
         last_bg < text_at,
         "every inline background fill (last at op {last_bg}) must precede the \
-         span's text section (op {text_at}) — background painted OVER its text (F4)"
+         span's text section (op {text_at}): the background is painted over its text (F4)"
     );
 }
 
@@ -145,8 +145,8 @@ fn pdftoppm_ready() -> bool {
 }
 
 /// Pixel probe: rasterize the page, locate the yellow highlight box, and require
-/// dark (glyph) pixels inside it. Before the fix the box was uniformly yellow —
-/// the text was under the fill.
+/// dark (glyph) pixels inside it. Before the fix the box was uniformly yellow,
+/// because the text was under the fill.
 #[test]
 fn highlight_text_is_visible_over_background() {
     if !pdftoppm_ready() {
@@ -190,10 +190,10 @@ fn highlight_text_is_visible_over_background() {
         "the yellow highlight box must be painted"
     );
 
-    // Inside the box INTERIOR there must be glyph ink: dark pixels. Probe with a
+    // Inside the box interior there must be glyph ink: dark pixels. Probe with a
     // 20% inset so glyph fragments that poke past the box edge (the broken
-    // rendering left exactly such slivers visible) cannot satisfy the check —
-    // only text actually drawn on top of the fill can.
+    // rendering left such slivers visible) cannot satisfy the check; only text
+    // drawn on top of the fill can.
     let inset_x = (max_x - min_x) / 5;
     let inset_y = (max_y - min_y) / 5;
     let mut dark = 0usize;
@@ -208,7 +208,7 @@ fn highlight_text_is_visible_over_background() {
     assert!(
         dark > 10,
         "the highlight box interior ({min_x},{min_y})-({max_x},{max_y}) must show its \
-         text (found only {dark} dark pixels) — background painted OVER the text (F4)"
+         text (found only {dark} dark pixels): the background is painted over the text (F4)"
     );
 }
 

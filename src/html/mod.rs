@@ -19,8 +19,8 @@
 //!
 //! The CSS support is the one of azul-layout: block, inline and flex layout, positioning,
 //! multi-column text, backgrounds, gradients, borders, shadows and transforms. Properties the
-//! engine does not know are ignored. Pages are cut automatically; `break-before`,
-//! `break-after`, `break-inside: avoid`, `widows` and `orphans` are honoured, table rows are not
+//! engine does not support are ignored. Pages are cut automatically; `break-before`,
+//! `break-after`, `break-inside: avoid`, `widows` and `orphans` are applied, table rows are not
 //! split, and `<thead>` repeats on each page. Elements that cannot be drawn (`script`, `iframe`,
 //! `canvas`, `video` and similar) are removed before parsing.
 //!
@@ -186,7 +186,7 @@ pub struct XmlRenderOptions {
     /// Page margins. Layout uses the page minus the margins as its content area.
     #[serde(default)]
     pub margins: PageMargins,
-    /// Ask layout for page numbers in the footer. Currently nothing is drawn: layout needs a
+    /// Request page numbers in the footer from layout. Currently nothing is drawn: layout needs a
     /// font registered in its renderer resources for this text, and printpdf registers none.
     #[serde(default)]
     pub show_page_numbers: bool,
@@ -341,7 +341,7 @@ fn builtin_font_css_names(font: BuiltinFont) -> &'static [&'static str] {
 
 // The generic family a standard font backs. Registered as `Fallback`: installed serif, sans and
 // mono fonts win, and these are what is left where no fonts are installed (wasm). Only the
-// regular face is offered; bold and italic are reachable by their concrete names.
+// regular face is registered; bold and italic are reachable by their concrete names.
 fn builtin_generic_family(font: BuiltinFont) -> Option<&'static str> {
     match font {
         BuiltinFont::TimesRoman => Some("serif"),
@@ -411,9 +411,9 @@ pub fn build_font_cache_for_options(
 }
 
 // The smallest and the largest page, and content area (the page minus the margins), that
-// layout is asked to cut pages for, in points. Layout slices the content into pages of the content
-// height: a size that is not a positive number has no meaning, a tiny one asks for a page per
-// sliver of content, and a huge one overflows its arithmetic.
+// rendering accepts, in points. Layout slices the content into pages of the content height:
+// a size that is not a positive number has no meaning, a tiny one gives a page per sliver of
+// content, and a huge one overflows its arithmetic.
 const MIN_PAGE_SIZE_PT: f32 = 1.0;
 const MAX_PAGE_SIZE_PT: f32 = 1_000_000.0;
 
@@ -486,8 +486,8 @@ fn build_page_config(options: &XmlRenderOptions) -> FakePageConfig {
 /// Returns the pages, the fonts the text uses (by font hash), the decoded `<img>` images and the
 /// extra resources the pages refer to (transparency states, gradients, shadows).
 ///
-/// The pages do not stand alone: their ops name fonts, XObjects and graphics states that must be
-/// in the resources of the document they are added to. [`add_xml_to_document`] and
+/// The pages are not self-contained: their ops name fonts, XObjects and graphics states that
+/// must be in the resources of the document they are added to. [`add_xml_to_document`] and
 /// `PdfDocument::from_html` do that. If you add the pages yourself, register each font as
 /// `F<font hash>`, each image under the id in [`bridge::ResolvedImages`], and call
 /// [`bridge::BridgeResources::register_into`].
@@ -507,7 +507,7 @@ pub fn xml_to_pdf_pages(
 }
 
 /// [`xml_to_pdf_pages`], with the `<img>` bytes looked up in `images` (instead of
-/// `options.images`) for the `src` values the pages draw, and nothing else.
+/// `options.images`), only for the `src` values the pages draw.
 /// Pictures that are drawn but cannot be found, read or decoded are reported in
 /// `image_warnings`.
 pub(crate) fn xml_to_pdf_pages_with_images(
@@ -607,7 +607,7 @@ pub(crate) fn xml_to_pdf_pages_with_images(
     // Use content size in CSS px for layout (converted from pt above)
     let content_size = LogicalSize::new(content_width_px, content_height_px);
 
-    // Create fragmentation context for paged layout using CONTENT size (in CSS px)
+    // Create fragmentation context for paged layout using the content size (in CSS px)
     // Page breaks happen at CSS px boundaries; the bridge converts back to pt.
     let fragmentation_context = FragmentationContext::new_paged(content_size);
 
@@ -637,9 +637,9 @@ pub(crate) fn xml_to_pdf_pages_with_images(
     let page_config = build_page_config(options);
 
     // The pictures the pages draw are decoded once each, keyed by `src`, when the first page that
-    // draws them arrives. The map may hold many pictures a page never shows. Each gets a
+    // draws them is converted. The map may hold many pictures a page never shows. Each gets a
     // deterministic XObject id, so the bridge's `UseXobject` ops and the document-side
-    // registration agree.
+    // registration match.
     let mut resolved_images = bridge::ResolvedImages::new();
     // Resources synthesized by the bridge (alpha/opacity ExtGStates, gradient
     // shadings, shadow XObjects), accumulated across pages and registered by
@@ -653,9 +653,9 @@ pub(crate) fn xml_to_pdf_pages_with_images(
     // Full page size for PDF coordinate transformation
     let full_page_size = LogicalSize::new(page_width_pt, page_height_pt);
 
-    // The layout holds the font manager mutably while it hands the pages over,
-    // and writing a page needs the fonts. This handle shares the manager's faces:
-    // what the layout parsed is what the page finds.
+    // The layout holds the font manager mutably while it passes the pages on,
+    // and writing a page needs the fonts. This handle shares the manager's faces,
+    // so the fonts the layout parsed are the ones the page uses.
     let page_fonts = font_manager.clone_shared();
     let mut conversion_error: Option<String> = None;
 
@@ -677,7 +677,7 @@ pub(crate) fn xml_to_pdf_pages_with_images(
 
         // Skip pages that have no meaningful content (only plain background
         // fills). A page is "real" if it has text, an image, a gradient or a
-        // shadow — anything a reader would actually perceive as content.
+        // shadow: anything a reader would perceive as content.
         let has_real_content = display_list.items.iter().any(|item| {
             use azul_layout::solver3::display_list::DisplayListItem;
             matches!(item,
@@ -696,7 +696,7 @@ pub(crate) fn xml_to_pdf_pages_with_images(
         }
 
         // Convert DisplayList to printpdf operations
-        // We pass the FULL page size for Y-coordinate transformation (PDF origin is bottom-left)
+        // We pass the full page size for Y-coordinate transformation (PDF origin is bottom-left)
         // The content was laid out in content_size, but coordinates need to be transformed
         // relative to the full page height
         let pdf_ops = match bridge::display_list_to_printpdf_ops_with_margins(
@@ -797,7 +797,7 @@ pub(crate) fn xml_to_pdf_pages_with_images(
     }
 
     // Always return Ok with pages, fonts, and decoded image resources.
-    // The layout cache hands back azul faces; adopt them as printpdf `ParsedFont`s. They
+    // The layout cache returns azul faces; adopt them as printpdf `ParsedFont`s. They
     // come from `from_bytes_shared`, so they already carry their source bytes and stay
     // embeddable.
     let font_data_map = font_data_map
@@ -944,7 +944,7 @@ pub(crate) fn xml_to_pdf_pages_debug_with_images(
     // Use content size in CSS px for layout (converted from pt above)
     let content_size = LogicalSize::new(content_width_px, content_height_px);
 
-    // Create fragmentation context for paged layout using CONTENT size (in CSS px)
+    // Create fragmentation context for paged layout using the content size (in CSS px)
     let fragmentation_context = FragmentationContext::new_paged(content_size);
 
     // Create layout cache and text cache
@@ -1644,8 +1644,8 @@ mod memory_font_tests {
             font_index: 0,
             id: "printpdf-memory-font-test".to_string(),
         };
-        // families = Some(&[]): skip the system scan — the test asserts on the
-        // injected font alone, and must behave identically on a fontless CI box.
+        // families = Some(&[]): skip the system scan, because the test asserts on the
+        // injected font alone and must behave identically on a fontless CI box.
         let pool = build_font_pool_with_memory_fonts(
             vec![(pattern.clone(), font)],
             &BTreeMap::new(),
@@ -1682,7 +1682,7 @@ mod builtin_font_tests {
             .map_or(&[][..], |v| v.as_slice())
     }
 
-    /// Every name a document is likely to ask for reaches the standard PDF fonts.
+    /// Every name a document is likely to use for a standard PDF font is registered.
     #[test]
     fn the_base_14_are_reachable_by_their_css_names() {
         let fm = registered();
@@ -1691,15 +1691,15 @@ mod builtin_font_tests {
             "Zapf Dingbats",
             // the PDF base-14 ids themselves
             "Helvetica-Bold", "Times-Roman", "Courier-BoldOblique",
-            // and the quoted spellings the resolver actually sees
+            // and the quoted spellings as they reach the resolver
             "\"Helvetica\"", "'Times New Roman'",
         ] {
             assert!(!faces(&fm, family).is_empty(), "{family} is not registered");
         }
     }
 
-    /// The four Helvetica faces stay distinct. They share one family name and are told apart by
-    /// (weight, italic, oblique) read from the font bytes, so the `head.macStyle` bold bit of
+    /// The four Helvetica faces stay distinct. They share one family name and differ in
+    /// (weight, italic, oblique), read from the font bytes, so the `head.macStyle` bold bit of
     /// `Helvetica-Bold` and `-BoldOblique` must be set.
     #[test]
     fn helvetica_keeps_four_distinct_faces() {

@@ -1,5 +1,5 @@
 // Measurement harness for the azul-layout/font bugs, driven through printpdf.
-// Walks the STRUCTURED page ops and prints one line per positioned text run:
+// Reads the structured page ops and prints one line per positioned text run:
 //   Ytop (page-top-down pt)   x   fontId   "text"
 // so we can compare against tests/e2e/ground_truth.mjs (browser truth).
 //
@@ -11,8 +11,8 @@ use std::collections::BTreeMap;
 
 const A4_H_PT: f32 = 297.0 * 2.83465;
 
-// The exact invoice from the demo (script.js), plus a deliberately tall table
-// cell (2 lines via <br/>) so table-cell vertical centering is exercised.
+// The invoice from the demo (script.js), with a tall table cell (2 lines via
+// <br/>) so that vertical centering in table cells is exercised.
 const INVOICE: &str = r#"<html>
 <head><style>
   body { font-family: Helvetica, sans-serif; color: #222; }
@@ -103,19 +103,19 @@ const LHTEST: &str = r#"<html><head><style>body{font-family:Helvetica}</style></
   <p style="line-height:2">Two1<br>Two2</p>
 </body></html>"#;
 
-// Blast-radius check for the escaped-margin height collapse: a single <p> in body
-// (no float). If body height collapses (~0) here too, the double-subtraction is a
-// GENERAL bug; if body correctly contains the <p>, it's float-specific.
+// Scope check for the escaped-margin height collapse: a single <p> in body
+// (no float). If the body height collapses (~0) here too, the double subtraction is
+// a general bug; if body contains the <p>, it is specific to floats.
 const NOFLOATP: &str = r#"<html><head><style>body{font-family:Helvetica}</style></head><body><p>JustOneParagraphHereWithSomeText</p></body></html>"#;
 // Nested block whose child's margins escape, followed by a sibling. If the inner
 // div height collapses, "AfterP" overlaps/mis-positions relative to "InnerP".
 const NESTEDP: &str = r#"<html><head><style>body{font-family:Helvetica}</style></head><body><div><p>InnerP</p></div><p>AfterP</p></body></html>"#;
 
-// Lists (marker + indentation) and a table with colspan — common, complex.
+// Lists (marker + indentation) and a table with colspan: common, complex layouts.
 const LISTC: &str = r#"<html><head><style>body{font-family:Helvetica}</style></head><body><ul><li>ItemOne</li><li>ItemTwo</li></ul><ol><li>NumOne</li><li>NumTwo</li></ol></body></html>"#;
 const TABLEC: &str = r#"<html><head><style>body{font-family:Helvetica}table{border-collapse:collapse}td,th{border:1px solid;padding:4px;text-align:left}</style></head><body><table><tr><th colspan="2">SpanHeader</th></tr><tr><td>CellA</td><td>CellBwider</td></tr></table></body></html>"#;
 
-// white-space (nowrap must NOT wrap; pre preserves runs) + max-width (box caps at 150px,
+// white-space (nowrap must not wrap; pre preserves runs) + max-width (box caps at 150px,
 // text wraps within). Common, observable.
 const WSMAX: &str = r#"<html><head><style>body{font-family:Helvetica}
   .nw{white-space:nowrap}
@@ -125,7 +125,7 @@ const WSMAX: &str = r#"<html><head><style>body{font-family:Helvetica}
 <div class="mw">MAXWIDTH alpha beta gamma delta epsilon zeta eta theta iota kappa</div>
 </body></html>"#;
 
-// Nested flex (column>row) and CSS grid (2 cols, gap) — heavily used, complex.
+// Nested flex (column>row) and CSS grid (2 cols, gap): widely used, complex layouts.
 const NESTFLEX: &str = r#"<html><head><style>body{font-family:Helvetica}</style></head><body><div style="display:flex;flex-direction:column"><div style="display:flex;justify-content:space-between"><span>LeftCol</span><span>RightCol</span></div><div>SecondRow</div></div></body></html>"#;
 const GRIDC: &str = r#"<html><head><style>body{font-family:Helvetica}</style></head><body><div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><div>GridA</div><div>GridB</div><div>GridC</div><div>GridD</div></div></body></html>"#;
 
@@ -184,8 +184,8 @@ const CALCW: &str = r#"<html><head><style>body{font-family:Helvetica}</style></h
 <div style="width:calc(100px + 2em)">CalcEm</div>
 </body></html>"#;
 
-// :root selector — font-size:40px on :root inherits to <p>; without :root support
-// the rule is dropped and text stays at the 16px default.
+// :root selector: font-size:40px on :root is inherited by <p>; without :root support
+// the rule is dropped and the text keeps the 16px default.
 const ROOTSEL: &str = r#"<html><head><style>:root{font-size:40px}body{font-family:Helvetica}</style></head><body>
 <p>RootFont</p>
 </body></html>"#;
@@ -206,7 +206,7 @@ const PROBE: &str = r#"<html><head><style>body{font-family:Helvetica}
 <p class="pre">a    b</p>
 </body></html>"#;
 
-// aspect-ratio on a FLEX ITEM: height:40px + aspect-ratio:3/1 → width 120px.
+// aspect-ratio on a flex item: height:40px + aspect-ratio:3/1 → width 120px.
 const ARFLEX: &str = r#"<html><head><style>body{font-family:Helvetica}</style></head><body>
 <div style="display:flex"><div style="height:40px;aspect-ratio:3/1">FA</div><div>Sib</div></div>
 </body></html>"#;
@@ -225,7 +225,7 @@ const VARGAP: &str = r#"<html><head><style>body{font-family:Helvetica}
 <div style="display:flex;gap:20px"><div style="width:40px">GA</div><div style="width:40px">GB</div><div style="width:40px">GC</div></div>
 </body></html>"#;
 
-// position:absolute anchored via right/bottom (only top/left validated before).
+// position:absolute placed with right/bottom (only top/left were checked before).
 const ABSRB: &str = r#"<html><head><style>body{font-family:Helvetica}</style></head><body>
 <div style="position:relative;width:200px;height:100px"><span style="position:absolute;right:10px;bottom:20px">RB</span></div>
 </body></html>"#;
@@ -384,8 +384,8 @@ const EM_IN_FLEX: &str = r#"<html><head><style>.f{display:flex}</style></head><b
 const MINI_FLEX: &str = r#"<html><head><style>.h{display:flex}h1{margin:0 0 4px 0}.m{font-size:10pt}</style></head><body><div class="h"><div><h1>TITLE</h1><p class="m">sub</p></div></div><p>AFTER</p></body></html>"#;
 const MINI_FLEX_SB: &str = r#"<html><head><style>.h{display:flex;justify-content:space-between}h1{margin:0 0 4px 0}.m{font-size:10pt}</style></head><body><div class="h"><div><h1>TITLE</h1><p class="m">sub</p></div></div><p>AFTER</p></body></html>"#;
 const MINI_BLOCK: &str = r#"<html><head><style>h1{margin:0 0 4px 0}.m{font-size:10pt}</style></head><body><div><div><h1>TITLE</h1><p class="m">sub</p></div></div><p>AFTER</p></body></html>"#;
-// Long text in the flex item — if flex measures the item at min-content width the
-// long strings wrap and the container over-sizes (the invoice's failure mode).
+// Long text in the flex item: if flex measures the item at min-content width, the
+// long strings wrap and the container is too large (the failure of the invoice).
 const MINI_FLEX_LONG: &str = r#"<html><head><style>.h{display:flex;justify-content:space-between}h1{margin:0 0 4px 0}.m{font-size:10pt}</style></head><body><div class="h"><div><h1>INVOICE #2026-071</h1><p class="m">Issued 2026-07-17 Due 2026-08-16</p></div></div><p>AFTER</p></body></html>"#;
 
 fn dump_dl_html(label: &str, html: &str) {

@@ -25,8 +25,8 @@ use serde_derive::{Deserialize, Serialize};
 macro_rules! impl_partialeq {
     ($t:ty) => {
         impl PartialEq for $t {
-            // Equal when the values agree to three decimals, to absorb floating point
-            // inaccuracy. Non-finite values are never equal.
+            // Equal when both values round to the same number at three decimals, which absorbs
+            // floating point error. Non-finite values are never equal.
             fn eq(&self, other: &$t) -> bool {
                 if (self.0.classify() == FpCategory::Zero
                     || self.0.classify() == FpCategory::Normal)

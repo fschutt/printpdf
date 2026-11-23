@@ -1,8 +1,8 @@
 //! Encodings of simple fonts: how the one-byte codes of a content stream become glyph names and
 //! Unicode text.
 //!
-//! A simple font (Type1, TrueType) shows text with one byte per glyph. The font dictionary says
-//! which glyph a byte stands for: `/Encoding` names a base encoding (`StandardEncoding`,
+//! A simple font (Type1, TrueType) shows text with one byte per glyph. The font dictionary
+//! defines which glyph a byte shows: `/Encoding` names a base encoding (`StandardEncoding`,
 //! `MacRomanEncoding`, `WinAnsiEncoding`) and may list `/Differences` that replace single codes
 //! with glyph names. Without `/Encoding` the font program's own built-in encoding applies.
 //! A glyph name becomes Unicode through the Adobe Glyph List.
@@ -186,8 +186,8 @@ fn component_to_string(part: &str) -> Option<String> {
     None
 }
 
-/// What a simple font dictionary's `/Encoding` says: the base encoding, if one is named, and the
-/// `/Differences` as code to glyph name.
+/// What a simple font dictionary's `/Encoding` specifies: the base encoding, if one is named,
+/// and the `/Differences` as code to glyph name.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct SimpleEncoding {
     /// `/BaseEncoding`, or the name `/Encoding` itself.
@@ -234,14 +234,14 @@ impl SimpleEncoding {
         out
     }
 
-    /// Whether the dictionary says anything about the encoding.
+    /// Whether there is neither a base encoding nor any `/Differences`.
     pub(crate) fn is_empty(&self) -> bool {
         self.base.is_none() && self.differences.is_empty()
     }
 
     /// The text of every code, as a ToUnicode CMap. `builtin` gives the glyph name the font
-    /// program itself assigns to a code, which applies where the dictionary names no base
-    /// encoding (and, with a base encoding, nowhere). Codes without a known text read as WinAnsi.
+    /// program itself assigns to a code; it is used only where the dictionary names no base
+    /// encoding. Codes without a known text read as WinAnsi.
     pub(crate) fn to_unicode(&self, builtin: &BTreeMap<u8, String>) -> ToUnicodeCMap {
         let mut mappings = BTreeMap::new();
         for code in 0u8..=255 {

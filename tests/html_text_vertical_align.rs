@@ -1,10 +1,10 @@
 //! A superscript and a subscript are drawn off their line in the PDF.
 //!
 //! pdfocr's engine-issue report (issue 1): `<sup>`, `<sub>` and `vertical-align: super`
-//! made the line taller, but every run was drawn at the SAME text-matrix y - the shift
-//! azul's line layout computes was lost when its compact ("dense") paragraph form was
-//! expanded into the positioned glyphs this crate draws. Fixed in azul
-//! (`text3::dense`: each run keeps its own solved y); pinned here end to end.
+//! made the line taller, but every run was drawn at the same text-matrix y. The shift
+//! that azul's line layout computes was lost when its compact ("dense") paragraph form was
+//! expanded into the positioned glyphs this crate draws. This was fixed in azul
+//! (`text3::dense`: each run keeps its own solved y); the test covers it end to end.
 
 #![cfg(feature = "html")]
 

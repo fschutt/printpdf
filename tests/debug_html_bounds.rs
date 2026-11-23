@@ -1,4 +1,4 @@
-// HTML layout — only compiled with the `html` feature.
+// HTML layout; compiled only with the `html` feature.
 #![cfg(feature = "html")]
 
 use std::collections::BTreeMap;

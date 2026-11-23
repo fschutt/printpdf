@@ -2,30 +2,30 @@
 
 ### printpdf vs. lopdf
 
-- **printpdf**: Provides a higher-level API for both reading and writing PDFs with strong support for graphics, text rendering, and page layout.
-- **lopdf**: Focuses on low-level PDF manipulation and is excellent for tasks like concatenating PDFs or performing post-processing operations. Often used alongside other libraries (including printpdf) when post-processing is needed.
+- **printpdf**: A higher-level API for reading and writing PDFs, with support for graphics, text rendering and page layout.
+- **lopdf**: Low-level PDF manipulation, suited to tasks such as concatenating PDFs or post-processing. Often used together with other libraries (including printpdf) when post-processing is needed.
 
 ### printpdf vs. genpdf
 
 - **printpdf**: Offers direct control over PDF elements with a lower-level API that closely maps to PDF structures.
-- **genpdf**: Built on top of printpdf, providing a more user-friendly, high-level document generation API with automatic page layout and text wrapping. Great for document-focused applications where layout should be handled automatically, but sacrifices some fine-grained control.
+- **genpdf**: Built on top of printpdf. A higher-level document generation API with automatic page layout and text wrapping. Suited to document-focused applications where layout is handled automatically; it gives up some fine-grained control.
 
 ### printpdf vs. pdf-writer
 
-- **printpdf**: Balanced approach with both high-level convenience functions and access to lower-level PDF structures.
-- **pdf-writer**: Step-by-step PDF writer focusing on minimalism and performance with a strongly-typed API. More low-level than printpdf with less abstraction but potentially better performance for certain tasks.
+- **printpdf**: Both high-level convenience functions and access to lower-level PDF structures.
+- **pdf-writer**: A PDF writer built for minimalism and performance, with a strongly typed API. More low-level than printpdf, with less abstraction and potentially better performance for some tasks.
 
 ### printpdf vs. Typst-based solutions (krilla, typst-pdf)
 
 - **printpdf**: Direct PDF generation with programmatic control over all elements.
-- **Typst-based libraries**: Much faster rendering speed than LaTeX-based solutions with modern document syntax. Particularly good for text-heavy documents with complex layouts, but requires learning Typst markup language.
+- **Typst-based libraries**: Much faster rendering than LaTeX-based solutions, with a modern document syntax. Suited to text-heavy documents with complex layouts, but they require learning the Typst markup language.
 
 ### When to choose printpdf
 
-printpdf is ideal when you need:
+Use printpdf when you need:
 
-- Both reading and writing capabilities in a single library
-- Strong graphics and SVG support
+- Both reading and writing in a single library
+- Graphics and SVG support
 - Font embedding with Unicode support
 - Direct control over PDF structures while still having convenience functions
 - HTML conversion capabilities (experimental)
@@ -33,6 +33,6 @@ printpdf is ideal when you need:
 Choose one of the alternatives when:
 
 - You need a higher-level document layout system (→ genpdf)
-- You're working with extremely performance-sensitive applications (→ pdf-writer)
-- You primarily need to manipulate existing PDFs and are comfortable with very low-level APIs (→ lopdf)
+- Your application is performance-sensitive (→ pdf-writer)
+- You mainly need to manipulate existing PDFs and are comfortable with a very low-level API (→ lopdf)
 - You have complex document typesetting needs (→ Typst-based solutions)

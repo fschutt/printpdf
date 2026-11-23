@@ -11,12 +11,12 @@ Asserts, for every text-showing string:
      program, which carries no cmap, pass the original face via --source-font)
   3. /W widths per code match the embedded font's advances (scaled to 1000/em)
   4. ToUnicode maps each code to the intended character
-  5. PORTABILITY: a CID-keyed CFF with a non-identity charset must be embedded
-     as a *bare* CFF (/CIDFontType0C), never as a whole OTTO sfnt
+  5. Portability: a CID-keyed CFF with a non-identity charset must be embedded
+     as a *bare* CFF (/CIDFontType0C), not as a whole OTTO sfnt
      (/Subtype /OpenType). FreeType-based viewers (PDFium/Chrome, poppler) do
-     not consult the charset for the sfnt wrapper and use codes directly as
-     glyph indices, while Acrobat/Preview resolve them through the charset —
-     with a non-identity charset NO code assignment renders the same in both
+     not use the charset for the sfnt wrapper and take codes as glyph
+     indices, while Acrobat/Preview resolve them through the charset.
+     With a non-identity charset no code assignment renders the same in both
      families, so the wrapper itself is the bug (#280).
 Exit code != 0 on any mismatch.
 """
@@ -156,7 +156,7 @@ def main():
         if 'CFF ' in f:
             cff = f['CFF '].cff
             td = cff[cff.fontNames[0]]
-        # cmap of the EMBEDDED font (subset keeps cmap of used chars; full font = all)
+        # cmap of the embedded font (subset keeps cmap of used chars; full font = all)
         cmap = f.getBestCmap() if 'cmap' in f else {}
     else:
         # bare CFF (/FontFile3 /Subtype /CIDFontType0C): no sfnt tables at all.
@@ -176,7 +176,7 @@ def main():
     if args.source_font:
         src = TTFont(args.source_font)
         src_cmap = src.getBestCmap()
-        # glyph NAMES are the join key: a verbatim-extracted or allsorts-subset
+        # glyph names are the join key: a verbatim-extracted or allsorts-subset
         # CFF keeps the original 'cidNNNNN' names, so the source cmap's
         # char->name assignment is ground truth for the embedded program too.
         cmap = dict(cmap)
@@ -195,15 +195,15 @@ def main():
     else:
         cid_to_gid = None  # name-keyed CFF / TrueType with CIDToGIDMap Identity: CID == GID
 
-    # PORTABILITY GUARD (#280): an sfnt-wrapped CID-keyed CFF with a non-identity
+    # Portability check (#280): an sfnt-wrapped CID-keyed CFF with a non-identity
     # charset cannot render the same in Acrobat/Preview (charset semantics) and
     # PDFium/poppler (code == glyph-index semantics) no matter which codes we
     # emit. The only portable encodings are a bare CFF (/CIDFontType0C, both
-    # families become charset-aware) or an identity charset. Fail hard here —
-    # every per-code check below would only validate ONE family's view.
+    # families use the charset) or an identity charset. Fail here: every
+    # per-code check below would only validate the view of one family.
     if is_sfnt and cid_to_gid is not None \
             and any(cid != gid for cid, gid in cid_to_gid.items()):
-        print('FAIL: OTTO-wrapped CID-keyed CFF with a NON-IDENTITY charset.')
+        print('FAIL: OTTO-wrapped CID-keyed CFF with a non-identity charset.')
         print('  Acrobat/Preview resolve Identity-H codes through the charset;')
         print('  PDFium (Chrome) and poppler use them directly as glyph indices.')
         print('  No code assignment satisfies both. Embed the bare CFF table as')
@@ -259,7 +259,7 @@ def main():
                     if order[gid] != expected_glyph:
                         errors.append(
                             f'line {li}: code {code} -> gid {gid} ({order[gid]}) but char '
-                            f'{u!r} maps to glyph {expected_glyph} — WRONG GLYPH in viewer')
+                            f'{u!r} maps to glyph {expected_glyph}: wrong glyph in viewer')
             # width check
             w = widths.get(code)
             if w is None:

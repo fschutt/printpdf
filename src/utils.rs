@@ -42,7 +42,7 @@ pub(crate) fn random_character_string_32() -> String {
 
     'outer: while char_pos < MAX_CHARS {
         let rand = format!("{}", crate::utils::random_number());
-        // The decimal digits of a number, so `to_digit` always has an answer; each pass of the
+        // The decimal digits of a number, so `to_digit` always returns `Some`; each pass of the
         // outer loop adds at least one character.
         for digit in rand.chars().filter_map(|ch| ch.to_digit(10)) {
             if char_pos < MAX_CHARS {
@@ -86,8 +86,7 @@ pub(crate) fn to_pdf_xmp_date(_date: &OffsetDateTime) -> String {
 
 #[cfg(not(target_family = "wasm"))]
 pub(crate) fn to_pdf_xmp_date(date: &OffsetDateTime) -> String {
-    // Since the time is in UTC, we know that the time zone
-    // difference to UTC is 0 min, 0 sec, hence the 00'00
+    // The time is in UTC, so the offset is 0 min and 0 sec, written as 00'00.
     format!(
         "D:{:04}-{:02}-{:02}T{:02}:{:02}:{:02}+00'00'",
         date.year(),

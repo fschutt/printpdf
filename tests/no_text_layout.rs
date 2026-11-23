@@ -3,11 +3,11 @@
 //! Issue #258: "external fonts + `default-features = false` show no Text in PDF Reader".
 //!
 //! Without `text_layout` there is no azul-layout, so printpdf falls back to its own
-//! `ParsedFont`. That fallback used to be a shell — it retained the font bytes but left
+//! `ParsedFont`. That fallback used to be an empty shell: it retained the font bytes but left
 //! `codepoint_to_glyph` empty, so `lookup_glyph_index` returned `None` for every
 //! character, every glyph in the content stream came out as `.notdef`, and the page was
-//! blank. The font *was* embedded, which is why this looked so puzzling: `pdffonts` was
-//! perfectly happy, there just wasn't any text.
+//! blank. The font was embedded and `pdffonts` reported no problem, but the page showed no
+//! text.
 //!
 //! These tests only run in the no-`text_layout` configuration, which is the only one where
 //! the fallback is compiled at all:
@@ -26,7 +26,7 @@ use printpdf::{
 
 const ROBOTO_TTF: &[u8] = include_bytes!("../examples/assets/fonts/RobotoMedium.ttf");
 
-/// The fallback parser must actually read the font, not hand back a blank shell.
+/// The fallback parser must read the font and not return an empty shell.
 #[test]
 fn fallback_parser_reads_the_cmap_and_metrics() {
     let font = ParsedFont::from_bytes(ROBOTO_TTF, 0, &mut Vec::new()).expect("font must parse");
@@ -35,7 +35,7 @@ fn fallback_parser_reads_the_cmap_and_metrics() {
     for c in "Roboto".chars() {
         let gid = font
             .lookup_glyph_index(c as u32)
-            .unwrap_or_else(|| panic!("no glyph for {c:?} — the cmap was not parsed (#258)"));
+            .unwrap_or_else(|| panic!("no glyph for {c:?}: the cmap was not parsed (#258)"));
         assert_ne!(gid, 0, "{c:?} maps to .notdef");
     }
 
@@ -92,7 +92,7 @@ fn external_font_text_is_not_all_notdef() {
     // The font program still has to be embedded (that half always worked).
     assert!(
         pdf.len() > 100_000,
-        "PDF is only {} bytes — the font program is missing",
+        "PDF is only {} bytes: the font program is missing",
         pdf.len()
     );
 
@@ -102,6 +102,6 @@ fn external_font_text_is_not_all_notdef() {
     let body = String::from_utf8_lossy(&pdf);
     assert!(
         !body.contains("<000000000000000000000000>"),
-        "every glyph in the content stream is .notdef — the cmap was not parsed (#258)"
+        "every glyph in the content stream is .notdef: the cmap was not parsed (#258)"
     );
 }

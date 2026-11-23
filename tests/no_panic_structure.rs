@@ -925,7 +925,7 @@ mod panics {
         assert_eq!(parsed.pages, 1);
     }
 
-    /// `/Count` of a page tree node says how many pages are below it, as far as the file claims.
+    /// `/Count` of a page tree node gives the number of pages below it, as far as the file claims.
     /// Reading the pages of the document must not reserve memory for that number.
     #[test]
     fn page_tree_counts_that_announce_too_many_pages() {
@@ -1458,7 +1458,7 @@ mod walks {
                 Err(_) => failures.push(what),
             }
         }
-        eprintln!("300 mutations: {ok} parsed, {err} refused");
+        eprintln!("300 mutations: {ok} parsed, {err} rejected");
         assert!(failures.is_empty(), "parsing panicked:\n{}", failures.join("\n"));
     }
 }

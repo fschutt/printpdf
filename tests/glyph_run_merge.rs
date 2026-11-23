@@ -1,12 +1,13 @@
-//! The serializer must coalesce absolutely-positioned glyph sequences
-//! (`SetTextMatrix` + one-glyph `ShowText` per glyph — the HTML/layout
-//! pipelines' output shape) into a single `Tm` + kerned `TJ` per baseline.
+//! The serializer must merge absolutely-positioned glyph sequences
+//! (`SetTextMatrix` + one-glyph `ShowText` per glyph, the output shape of the
+//! HTML/layout pipelines) into a single `Tm` + kerned `TJ` per baseline.
 //!
-//! Serialized literally, PDFium's text page ignores the per-show-op matrices
-//! and crams every character of a line into the first glyph's bounding box —
-//! Chrome/Edge then draw the selection highlight as a sliver at the line start
-//! (rendering is unaffected, which is why this shipped unnoticed). One kerned
-//! `TJ` per line gives correct selection geometry in every viewer.
+//! Written one glyph per show operator, the text page of PDFium ignores the
+//! per-show-op matrices and puts every character of a line into the bounding box
+//! of the first glyph. Chrome and Edge then draw the selection highlight as a
+//! sliver at the start of the line. Rendering is unaffected, so this went
+//! unnoticed. One kerned `TJ` per line gives correct selection geometry in every
+//! viewer.
 //!
 //! Uses the deterministic mock font (see `scripts/gen_mock_fonts.py`):
 //! 1000 units/em, gid 2.. = 'A'.. with advance 300+50i, so every expected kern
@@ -48,8 +49,8 @@ fn per_glyph_matrices_merge_into_kerned_tj_runs() {
     let font_id = doc.add_font(&font);
 
     // Two baselines. Line 1: A(gid2, W=300) at x=10, B(gid3, W=350) at x=20,
-    // C(gid4, W=400) at x=100 — deliberately NOT at natural pen positions.
-    // Line 2: a single glyph. Font size 10pt => 1pt = 100/1000 em.
+    // C(gid4, W=400) at x=100 (not the natural pen positions, so the kerns are not
+    // zero). Line 2: a single glyph. Font size 10pt => 1pt = 100/1000 em.
     let mut ops = vec![
         Op::SetFont {
             font: PdfFontHandle::External(font_id.clone()),
@@ -78,11 +79,11 @@ fn per_glyph_matrices_merge_into_kerned_tj_runs() {
     let tjs: Vec<&lopdf::content::Operation> =
         content.iter().filter(|op| op.operator == "TJ").collect();
 
-    // One Tm + one TJ per BASELINE — not per glyph.
+    // One Tm + one TJ per baseline, not per glyph.
     assert_eq!(tms.len(), 2, "one Tm per baseline, got: {content:#?}");
     assert_eq!(tjs.len(), 2, "one TJ per baseline, got: {content:#?}");
 
-    // Line 1 anchors at (10, 700)...
+    // Line 1 starts at (10, 700)...
     let tm1: Vec<f32> = tms[0]
         .operands
         .iter()
@@ -91,8 +92,8 @@ fn per_glyph_matrices_merge_into_kerned_tj_runs() {
     assert_eq!(tm1, vec![1.0, 0.0, 0.0, 1.0, 10.0, 700.0]);
 
     // ...and its TJ reproduces the absolute x positions via kerns computed
-    // against the /W advances. Pen after A = 300; B sits at (20-10)pt = 1000
-    // -> kern 300-1000 = -700. Pen after B = 1000+350; C sits at 9000 -> kern
+    // against the /W advances. Pen after A = 300; B is at (20-10)pt = 1000
+    // -> kern 300-1000 = -700. Pen after B = 1000+350; C is at 9000 -> kern
     // 1350-9000 = -7650.
     let lopdf::Object::Array(arr) = &tjs[0].operands[0] else {
         panic!("TJ operand must be an array");
@@ -110,7 +111,7 @@ fn per_glyph_matrices_merge_into_kerned_tj_runs() {
         .collect();
     assert_eq!(rendered, vec!["<2>", "-700", "<3>", "-7650", "<4>"]);
 
-    // Line 2: new baseline, its own anchor + single-glyph TJ.
+    // Line 2: new baseline, its own Tm + single-glyph TJ.
     let tm2: Vec<f32> = tms[1]
         .operands
         .iter()
@@ -126,7 +127,7 @@ fn per_glyph_matrices_merge_into_kerned_tj_runs() {
 #[test]
 fn nonzero_character_spacing_disables_merging() {
     // With Tc != 0 the viewer adds Tc to every advance, which the kern math
-    // does not model — the serializer must fall back to literal per-glyph
+    // does not model, so the serializer must fall back to per-glyph
     // matrices (positionally exact under any text state).
     let mut doc = PdfDocument::new("no merge under Tc");
     let font = ParsedFont::from_bytes(MOCK_TTF, 0, &mut Vec::new()).expect("mock font parses");

@@ -3,7 +3,7 @@
 //! In a PDF, text is shown by the `Tj` and `TJ` operators. `Tj` takes one string and `TJ` takes
 //! an array that mixes strings with numbers; each number shifts the pen by that many
 //! thousandths of the font size (a positive number moves it left, which is how kerning is
-//! written). A PDF string is only bytes, and the font decides what the bytes mean:
+//! written). A PDF string is only bytes, and the font determines what the bytes mean:
 //!
 //! - the 14 built-in fonts use `WinAnsiEncoding`, one byte per character ([`win_ansi_char`]);
 //! - embedded fonts use `Identity-H`, where every two bytes are a glyph id (a CID), so the
@@ -36,7 +36,7 @@ pub struct Codepoint {
     /// Kerning that follows the glyph, in thousandths of the font size. Written as a `TJ`
     /// number, so a positive value moves the next glyph to the left.
     pub offset: f32,
-    /// The text this glyph stands for, used to build the font's `/ToUnicode` map: several
+    /// The text of this glyph, used to build the font's `/ToUnicode` map: several
     /// characters for a ligature, empty for a glyph whose text another glyph carries. Despite
     /// the name it is not a CID. `None` leaves the text to the font's reverse lookup.
     pub cid: Option<String>,
@@ -48,7 +48,7 @@ impl Codepoint {
         Self { gid, offset, cid: None }
     }
     
-    /// A glyph with the text it stands for.
+    /// A glyph with its text.
     pub fn with_cid(gid: u16, offset: f32, cid: String) -> Self {
         Self { gid, offset, cid: Some(cid) }
     }
@@ -122,9 +122,9 @@ pub trait CMap {
 /// Decodes one `WinAnsiEncoding` (Windows-1252) byte to its character.
 ///
 /// This is the inverse of the encoding used for the 14 built-in fonts (ISO 32000-1, Annex D.2).
-/// It agrees with ASCII in `0x20..=0x7E` and with Latin-1 in `0xA0..=0xFF`; `0x80..=0x9F` holds
-/// typographic punctuation. Tab, newline and carriage return pass through. Every other byte
-/// decodes to U+FFFD.
+/// It decodes like ASCII in `0x20..=0x7E` and like Latin-1 in `0xA0..=0xFF`; `0x80..=0x9F`
+/// holds typographic punctuation. Tab, newline and carriage return pass through. Every other
+/// byte decodes to U+FFFD.
 pub fn win_ansi_char(b: u8) -> char {
     match b {
         0x20..=0x7E => b as char,
@@ -245,7 +245,7 @@ pub fn decode_tj_operands(operands: &[Object], to_unicode: Option<&impl CMap>) -
 /// Decodes the operands of a `TJ` operator to glyph ids, without looking up any text.
 ///
 /// Strings become [`TextItem::GlyphIds`] and numbers become [`TextItem::Offset`]; other
-/// objects are skipped. The length of a string decides how it is read: an even length of at
+/// objects are skipped. The length of a string determines how it is read: an even length of at
 /// least 2 is taken as two-byte codes (an `Identity-H` font), anything else as one byte per
 /// code.
 pub fn decode_tj_operands_as_glyph_ids(operands: &[Object]) -> Vec<TextItem> {
@@ -474,7 +474,7 @@ pub struct PlacedGlyph {
     pub x: f32,
     /// Vertical origin in pt, up from the baseline (a mark raised over its letter).
     pub y: f32,
-    /// The text the glyph stands for in the font's `/ToUnicode` map: the cluster's text on one
+    /// The text of the glyph in the font's `/ToUnicode` map: the cluster's text on one
     /// glyph of the cluster, empty on the others (a mark, a dot drawn apart from its letter).
     pub text: String,
 }
@@ -529,7 +529,7 @@ pub fn show_placed_glyphs(
     if let Some(text) = span {
         ops.push(actual_text_span(text));
     }
-    // where the viewer's pen stands and the rise in force, in pt from the baseline's start
+    // where the viewer's pen is and the rise in force, in pt from the baseline's start
     let mut pen = 0.0f32;
     let mut rise = 0.0f32;
     let mut current: Option<usize> = None;

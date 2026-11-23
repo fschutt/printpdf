@@ -49,12 +49,12 @@
 //! Parsing is lenient. Whatever cannot be read is skipped, and a [`PdfWarnMsg`] with a
 //! [`PdfParseErrorSeverity`] is pushed to the `warnings` list the caller passes in. The page
 //! and operator the message is about are in [`PdfWarnMsg::page`] and [`PdfWarnMsg::op_id`].
-//! Parsing returns `Err` only when the document cannot be walked at all: lopdf cannot load the
+//! Parsing returns `Err` only when the document structure is unusable: lopdf cannot load the
 //! file, the trailer has no `/Root`, the catalog or its `/Pages` entry is missing or has the
 //! wrong type, or a page-tree node has no `/Kids`. A page object that cannot be read leaves an
 //! empty page.
 //!
-//! Input that asks for unreasonable amounts of memory is skipped with a warning: a stream that
+//! Input that needs unreasonable amounts of memory is skipped with a warning: a stream that
 //! decodes to more than 256 MiB, and the references inside preserved XObjects once copying them
 //! has produced more than a fixed number of objects or bytes for the document (the rest become
 //! `null`).
@@ -471,7 +471,7 @@ fn parse_pdf_from_bytes_end(
 }
 
 /// An external font parsed out of the PDF, together with everything the
-/// content-stream text decoder needs to know about it.
+/// content-stream text decoder needs from it.
 pub struct ParsedExternalFont {
     /// The parsed font program.
     pub font: ParsedFont,
@@ -640,7 +640,7 @@ fn get_stream_or_resolve_ref<'a>(
 pub(crate) enum PendingXObject {
     /// An image in a self-describing container format (JPEG via `DCTDecode`, JPEG 2000 via
     /// `JPXDecode`, ...). `fallback` keeps the original stream byte for byte in case the decoder
-    /// does not understand the bytes, so that saving never drops the image.
+    /// cannot decode the bytes, so that saving never drops the image.
     DecodeImage {
         bytes: Vec<u8>,
         smask: Option<SMaskData>,
@@ -829,7 +829,7 @@ fn extract_shadings(
 }
 
 /// Translate a ShadingType 2/3 dictionary (with an exponential or stitching
-/// function) into [`crate::Shading`] — the exact inverse of `Shading::to_dict`.
+/// function) into [`crate::Shading`]. It is the exact inverse of `Shading::to_dict`.
 fn parse_shading_dict(
     doc: &LopdfDocument,
     dict: &LopdfDictionary,
@@ -1128,7 +1128,7 @@ const MAX_INLINED_BYTES: usize = 256 * 1024 * 1024;
 ///
 /// Inlining copies an object every time it is reached, so objects that are shared at many
 /// levels (each level refers to the next one twice) multiply: a few kilobytes of input can
-/// stand for more copies than fit in memory. Once the budget is spent, the rest becomes `null`.
+/// expand to more copies than fit in memory. Once the budget is spent, the rest becomes `null`.
 struct InlineBudget {
     nodes: usize,
     bytes: usize,
@@ -1170,14 +1170,14 @@ impl InlineBudget {
 ///
 /// Preserved XObjects are carried across the parse/save round trip as
 /// [`ExternalXObject`]s. Their dictionaries routinely reference other objects
-/// (a Form XObject's `/Resources`, pattern functions, ICC profiles, ...) — but
+/// (a Form XObject's `/Resources`, pattern functions, ICC profiles, ...), but
 /// object ids are meaningless in the re-saved document, so a verbatim
 /// `Reference` would dangle. Inlining the referenced object keeps the XObject
 /// self-contained; `into_lopdf_with_indirect_streams` re-hoists nested streams
 /// into indirect objects at save time.
 ///
 /// `ref_path` holds the reference ids currently being resolved (the *path*,
-/// not all visited ids — legitimate documents share objects diamond-style);
+/// not all visited ids, since valid documents share objects diamond-style);
 /// re-entering an id on the same path is a cycle and yields `Null`. Every object copied is
 /// taken from `budget`; when it is spent the rest yields `Null` as well.
 fn dictitem_from_lopdf_resolved(
@@ -1368,7 +1368,7 @@ fn stream_filters(stream: &LopdfStream) -> Vec<Vec<u8>> {
 }
 
 /// Most bytes one stream of the input document may decode to. A few kilobytes of Flate data can
-/// stand for gigabytes, so every stream that is decoded here is bounded.
+/// expand to gigabytes, so every stream that is decoded here is bounded.
 const MAX_STREAM_BYTES: usize = 256 * 1024 * 1024;
 
 /// How [`decode_limited`] ended.
@@ -1528,7 +1528,7 @@ fn raw_bitmap_from_stream_in(
         return None;
     }
     // A stream that cannot be decoded, or that is too large, is left to the caller, which tries it
-    // as a container file and otherwise keeps it as it is (saying so when it is too large).
+    // as a container file and otherwise keeps it as it is (with a warning when it is too large).
     let Decoded::Data(data) = decode_limited(stream, MAX_STREAM_BYTES) else {
         return None;
     };
@@ -1627,7 +1627,7 @@ fn parse_xobjects_internal(
         let subtype = match stream.dict.get(b"Subtype") {
             Ok(Object::Name(o)) => o.clone(),
             _ => {
-                // Missing /Subtype: sniff — image streams have /Width + /Height.
+                // Missing /Subtype: detect an image by its /Width and /Height.
                 if stream.dict.get(b"Width").is_ok() && stream.dict.get(b"Height").is_ok() {
                     b"Image".to_vec()
                 } else {
@@ -1694,8 +1694,8 @@ fn parse_xobjects_internal(
                     }
                 } else {
                     // Could still be an embedded container file without a
-                    // filter entry (rare), or something we cannot model —
-                    // try the decoder, fall back to byte-level preservation.
+                    // filter entry (rare), or something we cannot model.
+                    // Try the decoder, fall back to byte-level preservation.
                     match decode_stream(stream, MAX_STREAM_BYTES, &what, page_num, warnings) {
                         Some(bytes) => PendingXObject::DecodeImage {
                             bytes,
@@ -1930,7 +1930,7 @@ fn collect_page_refs_inner(
 
 /// Look up an inheritable page attribute (`MediaBox`, `CropBox`, `Resources`,
 /// `Rotate`, ...): first on the page dictionary itself, then up the `/Parent`
-/// chain (ISO 32000-1, 7.7.3.4). Depth-capped to survive cyclic parent links.
+/// chain (ISO 32000-1, 7.7.3.4). The depth is capped so that a cyclic `/Parent` chain ends.
 fn get_inheritable_page_attr<'a>(
     page: &'a LopdfDictionary,
     doc: &'a LopdfDocument,
@@ -2035,7 +2035,7 @@ fn parse_page(
     };
 
     // Get the Contents entry (could be a reference, an array, or a stream).
-    // Contents is *optional* — a page without it is simply empty.
+    // Contents is *optional*: a page without it is empty.
     let mut content_data = Vec::new();
     match page.get(b"Contents") {
         Ok(Object::Array(arr)) => {
@@ -2339,7 +2339,7 @@ impl PathBuilder {
         }
     }
 
-    /// Forgets all subpaths and the current point.
+    /// Clears all subpaths and the current point.
     pub fn clear(&mut self) {
         self.current_subpath.clear();
         self.subpaths.clear();
@@ -2744,7 +2744,7 @@ fn decode_show_text_string(
             let glyphs = codes
                 .into_iter()
                 .map(|(code, len)| {
-                    // ToUnicode is keyed by the content-stream CODE; the glyph id
+                    // ToUnicode is keyed by the content-stream code; the glyph id
                     // stored on the Codepoint must be the real GID: code -> CID
                     // (encoding CMap) -> GID (CIDToGIDMap stream / CFF charset),
                     // so outlines, widths and re-subsetting stay correct.
@@ -3413,7 +3413,7 @@ pub fn parse_op(
                 if let (Some(font_resource), Some(sz)) =
                     (&state.current_font_resource, &state.current_font_size)
                 {
-                    // Builtin or external is decided by the resolved decode
+                    // Builtin or external follows from the resolved decode
                     // kind (falling back to the F1-F14 name heuristic when the
                     // document's resources don't describe the font).
                     let font_handle = match &state.current_font_decode {
@@ -4468,7 +4468,7 @@ mod links_and_bookmarks {
                             let &[llx, lly, urx, ury] = coords.as_slice() else {
                                 return None;
                             };
-                            // /Rect is [llx lly urx ury]; from_xywh wants
+                            // /Rect is [llx lly urx ury]; from_xywh takes
                             // x, y, width, height.
                             let rect =
                                 Rect::from_xywh(Pt(llx), Pt(lly), Pt(urx - llx), Pt(ury - lly));
@@ -4628,8 +4628,8 @@ mod layers {
     /// Content streams reference layers as `BDC /OC /SomeName`, where
     /// `/SomeName` is a key of the page's `/Resources` → `/Properties`
     /// dictionary that points at the OCG object. The layer map of the parsed
-    /// document must be keyed by those names — the parser stores them in
-    /// `Op::BeginOptionalContent { layer_id }` — otherwise every re-saved
+    /// document must be keyed by those names (the parser stores them in
+    /// `Op::BeginOptionalContent { layer_id }`). Otherwise every re-saved
     /// `BDC` references a property that does not exist and viewers drop the
     /// layer content ("Marked Content 'X' is unknown").
     ///
@@ -5042,7 +5042,7 @@ mod parsefont {
     /// extractable and lets the serializer regenerate a correct ToUnicode CMap
     /// instead of mapping every glyph to U+FFFD.
     ///
-    /// ToUnicode is keyed by the content-stream code — the CID under Identity-H.
+    /// ToUnicode is keyed by the content-stream code, which is the CID under Identity-H.
     /// When the descendant font maps CIDs to different glyph ids (`cid_to_gid`),
     /// the font-cmap gid must be re-keyed through the inverse of that map;
     /// otherwise code == gid.
@@ -5053,8 +5053,8 @@ mod parsefont {
         let gid_to_cid: Option<BTreeMap<u16, u16>> =
             cid_to_gid.map(|m| m.iter().map(|(cid, gid)| (*gid, *cid)).collect());
         let mut mappings: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
-        // The full scalar-value range: supplementary-plane codepoints (CJK Ext B+,
-        // emoji) are exactly what the CJK fonts hitting this path use.
+        // The full scalar-value range: the CJK fonts on this path use supplementary-plane
+        // codepoints (CJK Ext B+, emoji).
         for cp in 0x0000..=0x10FFFFu32 {
             // skip UTF-16 surrogate range, not scalar values
             if (0xD800..=0xDFFF).contains(&cp) {
@@ -5081,7 +5081,7 @@ mod parsefont {
     /// Fully resolved: embedded CMap streams (codespace/cidrange/cidchar/
     /// notdefrange, `usecmap` of the identity CMaps) and `Identity-V` (decodes
     /// identically to Identity-H; the vertical writing mode itself is not
-    /// preserved — re-saves are horizontal, and parsing says so). Predefined
+    /// preserved, so re-saves are horizontal; parsing warns about it). Predefined
     /// CJK CMaps require Adobe's CMap data files, which printpdf does not ship:
     /// those warn and fall back to 2-byte identity.
     fn extract_encoding_cmap(
@@ -5189,7 +5189,7 @@ mod parsefont {
     ///
     /// Two sources, matching how viewers resolve Identity-H codes (ISO 32000-1,
     /// 9.7.4.2):
-    /// - CIDFontType2: an explicit `/CIDToGIDMap` stream — 2 big-endian bytes per
+    /// - CIDFontType2: an explicit `/CIDToGIDMap` stream with 2 big-endian bytes per
     ///   CID. (The `/Identity` name, or no entry, means CID == GID.)
     /// - CIDFontType0 with a CID-keyed CFF program: the CFF charset, inverted.
     ///
@@ -5197,11 +5197,11 @@ mod parsefont {
     ///
     /// The CFF-charset source is checked against the document's ToUnicode CMap and the font's own
     /// cmap: some producers (older printpdf versions among them) wrote glyph ids as Identity-H
-    /// codes even for CID-keyed CFF fonts whose charset says otherwise. PDFium renders such
+    /// codes even for CID-keyed CFF fonts whose charset is not identity. PDFium renders such
     /// files with code == GID, and reading them per spec would scramble glyph identities on
     /// re-save. When the identity reading explains the document's own code, unicode and glyph
     /// triple better than the charset reading, the charset map is discarded. An explicit
-    /// `/CIDToGIDMap` stream is never second-guessed.
+    /// `/CIDToGIDMap` stream is always taken as it is.
     fn extract_cid_to_gid_map(
         doc: &Document,
         font_dict: &Dictionary,
@@ -5267,8 +5267,8 @@ mod parsefont {
         }
 
         // Disambiguate spec-correct files from legacy code==GID files: for every
-        // ToUnicode entry whose character the font's cmap knows, check which
-        // reading of the code lands on the cmap's glyph.
+        // ToUnicode entry whose character is in the font's cmap, check which
+        // reading of the code gives the cmap's glyph.
         if let Some(tu) = to_unicode {
             let mut spec_hits = 0usize;
             let mut identity_hits = 0usize;
@@ -5352,11 +5352,11 @@ mod parsefont {
 
             if &font_type == b"Type0" {
                 // Resolve the Type0 /Encoding: how content-stream bytes become codes
-                // (codespace ranges — 1–4 bytes, variable width) and codes become
+                // (codespace ranges: 1 to 4 bytes, variable width) and codes become
                 // CIDs. `None` = Identity-H, the fast path. Embedded CMap streams
                 // and Identity-V are resolved fully; predefined CJK CMaps
                 // (90ms-RKSJ-H, GBK-EUC-H, …) need Adobe's CMap data files, which
-                // printpdf does not ship — those warn and fall back to 2-byte
+                // printpdf does not ship. Those warn and fall back to 2-byte
                 // identity.
                 let encoding_cmap =
                     extract_encoding_cmap(doc, font_dict, &font_id, warnings, page_num)

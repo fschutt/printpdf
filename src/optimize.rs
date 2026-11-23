@@ -65,14 +65,14 @@ use crate::{
 /// letter-spaced text ("P R E F A C E") keeps its `/ActualText`.
 const MAX_KERN: f32 = 100.0;
 
-/// Drops the `/ActualText` entries that repeat what the glyphs already say, and returns the new
+/// Drops the `/ActualText` entries that repeat the text of their glyphs, and returns the new
 /// PDF.
 ///
-/// `/ActualText` is a marked-content property that tells readers which text a run of glyphs
-/// stands for, for copy and search (ISO 32000-1, 14.9.4). When the glyphs map to exactly that
-/// text through the font's `/ToUnicode` and are set as plain text, the entry adds nothing and
-/// only costs bytes. Nothing else changes, so the result is lossless. `warnings` gets one info
-/// message with the number of entries dropped and kept.
+/// `/ActualText` is a marked-content property that gives readers the text of a run of glyphs,
+/// for copy and search (ISO 32000-1, 14.9.4). When the glyphs map to exactly that text through
+/// the font's `/ToUnicode` and are set as plain text, the entry adds nothing and only costs
+/// bytes. Nothing else changes, so the result is lossless. `warnings` gets one info message
+/// with the number of entries dropped and kept.
 ///
 /// # Errors
 ///
@@ -123,8 +123,8 @@ pub(crate) struct DroppedSpans {
 ///   wider than [`MAX_KERN`] between two glyphs unless after a space, and no `'`, `"` or form
 ///   XObject inside the span.
 ///
-/// The span's `BDC` and `EMC` go, and what it shows stays. Pages whose content streams other
-/// pages share, or that do not parse, are left as they are.
+/// The span's `BDC` and `EMC` are removed and what it shows is unchanged. Pages whose content
+/// streams other pages share, or that do not parse, are left as they are.
 pub(crate) fn drop_redundant_actual_text(doc: &mut Document) -> DroppedSpans {
     let mut result = DroppedSpans {
         dropped: 0,
@@ -275,7 +275,7 @@ fn page_fonts(
     fonts
 }
 
-/// The text state that decides how glyphs read
+/// The text state that determines how glyphs read
 #[derive(Clone)]
 struct TextState {
     font: Option<Rc<FontText>>,

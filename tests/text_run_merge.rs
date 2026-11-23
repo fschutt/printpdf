@@ -6,7 +6,8 @@
 //! (#288). The glyphs, their matrices, fonts and colours must come out unchanged.
 //!
 //! Saving with `optimize` also drops an `/ActualText` that the glyphs read as anyway
-//! (`tests/actual_text.rs`), so the spans joined here are letter-spaced: theirs stays.
+//! (`tests/actual_text.rs`). The spans joined here are letter-spaced, so their `/ActualText`
+//! is kept.
 
 use lopdf::content::Operation;
 use lopdf::Object;
@@ -73,7 +74,7 @@ fn spans(ops: &[Operation]) -> Vec<String> {
         .collect()
 }
 
-/// Character spacing: a reader takes the gaps for spaces, so the /ActualText stays.
+/// Character spacing: a reader takes the gaps for spaces, so the /ActualText is kept.
 fn letter_spacing() -> Op {
     Op::SetCharacterSpacing { multiplier: 1.0 }
 }

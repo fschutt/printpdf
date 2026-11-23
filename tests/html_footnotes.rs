@@ -55,9 +55,9 @@ fn a_footnote_is_printed_at_the_foot_of_the_page_of_its_reference() {
     // Without a note the page's text is a paragraph at the top: nothing in its lower half.
     let (pages, plain) = lowest_baseline(&page(false));
     assert_eq!(pages, 1);
-    assert!(plain > 420.0, "a short paragraph stands in the upper half of the page, lowest baseline at {plain}pt");
+    assert!(plain > 420.0, "a short paragraph is in the upper half of the page, lowest baseline at {plain}pt");
 
-    // With the note: still one page, and the note's line stands near the bottom edge of the
+    // With the note: still one page, and the note's line is near the bottom edge of the
     // content area, far below the paragraph it was written in.
     let (pages, with_note) = lowest_baseline(&page(true));
     assert_eq!(pages, 1, "the note is on the page of its reference, not on one of its own");

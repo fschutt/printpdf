@@ -111,7 +111,7 @@ impl Svg {
         let tree = usvg::Tree::from_str(svg_string, &options)
             .map_err(|err| format!("usvg parse: {err}"))?;
 
-        // usvg silently drops `<text>` whose font cannot be resolved; warn about it.
+        // usvg drops `<text>` whose font cannot be resolved, without a warning; warn about it.
         let text_in_svg = count_svg_text_elements(svg_string);
         if text_in_svg > 0 {
             let text_in_tree = count_tree_text_nodes(tree.root());
@@ -435,7 +435,7 @@ fn count_svg_text_elements(svg: &str) -> usize {
         .count()
 }
 
-/// Number of text nodes that survived usvg parsing (it drops text whose font is not found).
+/// Number of text nodes that usvg kept when parsing (it drops text whose font is not found).
 fn count_tree_text_nodes(group: &usvg::Group) -> usize {
     let mut n = 0;
     for child in group.children() {
@@ -538,8 +538,9 @@ fn inline_lopdf_object(
                 .collect(),
         },
         Object::Stream(s) => {
-            // Decoded content lets the saved file choose its own filters. Streams lopdf cannot
-            // decode (such as DCTDecode images) keep their raw bytes and /Filter.
+            // Decoded content has no filter, so the saved file can apply filters of its own.
+            // Streams lopdf cannot decode (such as DCTDecode images) keep their raw bytes and
+            // /Filter.
             let (content, strip_filters) = match s.decompressed_content() {
                 Ok(c) => (c, true),
                 Err(_) => (s.content.clone(), false),

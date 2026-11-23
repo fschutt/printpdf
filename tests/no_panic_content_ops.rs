@@ -15,8 +15,8 @@ use printpdf::*;
 // A debug build on a CI runner is about ten times slower than a release build.
 const LIMIT: Duration = Duration::from_secs(if cfg!(debug_assertions) { 60 } else { 5 });
 
-/// Runs `f` on its own thread. `Err` says that it panicked (with the message) or took longer than
-/// [`LIMIT`], so a hang cannot hold up the build lock.
+/// Runs `f` on its own thread. `Err` reports that it panicked (with the message) or took
+/// longer than [`LIMIT`], so a hang cannot hold up the build lock.
 fn try_bounded<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
     let (tx, rx) = mpsc::channel();
     let handle = std::thread::spawn(move || {
@@ -174,7 +174,7 @@ const ENCODING_CMAP: &str = "\
 2 begincidchar <8100> 5 <A00001> 6 endcidchar
 endcmap end end";
 
-/// A page state that knows one font of every decode kind, by resource name: `B1` builtin, `S0`
+/// A page state with one font of every decode kind, by resource name: `B1` builtin, `S0`
 /// and `S1` simple (without and with ToUnicode), `C1` composite Identity-H, `C2` composite with
 /// an encoding CMap, a ToUnicode CMap and a CID to glyph id map.
 fn page_state() -> PageState {
@@ -229,8 +229,8 @@ fn numbers(values: &[f32]) -> Vec<Object> {
     values.iter().map(|v| Object::Real(*v)).collect()
 }
 
-/// Runs `operations` through `parse_op`, carrying `state` from one to the next, and returns the
-/// ops and the warnings. `parse_op` has no error exit, so an `Err` fails the test.
+/// Runs `operations` through `parse_op`, passing `state` on from one call to the next, and returns
+/// the ops and the warnings. `parse_op` has no error exit, so an `Err` fails the test.
 fn interpret(operations: &[Operation], state: &mut PageState) -> (Vec<Op>, Vec<PdfWarnMsg>) {
     let xobjects = BTreeMap::new();
     let mut warnings = Vec::new();
@@ -244,7 +244,7 @@ fn interpret(operations: &[Operation], state: &mut PageState) -> (Vec<Op>, Vec<P
     (out, warnings)
 }
 
-/// Every operator `parse_op` knows by name, and a few it does not.
+/// Every operator that `parse_op` handles by name, and a few that it does not.
 const OPERATORS: &[&str] = &[
     "q", "Q", "MP", "CS", "cs", "ri", "rg", "RG", "k", "K", "g", "G", "TJ", "Tj", "T*", "TL",
     "Ts", "Tw", "Tz", "TD", "Tm", "Tc", "Tr", "gs", "BT", "ET", "Tf", "Td", "BDC", "BMC", "EMC",
@@ -506,7 +506,7 @@ fn unbalanced_state_operators_in_a_stream() {
     assert!(matches!(parsed.ops.last(), Some(Op::SetFillColor { .. })));
 }
 
-/// `h`, `l`, `c`, `v`, `y` before any `m`, paint operators on empty paths, `W` on nothing.
+/// `h`, `l`, `c`, `v`, `y` before any `m`, paint operators on empty paths, `W` without a path.
 #[test]
 fn path_operators_without_a_current_point() {
     let content = b"\
@@ -1031,11 +1031,11 @@ fn base_stream_is_valid() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// What the parser hands on: the same streams through the consumers of parsed pages
+// What the parser returns: the same streams through the consumers of parsed pages
 // ---------------------------------------------------------------------------------------------
 
 /// Parsed hostile pages go through text extraction, text boxes, SVG rendering and saving. A
-/// failure here can sit in the consumer rather than in the parser; every failing stream is
+/// failure here can come from the consumer rather than from the parser; every failing stream is
 /// listed.
 #[test]
 fn parsed_hostile_pages_go_through_the_consumers() {

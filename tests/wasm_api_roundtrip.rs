@@ -1,4 +1,4 @@
-//! Native tests for the WASM JSON API surface (`printpdf::wasm::api::*Sync`).
+//! Native tests for the JSON API of the wasm module (`printpdf::wasm::api::*Sync`).
 //!
 //! The GitHub Pages demo (index.html + script.js) drives printpdf exclusively
 //! through JSON strings:
@@ -11,16 +11,16 @@
 //! save button:          Pdf_DocumentToBytes({doc, options})                -> {bytes, warnings}
 //! ```
 //!
-//! The `doc` the save button sends back is the *verbatim* JSON value an earlier
-//! `Pdf_HtmlToDocument` / `Pdf_BytesToDocument` response handed out, so every
-//! font in `doc.resources.fonts` must survive serialize -> JSON -> deserialize.
+//! The `doc` that the save button sends back is the JSON value of an earlier
+//! `Pdf_HtmlToDocument` / `Pdf_BytesToDocument` response, unchanged, so every
+//! font in `doc.resources.fonts` must serialize to JSON and deserialize again.
 //!
-//! That is exactly what broke on the (stale) Feb-2026 deploy: printpdf 0.9.1
-//! re-exported `azul_layout::ParsedFont`, whose `Serialize` emits
-//! `to_bytes(None).unwrap_or_default()` — an **empty** byte vec when the parsed
-//! face no longer holds its source bytes (issue #277) — producing the bare
-//! `"data:font/ttf;base64,"` data URI. Clicking save then fed that empty
-//! payload back into `Deserialize`, which re-parses the font bytes and failed
+//! That is what failed on the Feb-2026 deploy of the demo (a stale build):
+//! printpdf 0.9.1 re-exported `azul_layout::ParsedFont`, whose `Serialize` writes
+//! `to_bytes(None).unwrap_or_default()`. That is an empty byte vector when the
+//! parsed face no longer holds its source bytes (issue #277), so the JSON held the
+//! bare `"data:font/ttf;base64,"` data URI. The save button sent that empty
+//! payload back to `Deserialize`, which parses the font bytes again and failed
 //! with:
 //!
 //! ```text
@@ -29,9 +29,9 @@
 //! data: end of data reached unexpectedly" }] at line 1 column 684
 //! ```
 //!
-//! The tests below pin both sides: the exact failure mode for an empty font
-//! payload (so the error stays diagnosable), and the fixed round-trip through
-//! the same JSON entry points the browser calls.
+//! The tests below check both sides: the error for an empty font payload (it
+//! must stay diagnosable), and the round trip through the same JSON entry points
+//! that the browser calls.
 
 #![cfg(feature = "html")]
 #![allow(non_snake_case)]
@@ -49,7 +49,7 @@ use serde_json::{json, Value};
 
 const ROBOTO_TTF: &[u8] = include_bytes!("../examples/assets/fonts/RobotoMedium.ttf");
 
-/// Call a WASM API entry point exactly like script.js does:
+/// Calls an entry point of the wasm API the way script.js does:
 /// `JSON.parse(Pdf_Xyz(JSON.stringify(input)))`.
 fn call(f: fn(String) -> String, input: &Value) -> (u64, Value) {
     let out = f(input.to_string());
@@ -60,8 +60,8 @@ fn call(f: fn(String) -> String, input: &Value) -> (u64, Value) {
     (status, v["data"].clone())
 }
 
-/// A one-page document that shows `text` in Roboto, as `serde_json::Value` —
-/// the same JSON value the demo holds in its `pdfDocument` variable.
+/// A one-page document that shows `text` in Roboto, as a `serde_json::Value`: the
+/// same kind of JSON value that the demo keeps in its `pdfDocument` variable.
 fn doc_with_roboto(text: &str) -> Value {
     let font = ParsedFont::from_bytes(ROBOTO_TTF, 0, &mut Vec::new()).expect("Roboto must parse");
     let mut doc = PdfDocument::new("wasm-api-roundtrip");
@@ -98,12 +98,11 @@ fn font_map(doc: &Value) -> &serde_json::Map<String, Value> {
 // The reported save error, reproduced natively
 // ---------------------------------------------------------------------------
 
-/// Feeding the save endpoint a font whose payload is the bare
-/// `data:font/ttf;base64,` prefix (what the stale deploy's serializer emitted
-/// for byte-less fonts, and what any truncated upload degenerates to) must fail
-/// with the exact diagnosable error the maintainer reported — an input
-/// deserialization error (status 1) pointing at unreadable font data — and not
-/// panic or emit a corrupt PDF.
+/// A font whose payload is only the `data:font/ttf;base64,` prefix (what the stale
+/// deploy's serializer wrote for a font without bytes, and what a truncated upload
+/// leaves) must make the save endpoint return the error that the maintainer
+/// reported: an input deserialization error (status 1) that points at unreadable
+/// font data. It must not panic or write a corrupt PDF.
 #[test]
 fn empty_font_payload_fails_save_like_the_reported_demo_error() {
     let mut doc = doc_with_roboto("Roboto");
@@ -128,7 +127,7 @@ fn empty_font_payload_fails_save_like_the_reported_demo_error() {
     );
     assert!(
         msg.contains("Failed to read font data: end of data reached unexpectedly"),
-        "error must surface the font parser's diagnosis, got: {msg}"
+        "error must include the font parser's diagnosis, got: {msg}"
     );
     assert!(
         msg.contains("line 1 column"),
@@ -142,20 +141,19 @@ fn empty_font_payload_fails_save_like_the_reported_demo_error() {
 // The fixed round-trips (regressions for the save bug)
 // ---------------------------------------------------------------------------
 
-/// The exact "save" path of the demo: a `PdfDocument` with an external font,
-/// serialized to JSON, must deserialize and save through
-/// `Pdf_DocumentToBytes` — and the produced PDF must re-parse (upload flow)
-/// and re-save (edit-then-save flow) with the font intact.
+/// The "save" path of the demo: a `PdfDocument` with an external font, serialized
+/// to JSON, must deserialize and save through `Pdf_DocumentToBytes`. The produced
+/// PDF must parse again (upload flow) and save again (edit-then-save flow) with
+/// the font intact.
 ///
 /// Uses `subset_fonts: false`; the demo-default subset chain is
-/// `upload_of_subset_font_pdf_roundtrips` below (currently `#[ignore]`d,
-/// blocked on `ParsedFont::serialize`).
+/// `upload_of_subset_font_pdf_roundtrips` below.
 #[test]
 fn document_with_font_roundtrips_through_the_demo_save_json() {
     let doc = doc_with_roboto("Roboto");
     assert!(!font_map(&doc).is_empty(), "document must carry an external font");
-    // The serialized font must actually carry payload — a bare data-URI prefix
-    // here is the 0.9.x bug coming back.
+    // The serialized font must have a payload: a bare data-URI prefix here is the
+    // 0.9.x bug again.
     for (id, font) in font_map(&doc) {
         let uri = font["parsed_font"].as_str().unwrap_or_else(|| {
             panic!("font {id} must serialize as a data-URI string")
@@ -167,8 +165,7 @@ fn document_with_font_roundtrips_through_the_demo_save_json() {
         );
     }
 
-    // 1. Save (script.js save button; full font so the re-parsed program keeps
-    //    all sfnt tables `ParsedFont::serialize` insists on).
+    // 1. Save (script.js save button; `subset_fonts: false` embeds the full font).
     let (status, data) = call(
         Pdf_DocumentToBytesSync,
         &json!({ "doc": doc, "options": { "subset_fonts": false } }),
@@ -203,8 +200,8 @@ fn document_with_font_roundtrips_through_the_demo_save_json() {
     }
 
     // 3. Save again from the re-parsed JSON (parse/edit tab -> save button).
-    //    This is the *reported* failure: a doc JSON produced by the WASM API
-    //    itself must feed back into Pdf_DocumentToBytes without a font
+    //    This is the reported failure: a doc JSON produced by the wasm API
+    //    itself must be accepted by Pdf_DocumentToBytes without a font
     //    deserialization error.
     let (status, data) = call(
         Pdf_DocumentToBytesSync,
@@ -214,21 +211,16 @@ fn document_with_font_roundtrips_through_the_demo_save_json() {
 }
 
 /// Demo-default chain (`options: {}` => `subset_fonts: true`, what the save
-/// button actually sends): save, then upload the produced PDF back.
+/// button sends): save, then upload the produced PDF back.
 ///
-/// KNOWN BROKEN at HEAD — un-ignore when `ParsedFont::serialize`
-/// (src/font.rs) stops round-tripping through azul's `to_bytes(None)`:
-/// that call rebuilds the sfnt from a hardcoded table list (CMAP HEAD HHEA
-/// HMTX MAXP NAME OS/2 POST GLYF LOCA) and *fails* for any font missing one
-/// of them. Subset fonts written by allsorts' PDF profile drop OS/2/NAME/POST
-/// ("font has no source bytes: read error: font is missing 'OS/2' table"),
-/// and CFF-flavored fonts have no GLYF/LOCA at all ("missing 'loca' table").
-/// So `Pdf_BytesToDocument` on a printpdf-subset PDF cannot serialize its own
-/// response. Serializing the retained source bytes verbatim would fix both.
+/// `ParsedFont::serialize` (src/font.rs) writes the retained source bytes as they
+/// are. The fallback, azul's `to_bytes(None)`, rebuilds the font from a fixed
+/// table list (CMAP HEAD HHEA HMTX MAXP NAME OS/2 POST GLYF LOCA) and fails for a
+/// font that lacks one of them. Subset fonts written by allsorts' PDF profile have
+/// no OS/2, NAME or POST table ("font is missing 'OS/2' table"), and CFF fonts have
+/// no GLYF or LOCA ("missing 'loca' table"). So `Pdf_BytesToDocument` can return a
+/// PDF with such fonts only if the source bytes are written as they are.
 #[test]
-// Un-ignored 2026-07-17: ParsedFont::serialize now emits the retained source
-// bytes verbatim instead of azul's to_bytes(None) table rebuild, so subset and
-// CFF fonts round-trip. This test is the regression guard for that fix.
 fn upload_of_subset_font_pdf_roundtrips() {
     let doc = doc_with_roboto("Roboto");
 
@@ -251,27 +243,26 @@ fn upload_of_subset_font_pdf_roundtrips() {
     assert_eq!(status, 0, "re-save must succeed, got error: {data}");
 }
 
-/// The demo's html-to-pdf flow: `Pdf_HtmlToDocument`'s response `doc` is
-/// stored by script.js and later sent back verbatim to `Pdf_DocumentToBytes`
-/// (save button) and `Pdf_PageToSvg` (viewer).
+/// The demo's html-to-pdf flow: script.js keeps the `doc` of the
+/// `Pdf_HtmlToDocument` response and later sends it, unchanged, to
+/// `Pdf_DocumentToBytes` (save button) and `Pdf_PageToSvg` (viewer).
 ///
-/// Two contracts are pinned here:
+/// The test checks two things:
 ///
-/// 1. The response is *always* a well-formed JSON envelope. Before the
-///    `output_serialization_error_envelope` fix in `src/wasm/api.rs`,
-///    a document whose fonts could not re-serialize (e.g. layout fell back to
-///    a CFF-flavored system font, whose azul `to_bytes(None)` fails with
-///    "font is missing 'loca' table") made `api_inner` return an **empty
-///    string**, which script.js's unconditional `JSON.parse` turned into
+/// 1. The response is always a well-formed JSON envelope. A document whose fonts
+///    cannot be serialized again (for example when layout falls back to a CFF
+///    system font, whose azul `to_bytes(None)` fails with "font is missing 'loca'
+///    table") must give an error envelope, not an empty string
+///    (`output_serialization_error_envelope` in `src/wasm/api.rs`). script.js calls
+///    `JSON.parse` on the result without a check, and an empty string ends as
 ///    "Unexpected end of JSON input" with the cause lost.
 ///
-/// 2. Whenever the call reports success (status 0), the returned `doc` must
-///    feed back into the save button and the SVG viewer unchanged.
+/// 2. When the call reports success (status 0), the returned `doc` is accepted by
+///    the save button and the SVG viewer unchanged.
 ///
-/// Which branch runs depends on the font the HTML layout picks (system font
-/// fallback is machine-dependent — printpdf's `fonts` input map is currently
-/// NOT consulted for family resolution, see the html/mod.rs findings), so the
-/// test asserts contract 1 unconditionally and contract 2 opportunistically.
+/// Which branch runs depends on the font that the HTML layout picks, and the
+/// fallback to system fonts depends on the machine. So the test checks 1 always
+/// and 2 only when the call succeeds.
 #[test]
 fn html_to_document_response_is_always_a_json_envelope_and_roundtrips_on_success() {
     use base64::Engine;
@@ -289,7 +280,7 @@ fn html_to_document_response_is_always_a_json_envelope_and_roundtrips_on_success
     let (status, data) = call(Pdf_HtmlToDocumentSync, &input);
 
     if status != 0 {
-        // The envelope must carry a diagnosable message, not be a bare shell.
+        // The envelope must carry a message that explains the failure.
         let msg = data.as_str().expect("non-zero status must carry an error string");
         assert!(
             !msg.is_empty(),
@@ -346,10 +337,10 @@ fn html_to_document_response_is_always_a_json_envelope_and_roundtrips_on_success
     assert!(svg.contains("<svg"), "output must contain an <svg> root");
 }
 
-/// The viewer flow on a natively-built document (deterministic, no HTML
-/// layout / system-font dependence): resources-for-page must list the
-/// external font, and page-to-svg must accept the script.js-style per-page
-/// resource subset.
+/// The viewer flow on a natively built document (deterministic, with no HTML
+/// layout or system fonts): resources-for-page must return the three id lists,
+/// and page-to-svg must accept a per-page resource map like the one script.js
+/// builds.
 #[test]
 fn viewer_flow_resources_for_page_and_page_to_svg() {
     let doc = doc_with_roboto("Roboto");
@@ -357,15 +348,13 @@ fn viewer_flow_resources_for_page_and_page_to_svg() {
 
     let (status, res_ids) = call(Pdf_ResourcesForPageSync, &json!({ "page": page }));
     assert_eq!(status, 0, "resources-for-page must succeed, got error: {res_ids}");
-    // NOTE: fonts are referenced via SetFont ops; get_external_font_ids
-    // documents that it currently returns [] (fonts resolved by resource name),
-    // so the id list shape — not its content — is the contract here.
+    // The test checks the shape of the id lists, not their content.
     assert!(res_ids["fonts"].is_array());
     assert!(res_ids["xobjects"].is_array());
     assert!(res_ids["layers"].is_array());
 
-    // script.js copies the *listed* resources only; fonts come out empty for
-    // this page (see above), which Pdf_PageToSvg must tolerate.
+    // script.js copies only the listed resources into the per-page map. The map
+    // here has no fonts, which Pdf_PageToSvg must tolerate.
     let svg_input = json!({
         "page": page,
         "resources": { "fonts": {}, "xobjects": {}, "layers": {} },
@@ -377,8 +366,8 @@ fn viewer_flow_resources_for_page_and_page_to_svg() {
 }
 
 /// A response that cannot be serialized must still yield a well-formed JSON
-/// error envelope (status != 0), never an empty string — script.js does
-/// `JSON.parse()` on the return value unconditionally.
+/// error envelope (status != 0), never an empty string: script.js calls
+/// `JSON.parse()` on the return value without a check.
 #[test]
 fn api_always_returns_parseable_json() {
     // Garbage input: deserialization fails -> status 1 envelope.

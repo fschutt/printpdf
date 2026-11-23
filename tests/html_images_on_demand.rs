@@ -3,9 +3,9 @@
 //! `PdfDocument::from_html*` copied (and base64-decoded) every entry of the `images` map,
 //! and the bridge decoded every one of them, for every render, whether the page's HTML used
 //! it or not. Rendering a 1053-page book page by page with its 57 pictures in the map took
-//! 22 minutes (1.26 s a page); handing each page only the pictures its `<img src>` names took
+//! 22 minutes (1.26 s a page); passing each page only the pictures its `<img src>` names took
 //! 3.5 (0.24 s a page). The map is now looked up only for the `src` values the laid-out pages
-//! draw, so the rest of it cannot slow a page down, fail it, or end up embedded in it.
+//! draw, so the rest of it cannot slow a page down, make it fail or end up embedded in it.
 //!
 //! The decode count itself is checked next to the renderer, in `src/html/mod.rs`
 //! (`an_image_the_page_does_not_reference_is_not_decoded`).

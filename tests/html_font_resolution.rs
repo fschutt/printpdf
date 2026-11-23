@@ -4,16 +4,14 @@ use std::collections::BTreeMap;
 
 use printpdf::*;
 
-/// Regression test for the "every custom font-family is UNRESOLVED" bug
-/// (issue #220 finding F3, wasm-demo finding II.2).
+/// Regression test for the bug that no custom font-family was resolved (issue #220).
 ///
-/// Fonts supplied via `from_html`'s fonts map went into the FcFontCache but
-/// azul's family resolution only consults `FontManager::memory_families`,
-/// which nothing populated — so a specific family (especially multi-word,
-/// which additionally arrives quote-wrapped at the resolver) always fell back
-/// and the supplied font never reached the PDF. `register_input_fonts`
-/// (src/html/mod.rs) fixes that; this asserts the supplied face is really the
-/// embedded one.
+/// Fonts supplied through the fonts map of `from_html` went into the FcFontCache, but
+/// azul's family resolution only consults `FontManager::memory_families`, which was
+/// never filled. A specific family (especially a multi-word one, which is passed to the
+/// resolver wrapped in quotes) always fell back, and the supplied font never got into
+/// the PDF. `register_input_fonts` (src/html/mod.rs) fills `memory_families`; this test
+/// checks that the supplied face is the embedded one.
 #[test]
 fn multi_word_font_family_from_fonts_map_is_embedded() {
     let mut fonts = BTreeMap::new();

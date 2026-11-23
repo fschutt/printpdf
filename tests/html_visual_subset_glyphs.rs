@@ -1,9 +1,9 @@
 //! Visual/structural regression tests for issue #220 findings F2b and F5:
-//! every glyph id the shaper emitted must survive font subsetting.
+//! every glyph id the shaper emitted must still select the same glyph after font subsetting.
 //!
-//! The bug: the original->subset glyph renumbering was "recovered" by looking each
-//! used glyph's *character* up in the subset font's own cmap. Shaper-produced glyphs
-//! don't have a usable char->gid cmap entry:
+//! The bug: the original->subset glyph renumbering was recovered by looking up the
+//! character of each used glyph in the cmap of the subset font. Shaper-produced glyphs
+//! have no usable char->gid cmap entry:
 //!
 //!   - ligature glyphs (the "fi" in "Configure") resolved to the plain 'f' outline,
 //!     so "Configure" rendered "Conf gure" (F5);
@@ -140,7 +140,7 @@ fn font_program_for_resource(pdf: &lopdf::Document, resource_name: &str) -> Opti
     None
 }
 
-/// The glyph ids actually painted while `font_resource` is the selected font,
+/// The glyph ids painted while `font_resource` is the selected font,
 /// in content-stream order, across all pages. `font_resource` is the PDF font
 /// resource name (== the printpdf `FontId.0`).
 fn shown_gids_for_font(pdf: &lopdf::Document, font_resource: &str) -> Vec<u16> {
@@ -193,12 +193,12 @@ fn advance(font: &ParsedFont, gid: u16) -> Option<u16> {
     font.get_or_decode_glyph(gid).map(|g| g.horz_advance)
 }
 
-/// Core assertion battery, shared by the TrueType and CFF probes.
+/// The assertions shared by the TrueType and CFF probes.
 ///
 /// * `expect_ligature`: also require a shaper-produced multi-glyph substitution
 ///   ("fi") whose gid differs from the plain 'f' glyph (F5).
-/// * `must_reach_cmap`: characters whose subset-cmap mapping MUST have been
-///   verified (they are guaranteed painted by the probe font in this document).
+/// * `must_reach_cmap`: characters whose subset-cmap mapping must have been
+///   verified (the probe font paints them in this document).
 fn assert_shaped_glyphs_survive(
     doc: &PdfDocument,
     pdf_bytes: &[u8],
@@ -221,8 +221,8 @@ fn assert_shaped_glyphs_survive(
     );
 
     // The probe font is the one that painted the ligature (TTF) or any digit (CFF).
-    // (The bullet may be itemized into a fallback font — azul prefers its symbol
-    // fallback chain over the requested family for '•' — so it is checked via the
+    // (The bullet may be itemized into a fallback font, because azul prefers its symbol
+    // fallback chain over the requested family for '•'. It is checked by the
     // generic no-.notdef sweep below, not pinned to the probe font.)
     let probe_font_id = if expect_ligature {
         let (fid, lig_gid, _) = glyphs
@@ -269,15 +269,15 @@ fn assert_shaped_glyphs_survive(
         ParsedFont::from_bytes(original_font, 0, &mut Vec::new()).expect("probe font parses");
 
     // --- subset cmap: marker chars stay reachable at their renumbered gids ---
-    // Applicable whenever the original font's cmap gid for the char IS the gid
-    // the shaper painted (allsorts keeps exactly those mappings, renumbered).
+    // Applies when the cmap gid of the original font for the char is the gid
+    // the shaper painted (allsorts keeps those mappings, renumbered).
     // When the shaper picked a different glyph than the cmap default (Noto CJK
-    // digit forms — the #220 body font), rendering must not depend on the
-    // subset cmap at all; those chars are covered by the stream checks below.
-    // A CID-keyed CFF subset (NotoSansJP) has no subset cmap to check at all —
-    // it's embedded as a bare CFF table (#280) — so `subset.lookup_glyph_index`
-    // returning `None` there is expected, not a failure; skip rather than
-    // panic, and let `must_reach_cmap` (empty for that probe) enforce coverage.
+    // digit forms, the #220 body font), rendering must not depend on the
+    // subset cmap; those chars are covered by the stream checks below.
+    // A CID-keyed CFF subset (NotoSansJP) has no subset cmap to check, because
+    // it is embedded as a bare CFF table (#280). `subset.lookup_glyph_index`
+    // returns `None` there. That is expected: skip instead of panicking, and
+    // let `must_reach_cmap` (empty for that probe) enforce coverage.
     let mut cmap_checked: Vec<char> = Vec::new();
     for ch in ['1', '.', '•'] {
         let Some(orig_gid) = original.lookup_glyph_index(ch as u32) else {
@@ -308,9 +308,9 @@ fn assert_shaped_glyphs_survive(
         );
     }
 
-    // --- content streams never paint .notdef, for ANY external font ----------
+    // --- content streams never paint .notdef, for any external font ----------
     // (Covers the bullet regardless of which fallback font azul itemized it to.
-    // Before the fix, marker digits were painted as gid 0 — the tofu boxes.)
+    // Before the fix, marker digits were painted as gid 0, the tofu boxes.)
     let mut all_fonts: Vec<FontId> = glyphs.iter().map(|(f, _, _)| f.clone()).collect();
     all_fonts.sort_by(|a, b| a.0.cmp(&b.0));
     all_fonts.dedup();
@@ -318,16 +318,16 @@ fn assert_shaped_glyphs_survive(
         let shown = shown_gids_for_font(&pdf, &fid.0);
         assert!(
             !shown.contains(&0),
-            "content stream for font {} must never paint gid 0 (.notdef tofu) — F2b",
+            "content stream for font {} must never paint gid 0 (.notdef tofu); see F2b",
             fid.0
         );
     }
 
     // --- probe font: painted codes are the Identity-H codes of the renumbered
-    // glyphs. For glyf and name-keyed CFF that IS the input-order renumbering;
+    // glyphs. For glyf and name-keyed CFF that is the input-order renumbering;
     // for CID-keyed CFF (NotoSansJP) the code is the CID the subset charset
-    // assigns to the renumbered glyph — viewers resolve codes through that
-    // charset, so emitting raw subset gids showed wrong/missing glyphs in
+    // assigns to the renumbered glyph. Viewers resolve codes through that
+    // charset, so emitting raw subset gids showed wrong or missing glyphs in
     // Acrobat and Preview (#280).
     // Before the #220 fix the fi ligature was painted as the plain 'f' id (F5)
     // and unreachable glyphs as 0, so this sequence comparison catches both.
@@ -355,8 +355,8 @@ fn assert_shaped_glyphs_survive(
     );
 
     // --- outline identity: subset glyph k must be the original glyph of rank k.
-    // (Advance widths are a robust fingerprint; a wrong remap pairs different
-    // outlines and their advances diverge — e.g. 'f' vs the wider fi ligature.)
+    // (Advance widths identify a glyph well enough here: a wrong remap pairs different
+    // outlines and their advances differ, e.g. 'f' and the wider fi ligature.)
     for (i, orig_gid) in used_sorted.iter().enumerate() {
         let new_gid = (i + 1) as u16;
         assert_eq!(
@@ -376,16 +376,15 @@ fn shaper_glyphs_survive_subsetting_ttf() {
     assert_shaped_glyphs_survive(&doc, &bytes, TTF_PROBE, true, &['1', '.']);
 }
 
-/// F2b through a CFF (OpenType/OTTO) font — the class of font issue #220's body
-/// text actually fell back to (Noto CJK). NotoSansJP does not ligate Latin "fi",
-/// so only the marker/digit battery applies.
+/// F2b through a CFF (OpenType/OTTO) font, the kind of font that the body text of issue
+/// #220 fell back to (Noto CJK). NotoSansJP does not ligate Latin "fi", so only the
+/// marker and digit checks apply.
 ///
-/// NotoSansJP is CID-keyed, so its subset is embedded as a *bare* CFF table
-/// (`/FontFile3` `/CIDFontType0C`, not an OTTO sfnt) — the fix for #280. A bare
-/// CFF carries no cmap at all, so `must_reach_cmap` is empty here: coverage for
-/// '1'/'.' comes from the content-stream/charset-CID and outline-identity
-/// checks below instead, which is exactly what a spec-following viewer
-/// (Acrobat, Preview) resolves through for this font shape.
+/// NotoSansJP is CID-keyed, so its subset is embedded as a bare CFF table (`/FontFile3`
+/// `/CIDFontType0C`, not an OTTO sfnt), which is the fix for #280. A bare CFF has no cmap,
+/// so `must_reach_cmap` is empty here. Coverage for '1' and '.' comes from the
+/// content-stream/charset-CID and outline-identity checks below, which follow the path
+/// that Acrobat and Preview take for this font shape.
 #[test]
 fn shaper_glyphs_survive_subsetting_cff() {
     let (doc, bytes) = render_probe("Subset Probe CFF", CFF_PROBE);
@@ -428,9 +427,9 @@ fn run_tool_with_stdin(cmd: &mut Command, input: &[u8]) -> Vec<u8> {
     out.stdout
 }
 
-/// The text layer of the fixed PDF must contain the ligated words as words —
-/// with the ligature glyph missing from the subset, rendering showed
-/// "Conf gure"; with a broken ToUnicode/ActualText the extraction would too.
+/// The text layer of the fixed PDF must contain the ligated words as words. With the
+/// ligature glyph missing from the subset, rendering showed "Conf gure"; with a broken
+/// ToUnicode/ActualText the extraction would too.
 #[test]
 fn pdftotext_sees_ligated_words() {
     if !tool_ready("pdftotext") {
@@ -449,10 +448,10 @@ fn pdftotext_sees_ligated_words() {
 }
 
 /// Rendered-pixel smoke test: rasterize the page and require that the glyph
-/// coverage (dark pixels) of the marker column area is nonzero — i.e. the list
-/// markers draw *something*. A page whose markers are .notdef boxes still draws
-/// dark pixels, so the strong guarantees live in the structural tests above;
-/// this asserts the page rasterizes at all and text ink exists.
+/// coverage (dark pixels) of the marker column area is nonzero, so the list
+/// markers draw something. A page whose markers are .notdef boxes still draws
+/// dark pixels, so the structural tests above do the real checking;
+/// this one asserts that the page rasterizes and has text ink.
 #[test]
 fn page_rasterizes_with_text_ink() {
     if !tool_ready("pdftoppm") {

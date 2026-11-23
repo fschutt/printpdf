@@ -1,7 +1,7 @@
 //! Round-trip audit harness: parse -> save -> parse for every corpus PDF.
 //!
 //! Corpus = the `*_example.pdf` files that `bash scripts/gen-examples.sh` writes into the repo
-//! root (skipped silently when absent, so CI stays green without the corpus)
+//! root (skipped without a message when absent, so CI passes without the corpus)
 //! plus documents that other tests in this file build through the public API.
 //!
 //! For every corpus file this checks:

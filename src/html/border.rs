@@ -738,8 +738,8 @@ fn render_solid_border_side(
     let pdf_y_top = page_height - bounds.origin.y - margin_top;
     
     // For corners with radius, we pass the corner position to add_corner_curve
-    // which will handle the 45° split. The straight part coordinates are calculated
-    // to connect properly with the corner curves.
+    // which handles the 45° split. The straight part coordinates are calculated so that
+    // the line ends where the corner curves start.
     
     let line = match side {
         BorderSide::Top => {
@@ -906,10 +906,10 @@ fn add_corner_curve(
             //   - Top tangent (90°): (cx, cy + ry)
             //   - Left tangent (180°): (cx - rx, cy)
             //
-            // is_start=true (TOP border): x,y is the top tangent point
+            // is_start=true (top border): x,y is the top tangent point
             //   So: x = cx, y = cy + ry → cx = x, cy = y - ry
             //   We draw from 135° to 90°
-            // is_start=false (LEFT border): x,y is the left tangent point
+            // is_start=false (left border): x,y is the left tangent point
             //   So: x = cx - rx, y = cy → cx = x + rx, cy = y
             //   We draw from 180° to 135°
             if is_start {
@@ -925,10 +925,10 @@ fn add_corner_curve(
             //   - Top tangent (90°): (cx, cy + ry)
             //   - Right tangent (0°): (cx + rx, cy)
             //
-            // is_start=true (RIGHT border): x,y is the right tangent point
+            // is_start=true (right border): x,y is the right tangent point
             //   So: x = cx + rx, y = cy → cx = x - rx, cy = y
             //   We draw from 45° to 0°
-            // is_start=false (TOP border): x,y is the top tangent point
+            // is_start=false (top border): x,y is the top tangent point
             //   So: x = cx, y = cy + ry → cx = x, cy = y - ry
             //   We draw from 90° to 45°
             if is_start {
@@ -944,10 +944,10 @@ fn add_corner_curve(
             //   - Right tangent (0°/360°): (cx + rx, cy)
             //   - Bottom tangent (270°): (cx, cy - ry)
             //
-            // is_start=true (BOTTOM border): x,y is the bottom tangent point
+            // is_start=true (bottom border): x,y is the bottom tangent point
             //   So: x = cx, y = cy - ry → cx = x, cy = y + ry
             //   We draw from 315° to 270°
-            // is_start=false (RIGHT border): x,y is the right tangent point
+            // is_start=false (right border): x,y is the right tangent point
             //   So: x = cx + rx, y = cy → cx = x - rx, cy = y
             //   We draw from 360° to 315°
             if is_start {
@@ -963,10 +963,10 @@ fn add_corner_curve(
             //   - Bottom tangent (270°): (cx, cy - ry)
             //   - Left tangent (180°): (cx - rx, cy)
             //
-            // is_start=true (LEFT border): x,y is the left tangent point
+            // is_start=true (left border): x,y is the left tangent point
             //   So: x = cx - rx, y = cy → cx = x + rx, cy = y
             //   We draw from 225° to 180°
-            // is_start=false (BOTTOM border): x,y is the bottom tangent point
+            // is_start=false (bottom border): x,y is the bottom tangent point
             //   So: x = cx, y = cy - ry → cx = x, cy = y + ry
             //   We draw from 270° to 225°
             if is_start {

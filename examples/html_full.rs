@@ -37,8 +37,8 @@ fn main() {
         margin_left: Some(15.0),      // 15mm left margin
         // Enable page numbers in footer
         show_page_numbers: Some(true),
-        // NOTE: The HTML file has its own <header> and <footer> elements
-        // Don't set header_text here to avoid conflict with HTML headers
+        // The HTML file has its own <header> and <footer> elements, so header_text
+        // and footer_text stay unset to avoid a conflict with them
         header_text: None,
         footer_text: None,
         // Skip header/footer on first page (title page)

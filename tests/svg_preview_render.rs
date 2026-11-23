@@ -9,7 +9,7 @@
 //!      builtin Times family instead of the embedded (external) font, and the
 //!      `@font-face` family did not match the `<text>` `font-family`.
 //!
-//! This test fails against the pre-fix renderer and passes after the fix.
+//! The test fails when either fix is missing.
 //!
 //! Shaped glyph runs (`TextItem::GlyphIds`, everything `from_html` writes) are
 //! painted from the glyph outlines now (`<use>` of a `<path>`, see
@@ -94,7 +94,7 @@ fn font_face_family(svg: &str) -> Option<String> {
 }
 
 fn font_face_has_base64(svg: &str) -> bool {
-    // The embedded font must actually carry bytes so the browser can render it.
+    // The embedded font must carry bytes so the browser can render it.
     if let Some(i) = svg.find("base64,") {
         let after = &svg[i + "base64,".len()..];
         let len: usize = after.chars().take_while(|c| *c != '"').count();
@@ -160,8 +160,8 @@ fn svg_preview_text_is_visible_upright_onpage_in_embedded_font() {
         );
     }
 
-    // (c) Embedded font is actually used: a custom font was supplied, so there
-    // must be an @font-face whose family exactly matches the <text> font-family,
+    // (c) The embedded font is used: a custom font was supplied, so there
+    // must be an @font-face whose family equals the <text> font-family,
     // and it must carry base64 font bytes. Otherwise the browser falls back.
     let text_family = &texts[0].font_family;
     assert!(

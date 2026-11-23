@@ -18,7 +18,7 @@
 //! EMC ET
 //! ```
 //!
-//! 1. A text object ends (`ET`), only text state follows (font, colour, spacing — operators a
+//! 1. A text object ends (`ET`), only text state follows (font, colour, spacing: operators a
 //!    text object may contain), and the next one begins (`BT`) and positions its text with a
 //!    `Tm` before showing or moving anything: the two become one text object. (`BT` resets the
 //!    text matrix, so a text object that relies on that reset is left alone.)
@@ -27,7 +27,7 @@
 //! 3. `/Span` marked-content sections that only carry an `/ActualText` and follow each other on
 //!    the same baseline, with only text state between them, become one section with the joined
 //!    text. Copy-paste of the line yields the same string, and spans on different baselines
-//!    stay separate so the line break survives.
+//!    stay separate, so the line break is kept.
 //!
 //! What a viewer draws is unchanged: the same glyphs at the same matrices in the same fonts and
 //! colours.
@@ -69,7 +69,7 @@ fn positions_first(ops: &[Op]) -> bool {
     true
 }
 
-/// The UTF-16BE `/ActualText` of a `/Span` section that carries nothing else.
+/// The UTF-16BE `/ActualText` of a `/Span` section that has no other property.
 fn actual_text(op: &Op) -> Option<&[u8]> {
     let Op::BeginMarkedContentWithProperties { tag, properties: DictItem::Dict { map } } = op else {
         return None;

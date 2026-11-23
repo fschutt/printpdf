@@ -1,48 +1,49 @@
 #!/usr/bin/env python3
 """Generate the deterministic mock fonts under tests/assets/fonts/mock/.
 
-Three fonts with IDENTICAL, exactly-defined metrics (units_per_em = 1000) and
-per-glyph DISTINCT advance widths, so tests can verify glyph identity and text
-layout math against constants instead of against another font parser:
+Four fonts with exactly defined metrics and a different advance width for every
+glyph, so tests can check glyph identity and text layout math against constants
+instead of against another font parser. Three have units_per_em = 1000;
+mock_cff_cid_fm.otf has 2000 with the same em-relative metrics:
 
   glyph   char   advance   outline
-  .notdef  —       500     empty
+  .notdef  -       500     empty
   space   ' '      250     empty
   A..J    A..J   300+50*i  rectangle of that exact width (i = 0 for A)
 
-- mock_ttf.ttf        TrueType (glyf) — embeds as CIDFontType2 + /FontFile2
-- mock_cff_named.otf  name-keyed CFF  — embeds as CIDFontType0 + /FontFile3,
+- mock_ttf.ttf        TrueType (glyf), embeds as CIDFontType2 + /FontFile2
+- mock_cff_named.otf  name-keyed CFF, embeds as CIDFontType0 + /FontFile3;
                       viewers use CID == GID
 - mock_cff_cid_fm.otf same CID-keyed shape as mock_cff_cid.otf, but at
                       2000 units/em with an explicit FontMatrix [0.0005 ...]
                       (advances are 2x, so em-relative metrics stay identical),
-                      and glyph B's charstring computes its width operand with
-                      a two-byte arithmetic operator (350 350 add). Exercises
-                      the two bare-CFF re-wrap paths of printpdf's
+                      and the charstring of glyph B computes its width operand
+                      with a two-byte arithmetic operator (350 350 add). It
+                      exercises the two bare-CFF re-wrap paths of printpdf's
                       `wrap_bare_cff_as_sfnt`: FontMatrix-derived units-per-em
                       and escape-operator evaluation in the width scanner.
 - mock_cff_cid.otf    CID-keyed CFF (ROS Adobe-Identity-0) with a charset that
-                      is deliberately NOT identity and NOT monotonic in gid:
+                      is neither identity nor monotonic in gid:
 
                         gid:  0(.notdef) 1(space) 2(A) 3(B) 4(C) ... 11(J)
                         CID:  0          700      901  811  821 ... 891
 
-                      This is the #280 regression shape: a spec-following
-                      viewer resolves each Identity-H code as a CID *through
+                      This is the shape of the #280 bug: a viewer that follows
+                      the spec resolves each Identity-H code as a CID *through
                       this charset* (ISO 32000-1 9.7.4.2), so a producer that
-                      writes glyph ids as codes shows wrong/missing glyphs in
+                      writes glyph ids as codes shows wrong or missing glyphs in
                       Acrobat/Preview while PDFium (code == GID fallback)
                       looks fine. A is out of ascending order on purpose, to
                       exercise /W and ToUnicode code sorting.
 
 Regenerate with:  python3 scripts/gen_mock_fonts.py   (needs: pip install fonttools)
-The outputs are committed — tests do not run this script.
+The outputs are committed; tests do not run this script.
 """
 import os
 
-# Deterministic output: fontTools honors SOURCE_DATE_EPOCH for the head table's
-# created/modified timestamps. CI regenerates the fonts and diffs them against
-# the committed binaries, so generation must be byte-reproducible.
+# Deterministic output: fontTools reads SOURCE_DATE_EPOCH for the created and
+# modified timestamps of the head table. CI regenerates the fonts and compares them
+# with the committed binaries, so generation must be byte-reproducible.
 os.environ.setdefault('SOURCE_DATE_EPOCH', '0')
 
 from fontTools.fontBuilder import FontBuilder
@@ -131,8 +132,8 @@ def build_cff_cid(path, upm=UPM, font_matrix=None, arith_width_glyph=None):
 
     upm/font_matrix: coordinates and advances scale by upm/UPM; a non-default
     FontMatrix is written to the CFF top dict (fontTools does NOT derive it
-    from head.unitsPerEm — exactly the real-world shape where a consumer that
-    hardcodes 1000 goes wrong).
+    from head.unitsPerEm; this is the real-world shape that breaks a consumer
+    that hardcodes 1000).
     arith_width_glyph: that glyph's charstring pushes its width operand as
     `w/2 w/2 add` instead of a plain number (same rectangle outline), so a
     width scanner must evaluate the escape operator to see the width.
@@ -181,8 +182,8 @@ def build_cff_cid(path, upm=UPM, font_matrix=None, arith_width_glyph=None):
     cff = font['CFF '].cff
     td = cff[cff.fontNames[0]]
 
-    # Rename every glyph to its CID spelling; the cffLib compiler writes a
-    # CID-keyed charset from these names once ROS is set.
+    # Rename every glyph to its CID name (cidNNNNN); once ROS is set, the cffLib
+    # compiler writes a CID-keyed charset from these names.
     rename = {GLYPH_ORDER[gid]: ('.notdef' if gid == 0 else 'cid%05d' % CIDS[gid])
               for gid in range(len(GLYPH_ORDER))}
     new_order = [rename[n] for n in GLYPH_ORDER]
@@ -262,7 +263,7 @@ def main():
         if fname == 'mock_cff_cid_fm.otf':
             assert td.FontMatrix == [0.0005, 0, 0, 0.0005, 0, 0], td.FontMatrix
             # B (CID 811) must carry the escape-arithmetic width: 12 10 = add.
-            # (bytecode check, not decompile — fontTools' decompiler does not
+            # (bytecode check, not decompile: the decompiler of fontTools does not
             # execute arithmetic operators)
             b = td.CharStrings['cid00811']
             assert b'\x0c\x0a' in b.bytecode, 'B charstring must contain add (12 10)'

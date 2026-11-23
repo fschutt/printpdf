@@ -74,7 +74,7 @@
 //!
 //! Positions and sizes are typed: [`Pt`] (points), [`Mm`] (millimeters) and [`Px`] (pixels).
 //! One point is 1/72 inch, so 1 mm is about 2.8346 pt. Convert with `.into()`:
-//! `let pt: Pt = Mm(10.0).into();`. A PDF itself only knows points; `Px` only exists to convert
+//! `let pt: Pt = Mm(10.0).into();`. A PDF itself measures in points only; `Px` exists to convert
 //! image sizes at a given DPI.
 //!
 //! The origin of a page is its **bottom left** corner, x grows to the right and y grows
@@ -122,7 +122,7 @@
 //! let image = RawImage::decode_from_bytes(png_bytes, &mut warnings).unwrap();
 //! let image_id = doc.add_image(&image);
 //!
-//! // One image pixel is drawn as one dot at 300 dpi unless `XObjectTransform::dpi` says otherwise.
+//! // One image pixel is drawn as one dot at 300 dpi unless `XObjectTransform::dpi` is set.
 //! let ops = vec![Op::UseXobject {
 //!     id: image_id,
 //!     transform: XObjectTransform {
@@ -151,7 +151,7 @@
 //! # assert_eq!(text_per_page.len(), doc.page_count());
 //! ```
 //!
-//! The parser does not trust the file. What it cannot read (a page, a font, an image, a stream
+//! The file may be damaged or hostile. What cannot be read (a page, a font, an image, a stream
 //! that inflates past 256 MiB) is dropped with an entry in `warnings`, and a file it cannot load
 //! at all returns `Err`. The code of this crate does not panic on bad input: CI runs clippy with
 //! `unwrap`, `expect`, indexing and string slicing denied. That check does not cover the
@@ -957,7 +957,7 @@ impl PdfDocument {
     /// Appends the pages of `other` to this document.
     ///
     /// The resources of `other` are merged in (on an id clash the resource already in this
-    /// document wins) and its bookmarks are moved to the new page numbers.
+    /// document is kept) and its bookmarks are moved to the new page numbers.
     ///
     /// # Examples
     ///
@@ -1017,7 +1017,7 @@ impl PdfDocument {
         self.pages = new_pages;
     }
 
-    // Existing entries win on an id clash.
+    // Existing entries are kept on an id clash.
     fn merge_resources(&mut self, other: PdfResources) {
         for (id, font) in other.fonts.map {
             self.resources.fonts.map.entry(id).or_insert(font);

@@ -636,7 +636,7 @@ fn main() {
                             },
                         ],
                     },
-                    // Inner pentagon (pointing in opposite direction)
+                    // Inner pentagon (points down, opposite to the outer one)
                     PolygonRing {
                         points: vec![
                             LinePoint {

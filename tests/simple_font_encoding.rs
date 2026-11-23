@@ -1,7 +1,8 @@
 //! Simple fonts with an embedded CFF program (`/Subtype /Type1`, `/FontFile3 /Subtype /Type1C`):
-//! their text follows the `/Encoding` of the font dictionary, and the font survives a parse and a
-//! save. The program is the CFF table of `tests/assets/fonts/mock/mock_cff_named.otf`, a
-//! name-keyed font with the glyphs `space` and `A` to `J`.
+//! their text follows the `/Encoding` of the font dictionary, and the font is kept through a
+//! parse and a save. The program is the CFF table of
+//! `tests/assets/fonts/mock/mock_cff_named.otf`, a name-keyed font with the glyphs `space` and
+//! `A` to `J`.
 #![cfg(feature = "html")]
 
 use lopdf::{dictionary, Object, Stream};

@@ -19,8 +19,8 @@
 //!
 //! Register the object with [`PdfDocument::add_image`](crate::PdfDocument::add_image) or
 //! [`PdfDocument::add_xobject`](crate::PdfDocument::add_xobject). Both return an [`XObjectId`](crate::XObjectId).
-//! Paint it with [`Op::UseXobject`] and an [`XObjectTransform`] that says
-//! where it goes. A complete example is on [`RawImage`].
+//! Paint it with [`Op::UseXobject`] and an [`XObjectTransform`] that sets where and how
+//! large it is painted. A complete example is on [`RawImage`].
 //!
 //! # Size and units
 //!
@@ -417,7 +417,7 @@ pub struct FormXObject {
     pub resources: Option<BTreeMap<String, DictItem>>,
     /// `/Group`: treats the form as a transparency group (ISO 32000-1, 11.6.6).
     pub group: Option<GroupXObject>,
-    /// `/Ref`: marks the form as a stand-in for a page of another PDF file
+    /// `/Ref`: marks the form as a placeholder for a page of another PDF file
     /// (ISO 32000-1, 8.10.4).
     pub ref_dict: Option<BTreeMap<String, DictItem>>,
     /// `/Metadata` (ISO 32000-1, 14.3.2). Written as an indirect dictionary object.
@@ -600,7 +600,7 @@ pub struct PostScriptXObject {
 ///
 /// The matrices are applied in this order: scale the unit square to the pixel size of the
 /// XObject (at `dpi`), `scale_x` and `scale_y`, rotate around `rotate`'s center, then move by
-/// `translate_x` and `translate_y`. Only the XObject is affected, the rest of the page is not.
+/// `translate_x` and `translate_y`. The rest of the page is not affected.
 ///
 /// # Examples
 ///

@@ -2,18 +2,18 @@
 //! A CID-keyed CFF font read back from a PDF keeps its glyph widths.
 //!
 //! A bare CFF program (`/FontFile3 /CIDFontType0C`) has no `hmtx`, so the
-//! parser synthesizes one from each charstring's optional leading width
-//! operand (`src/font.rs`, `cff_charstring_width`). Whether that operand is
-//! there is decided at the first stack-clearing operator, which may sit inside
-//! a subroutine. NotoSansJP's 語 starts with 21 stem operands and a
+//! parser synthesizes one from the optional width operand at the start of each
+//! charstring (`src/font.rs`, `cff_charstring_width`). Whether that operand is
+//! present is determined at the first stack-clearing operator, which can be
+//! inside a subroutine. NotoSansJP's 語 starts with 21 stem operands and a
 //! `callsubr`; the subroutine pushes one more and runs `hstemhm`: 22 operands,
-//! no width, so the advance is `defaultWidthX` (1000). The scanner's
-//! "no width here" answer from inside the subroutine read as "subroutine
+//! no width, so the advance is `defaultWidthX` (1000). The scanner took the
+//! "no width here" result from inside the subroutine as "subroutine
 //! returned", so it kept scanning the caller past the hints, found an odd
 //! operand count at the next `cntrmask` and took the first stem coordinate
-//! (-30) as the width: 語 got advance 0, so everything that pens through a
-//! parsed TJ run with the parsed widths (the SVG preview) drew the rest of the
-//! run one em too far left, on top of it.
+//! (-30) as the width. 語 got advance 0, so anything that advances the pen
+//! through a parsed TJ run with the parsed widths (the SVG preview) drew the
+//! rest of the run one em too far left, on top of it.
 
 use std::collections::BTreeMap;
 

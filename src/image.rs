@@ -20,8 +20,8 @@ pub use crate::image_types::{
     RawImageFormat,
 };
 
-// The decoders read the size of the picture from the file header, so a few bytes can ask for
-// gigabytes. A file that decodes to more bytes than this, or has a longer side, is refused.
+// The decoders read the size of the picture from the file header, so a few bytes can declare
+// gigabytes. A file that decodes to more bytes than this, or has a longer side, is rejected.
 const MAX_DECODED_IMAGE_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_IMAGE_SIDE: u32 = 1 << 20;
 
@@ -707,7 +707,7 @@ impl RawImage {
     }
 
     /// Applies the pixel changes of [`ImageOptimizationOptions`], in this order, each only if
-    /// the options ask for it: drop an alpha channel that is fully opaque (`auto_optimize`),
+    /// the options enable it: drop an alpha channel that is fully opaque (`auto_optimize`),
     /// convert color to greyscale if it is nearly grey (`auto_optimize`) or if
     /// `convert_to_greyscale` is set, scale down to `max_image_size`, then dither
     /// (`dither_greyscale`). All but the first change the picture. `quality` and `format` are
@@ -982,7 +982,7 @@ impl RawImage {
     }
 
     /// Turns a greyscale image into pure black and white (threshold 127) and spreads the error
-    /// to the neighbouring pixels (Floyd-Steinberg), so the tones survive as a dot pattern.
+    /// to the neighbouring pixels (Floyd-Steinberg), so the tones are kept as a dot pattern.
     /// Alpha is left alone. 16-bit images are dithered at 8 bits and widened again.
     ///
     /// # Errors
@@ -1126,7 +1126,7 @@ impl RawImage {
 
     /// Scales the image down, keeping its aspect ratio, until its uncompressed size
     /// ([`RawImage::estimate_size_bytes`]) is at most `max_size_bytes`. Nearest-neighbour
-    /// sampling, so the picture loses detail. Does nothing if it is small enough already.
+    /// sampling, so detail is lost. Does nothing if it is small enough already.
     ///
     /// # Errors
     ///
@@ -1272,8 +1272,8 @@ pub(crate) fn image_to_stream(
                         dict.set("Filter", Name(filter.into()));
                     }
                 }
-                // Flate stands in for LZW and run-length: `lzw_encode` and `rle_encode` exist
-                // but are not enabled.
+                // Flate is used instead of LZW and run-length: `lzw_encode` and `rle_encode`
+                // exist but are not enabled.
                 "LZWDecode" => {
                     if let Some(flate_data) = flate_encode(pixels) {
                         compressed_pixels = flate_data;
@@ -1740,7 +1740,7 @@ mod browser_image {
         let width = bitmap.width() as usize;
         let height = bitmap.height() as usize;
 
-        // The pixels are copied out as RGBA: refuse what `decode_from_bytes` refuses.
+        // The pixels are copied out as RGBA: reject what `decode_from_bytes` rejects.
         let too_large = width
             .checked_mul(height)
             .and_then(|pixels| pixels.checked_mul(4))

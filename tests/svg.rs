@@ -20,11 +20,9 @@ fn test_op_svg_embed() {
 fn test_svg_text_with_fonts_passed_from_outside() {
     // `<text>` needs a font database; parse_with_fonts feeds caller-supplied
     // fonts into it (the only font source on wasm, an addition to system fonts
-    // elsewhere). With the font supplied, the text must survive conversion as
-    // drawing ops instead of being dropped.
-    // NOTE: the font's *typographic* family is "Roboto" (its legacy family
-    // name "Roboto Medium" is not indexed by fontdb), so that is the name the
-    // SVG must use.
+    // elsewhere). With the font supplied, the text must be converted to
+    // drawing ops instead of being dropped. The SVG names the font by its
+    // typographic family, "Roboto".
     let font = include_bytes!("../examples/assets/fonts/RobotoMedium.ttf");
     let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="60">
         <text x="10" y="40" font-family="Roboto" font-size="30">Hji</text>
@@ -36,7 +34,7 @@ fn test_svg_text_with_fonts_passed_from_outside() {
     let parsed = Svg::parse_with_fonts(svg, &fonts, &mut Vec::new()).unwrap();
     let ops = parsed.stream.get_ops().unwrap();
     // Text is converted to glyph outlines, so real path-drawing ops must be
-    // present — an empty SVG still produces q/cm/Q wrapper ops, which is why
+    // present. An empty SVG still produces q/cm/Q wrapper ops, so
     // `!ops.is_empty()` alone proves nothing.
     let path_ops = ops
         .iter()

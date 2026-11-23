@@ -1,6 +1,6 @@
 #![cfg(feature = "text_layout")]
 
-//! Reproduction / verification tests for open GitHub issues (triage toward 0.12).
+//! Tests for bugs that were reported as GitHub issues. Each test names its issue.
 //!
 //! Run with:
 //! ```sh
@@ -8,24 +8,17 @@
 //! cargo test --test issue_repros --features svg  # + SVG issues (#211, #113, #184)
 //! ```
 //!
-//! Each test names the issue it covers. Tests asserting *expected* behavior that is
-//! still broken on master are the bug repros: they FAIL until the issue is fixed.
-//!
-//! Verified-fixed on 0.11.2 (tests pass):
-//! - #253: fractional media/trim/crop box sizes must survive save (no integer rounding)
-//! - #244: CMYK `k`/`K` operators must be parsed, not dropped (black-page bug)
-//! - #216: XObject entries that are stream references must not be rejected
+//! - #253: fractional media/trim/crop box sizes are kept on save (no integer rounding)
+//! - #244: CMYK `k`/`K` operators are parsed, not dropped (black-page bug)
+//! - #216: XObject entries that are stream references are not rejected
 //! - #212: OTF/CFF (NotoSansJP) fonts: glyphs parse, FontBBox is not zero-height
-//! - #213: `<br/>` in HTML input must not error
+//! - #213: `<br/>` in HTML input is not an error
 //! - #239: line breaking splits after an explicit hyphen
 //! - #254: canonical custom-font usage (`SetFont` + `ShowText`) produces extractable text
-//!
-//! Repros that FAIL on 0.11.2 (fix in progress / needed):
-//! - #211: SVG XObjects must define the `cs0` colorspace resource their content uses
-//! - #113: SVG gradients need Pattern/Shading resources carried into the XObject
-//! - #184: SVG `<text>` is silently dropped unless the CSS family exactly matches the
-//!   fontdb family of a supplied font (legacy family names and the no-font-family
-//!   default "Times New Roman" both drop the text)
+//! - #211: SVG XObjects define the `cs0` colorspace resource their content uses
+//! - #113: SVG gradients bring their Pattern/Shading resources into the XObject
+//! - #184: SVG `<text>` produces outlines when its CSS family is the family or the full
+//!   name of a supplied font, and when it has no `font-family`
 
 use std::collections::BTreeMap;
 
@@ -129,7 +122,7 @@ fn pdftotext_layout(pdf: &[u8]) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// #253 — media boxes must not be rounded to integers
+// #253: media boxes must not be rounded to integers
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -170,7 +163,7 @@ fn issue_253_mediabox_survives_fractional_page_size() {
 }
 
 // ---------------------------------------------------------------------------
-// #244 — CMYK color operators must survive parsing
+// #244: CMYK color operators must be parsed
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -239,12 +232,12 @@ fn issue_244_cmyk_roundtrip_through_printpdf() {
                 col: Color::Cmyk(c)
             } if (c.c - 0.9).abs() < 1e-4
         )),
-        "CMYK fill did not survive the printpdf round-trip; warnings: {warnings:#?}"
+        "CMYK fill was lost in the printpdf round-trip; warnings: {warnings:#?}"
     );
 }
 
 // ---------------------------------------------------------------------------
-// #216 — XObject entries referencing stream objects must not be rejected
+// #216: XObject entries referencing stream objects must not be rejected
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -274,7 +267,7 @@ fn issue_216_image_xobject_stream_reference_is_not_rejected() {
         );
     }
 
-    // The `Do` op must survive as UseXobject.
+    // The `Do` op must be parsed as `UseXobject`.
     assert!(
         doc.pages[0]
             .ops
@@ -286,7 +279,7 @@ fn issue_216_image_xobject_stream_reference_is_not_rejected() {
 }
 
 // ---------------------------------------------------------------------------
-// #212 — OTF/CFF fonts (NotoSansJP): glyphs must parse, FontBBox must have height
+// #212: OTF/CFF fonts (NotoSansJP): glyphs must parse, FontBBox must have height
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -363,7 +356,7 @@ fn issue_212_cff_fontbbox_is_not_zero_height() {
 }
 
 // ---------------------------------------------------------------------------
-// #211 — SVG XObject must define the colorspace resource its content refers to
+// #211: SVG XObject must define the colorspace resource its content refers to
 // ---------------------------------------------------------------------------
 
 #[cfg(feature = "svg")]
@@ -379,8 +372,8 @@ mod svg_repros {
         // svg2pdf emits `/cs0 cs` (select named colorspace) in the content stream.
         // The XObject's /Resources must therefore contain
         //   /ColorSpace << /cs0 /DeviceRGB >>
-        // Mapping /ColorSpace directly to a *name* leaves `/cs0` undefined ->
-        // Adobe Acrobat refuses to render the page (issue #211).
+        // Mapping /ColorSpace directly to a *name* leaves `/cs0` undefined, and
+        // Adobe Acrobat does not render the page (issue #211).
         let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
             <circle cx="50" cy="50" r="40" stroke="black" stroke-width="3" fill="red"/>
         </svg>"##;
@@ -422,7 +415,7 @@ mod svg_repros {
     }
 
     // -----------------------------------------------------------------------
-    // #184 — SVG <text> must actually produce drawing operations
+    // #184: SVG <text> must produce drawing operations
     // -----------------------------------------------------------------------
 
     /// Count "real" drawing ops (paths/glyphs), ignoring the q/cm/Q scaffolding
@@ -445,7 +438,7 @@ mod svg_repros {
     fn issue_184_svg_text_with_matching_family_produces_paths() {
         // Control: RobotoMedium.ttf registers in fontdb under family "Roboto"
         // (its typographic family). With the *matching* family name the text
-        // must survive as path outlines.
+        // must become path outlines.
         let font = include_bytes!("../examples/assets/fonts/RobotoMedium.ttf");
         let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="60">
             <text x="10" y="40" font-family="Roboto" font-size="30">Hji</text>
@@ -463,10 +456,10 @@ mod svg_repros {
 
     #[test]
     fn issue_184_svg_text_with_legacy_family_name_produces_paths() {
-        // The font's *full name* / legacy family is "Roboto Medium" — this is what
-        // users naturally write (and what tests/svg.rs uses). usvg only matches the
-        // fontdb family ("Roboto"), logs "No match for 'Roboto Medium'" via `log`,
-        // and silently DROPS the whole <text> node (issue #184).
+        // The font's full name (its legacy family) is "Roboto Medium". Users write
+        // this name, and tests/svg.rs uses it. usvg matches only the fontdb family
+        // ("Roboto"), logs "No match for 'Roboto Medium'" via `log` and drops the
+        // whole <text> node without an error (issue #184).
         let font = include_bytes!("../examples/assets/fonts/RobotoMedium.ttf");
         let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="60">
             <text x="10" y="40" font-family="Roboto Medium" font-size="30">Hji</text>
@@ -477,18 +470,18 @@ mod svg_repros {
         let ops = xobj.stream.get_ops().unwrap();
         assert!(
             drawing_ops(&ops) > 0,
-            "SVG <text font-family=\"Roboto Medium\"> was silently dropped even though \
+            "SVG <text font-family=\"Roboto Medium\"> was dropped even though \
              the font was supplied (issue #184)"
         );
     }
 
     #[test]
     fn issue_184_svg_text_without_family_uses_supplied_font() {
-        // The original issue's SVG has NO font-family. usvg then falls back to
-        // usvg::Options::font_family, whose default is "Times New Roman" — absent
-        // on typical Linux servers and always absent on wasm — so the text is
-        // silently dropped. When the caller supplies fonts, printpdf should make
-        // them reachable as the default family instead.
+        // The SVG of the original issue has no font-family. usvg then falls back to
+        // usvg::Options::font_family, whose default is "Times New Roman". That font
+        // is missing on typical Linux servers and always on wasm, so the text is
+        // dropped. When the caller supplies fonts, printpdf uses a supplied font as
+        // the default family instead.
         let font = include_bytes!("../examples/assets/fonts/RobotoMedium.ttf");
         let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
             <circle cx="50" cy="50" r="40" stroke="black" stroke-width="3" fill="red"/>
@@ -508,7 +501,7 @@ mod svg_repros {
     }
 
     // -----------------------------------------------------------------------
-    // #113 — gradients: pattern/shading resources must be carried into the XObject
+    // #113: gradient pattern/shading resources must be part of the XObject
     // -----------------------------------------------------------------------
 
     #[test]
@@ -556,7 +549,7 @@ mod svg_repros {
 }
 
 // ---------------------------------------------------------------------------
-// #213 — `<br/>` must not fail HTML -> PDF conversion
+// #213: `<br/>` must not fail HTML -> PDF conversion
 // ---------------------------------------------------------------------------
 
 #[cfg(feature = "html")]
@@ -579,7 +572,7 @@ fn issue_213_br_tag_does_not_error() {
 }
 
 // ---------------------------------------------------------------------------
-// #239 — line breaking should split after an explicit hyphen
+// #239: line breaking should split after an explicit hyphen
 // ---------------------------------------------------------------------------
 
 #[cfg(feature = "html")]
@@ -591,8 +584,8 @@ fn issue_239_line_break_after_explicit_hyphen() {
     }
 
     // 39 mm wide text column (as in the issue). "For demonstration-purpose this
-    // should break." must wrap *after* the hyphen: "For demonstration-" /
-    // "purpose this should" / "break." — not overflow the column.
+    // should break." must wrap after the hyphen ("For demonstration-" /
+    // "purpose this should" / "break.") and must not overflow the column.
     let roboto = include_bytes!("../examples/assets/fonts/RobotoMedium.ttf");
     let mut fonts = BTreeMap::new();
     fonts.insert(
@@ -632,8 +625,8 @@ body { margin: 0; font-family: "Roboto Medium"; font-size: 12pt; width: 39mm; }
         lines.len() >= 2,
         "issue #239: text in a 39mm column must wrap onto multiple lines, got: {lines:?}"
     );
-    // The first line must end at the hyphen — the word "demonstration-purpose"
-    // is wider than 39mm and contains a legal break opportunity after '-'.
+    // The first line must end at the hyphen: the word "demonstration-purpose"
+    // is wider than 39mm and has a break opportunity after '-'.
     assert!(
         lines[0].ends_with('-'),
         "issue #239: expected the first line to break after the explicit hyphen \
@@ -642,7 +635,7 @@ body { margin: 0; font-family: "Roboto Medium"; font-size: 12pt; width: 39mm; }
 }
 
 // ---------------------------------------------------------------------------
-// #254 — canonical custom-font text flow must produce visible/extractable text
+// #254: canonical custom-font text flow must produce visible/extractable text
 // ---------------------------------------------------------------------------
 
 #[cfg(feature = "html")]

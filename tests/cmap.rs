@@ -207,8 +207,8 @@ end
     #[test]
     fn to_unicode_bfrange_huge_range_is_bounded() {
         // A single 3-token bfrange line used to expand to one map entry per CID in the
-        // range — scaled to <FFFFFFFF> that is a 2^32-entry allocation from a
-        // few-byte input. The parser must refuse, not allocate.
+        // range. Scaled to <FFFFFFFF> that is a 2^32-entry allocation from a
+        // few-byte input. The parser must reject it, not allocate.
         let cmap = "begincmap\nbeginbfrange\n<000000> <1FFFFF> <0041>\nendbfrange\nendcmap\n";
         if let Ok(m) = ToUnicodeCMap::parse(cmap) { assert!(m.mappings.len() <= 65_536) }
     }
@@ -223,7 +223,7 @@ end
 }
 
 /// The Type0 /Encoding side: code→CID CMaps with variable-width codespaces
-/// (ISO 32000-1, 9.7.5/9.7.6). ToUnicodeCMap above maps codes to TEXT;
+/// (ISO 32000-1, 9.7.5/9.7.6). ToUnicodeCMap above maps codes to text;
 /// CidCMap maps raw bytes to codes and codes to CIDs.
 #[cfg(test)]
 mod cid_cmap {

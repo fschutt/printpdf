@@ -3,7 +3,7 @@
 //! Renders a small HTML document containing `<img src="cat.jpg">` to a PDF,
 //! supplying the image bytes through the `images` map of
 //! `PdfDocument::from_html`. The example then inspects the generated PDF to
-//! prove that the JPEG was embedded as a PDF Image XObject and that the page
+//! check that the JPEG was embedded as a PDF Image XObject and that the page
 //! content stream references it.
 //!
 //! Run with:
@@ -20,7 +20,7 @@ fn main() {
     println!("Rendering HTML with <img src=\"cat.jpg\"> to PDF...");
 
     // The image bytes are embedded at compile time and supplied to the renderer
-    // under the key "cat.jpg" — exactly the value used in the <img src> below.
+    // under the key "cat.jpg", the value used in the <img src> below.
     let cat_jpg: &[u8] = include_bytes!("./assets/img/cat.jpg");
     println!("Loaded cat.jpg: {} bytes", cat_jpg.len());
 
@@ -70,7 +70,7 @@ fn main() {
         }
     };
 
-    // ---- Evidence #1: the document carries an Image XObject for cat.jpg. ----
+    // ---- Evidence #1: the document contains an Image XObject for cat.jpg. ----
     let expected_id = "HtmlImg_cat_jpg"; // deterministic id derived from the src key
     let mut found_xobject = false;
     let mut xobject_dims = None;
@@ -111,7 +111,7 @@ fn main() {
         "expected a Op::UseXobject referencing {expected_id:?} in a page content stream"
     );
 
-    // ---- Evidence #3: the serialized PDF actually contains an Image XObject. ----
+    // ---- Evidence #3: the serialized PDF contains an Image XObject. ----
     let pdf_bytes = doc.save(&PdfSaveOptions::default(), &mut Vec::new());
     std::fs::write("html_image.pdf", &pdf_bytes).expect("write html_image.pdf");
     println!("Wrote html_image.pdf ({} bytes)", pdf_bytes.len());

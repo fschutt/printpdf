@@ -540,8 +540,8 @@ fn select(spec: &Option<String>, count: usize) -> Res<Vec<usize>> {
     }
 }
 
-/// Accepts documents without a `$schema` (written by other tools) and refuses a
-/// major version this ppdf does not know.
+/// Accepts documents without a `$schema` (written by other tools) and rejects a
+/// major version that this ppdf does not support.
 fn check_schema(value: &mut Value) -> Res<()> {
     let Value::Object(map) = value else {
         return Ok(());

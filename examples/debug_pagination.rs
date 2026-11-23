@@ -64,7 +64,7 @@ p { margin: 10px 0; line-height: 1.5; }
     let images = BTreeMap::new();
     let fonts = BTreeMap::new();
     
-    // Test 1: WITHOUT headers/footers
+    // Test 1: without headers/footers
     println!("=== TEST 1: No headers/footers ===");
     let options_no_hf = GeneratePdfOptions {
         page_width: Some(210.0),
@@ -91,7 +91,7 @@ p { margin: 10px 0; line-height: 1.5; }
         Err(e) => println!("  ERROR: {}", e),
     }
     
-    // Test 2: WITH headers/footers, skip_first_page=false
+    // Test 2: with headers/footers, skip_first_page=false
     println!("\n=== TEST 2: Headers on ALL pages ===");
     let options_all_hf = GeneratePdfOptions {
         page_width: Some(210.0),
@@ -118,7 +118,7 @@ p { margin: 10px 0; line-height: 1.5; }
         Err(e) => println!("  ERROR: {}", e),
     }
     
-    // Test 3: WITH headers/footers, skip_first_page=true
+    // Test 3: with headers/footers, skip_first_page=true
     println!("\n=== TEST 3: Headers skip first page ===");
     let options_skip_first = GeneratePdfOptions {
         page_width: Some(210.0),

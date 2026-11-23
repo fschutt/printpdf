@@ -1,8 +1,8 @@
 //! Same document as `otf-font.rs`, saved with `subset_fonts: true`.
 //!
 //! Writes `font_subset.pdf`. CI validates both PDFs with
-//! `scripts/verify_pdf_font.py` (fontTools) — the subset path exercises the
-//! allsorts CFF subsetter, whose subset charset keeps the ORIGINAL font's CIDs,
+//! `scripts/verify_pdf_font.py` (fontTools). The subset path uses the allsorts
+//! CFF subsetter, whose subset charset keeps the CIDs of the original font,
 //! so the Identity-H codes must be those CIDs, not the renumbered gids (#280).
 
 use printpdf::*;
@@ -22,9 +22,9 @@ fn main() {
     let font_slice = font_bytes.as_slice();
 
     // One group per language: each face in the collection cycles
-    // JA/KR/SC/TC (verified against the collection's `name` table — this is
-    // NOT alphabetical), so offset `i` (0..4) selects the language and
-    // stepping by 4 walks its weights.
+    // JA/KR/SC/TC (checked against the `name` table of the collection; the order
+    // is not alphabetical), so offset `i` (0..4) selects the language and
+    // stepping by 4 goes through its weights.
     let texts = [
         "新しい時代のこころを映すタイプフェイスデザイン",
         "동해 물과 백두산이 마르고 닳도록 하느님이 보우하사 우리나라 만세.",

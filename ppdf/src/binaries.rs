@@ -2,8 +2,8 @@
 //!
 //! A document with a 4 MB font is unusable in `jq`. `strip` writes every long
 //! base64 string to `DIR/<id>.b64` and replaces it with `{"$file": "<id>.b64"}`;
-//! `inline` puts the strings back. The file holds the string exactly as it was in
-//! the JSON (including a `data:...;base64,` prefix), so the round trip is lossless.
+//! `inline` puts the strings back. The file holds the string unchanged from the
+//! JSON (including a `data:...;base64,` prefix), so the round trip is lossless.
 //! `ppdf fonts` and `ppdf images` write the decoded files.
 
 use serde_json::{Map, Value};

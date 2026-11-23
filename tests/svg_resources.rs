@@ -2,9 +2,9 @@
 //!
 //! Issue #113: content streams produced from SVGs reference named resources
 //! (`/cs0 cs`, `/gs0 gs`, `/p0 scn`, `/x0 Do`, `/sh0 sh`, ...) whose
-//! definitions must be carried into the Form XObject's `/Resources`
-//! dictionary. Earlier versions dropped the whole subtree, which Acrobat
-//! rejects and which turns gradients into flat fills.
+//! definitions must be part of the Form XObject's `/Resources`
+//! dictionary. Without that subtree Acrobat rejects the file and gradients
+//! become flat fills.
 //!
 //! Issue #211: `/Resources /ColorSpace` was written as a bare name
 //! (`/ColorSpace /DeviceRGB`) instead of a dictionary mapping resource names
@@ -19,7 +19,7 @@
 //!   2. every indirect reference inside those subtrees resolves to a real
 //!      object (no dangling references),
 //!   3. /ColorSpace resource entries are dictionaries, not bare names,
-//!   4. gradient paints survive as pattern/shading paints instead of being
+//!   4. gradient paints are written as pattern/shading paints and are not
 //!      flattened to grayscale.
 
 #![cfg(feature = "svg")]
@@ -394,8 +394,8 @@ fn svg_form_xobjects(doc: &Document) -> Vec<(String, ObjectId)> {
     out
 }
 
-/// Walks the whole object tree hanging off one object; every reference must
-/// resolve inside the document (issue #113: no references into nowhere).
+/// Walks the whole object tree below one object; every reference must
+/// resolve inside the document (issue #113: no dangling references).
 fn assert_no_dangling_refs(
     doc: &Document,
     path: &str,
@@ -434,7 +434,7 @@ fn assert_no_dangling_refs(
 
 #[test]
 fn svg_text_is_rendered_or_drop_is_reported() {
-    // Issue #184's worst failure mode was silent data loss. Depending on the
+    // In issue #184 SVG text disappeared without any message. Depending on the
     // host's installed fonts, usvg may render this with its generic serif
     // fallback. If no fallback exists and the text is dropped, it must produce
     // a warning instead.
@@ -465,7 +465,7 @@ fn svg_form_xobjects_are_self_contained() {
     let forms = svg_form_xobjects(&doc);
     assert!(
         !forms.is_empty(),
-        "no SVG Form XObjects found on the page — test setup is broken"
+        "no SVG Form XObjects found on the page: the test setup is broken"
     );
 
     let mut failures = Vec::new();
@@ -518,7 +518,7 @@ fn svg_page_content_resources_exist() {
 #[test]
 fn svg_colorspace_resource_entries_are_dictionaries() {
     // Issue #211: /Resources /ColorSpace must be a *dictionary* mapping
-    // resource names to color spaces — a bare name here breaks Acrobat.
+    // resource names to color spaces. A bare name here breaks Acrobat.
     let bytes = build_test_pdf();
     let doc = Document::load_mem(&bytes).expect("reload saved pdf");
 
@@ -541,7 +541,7 @@ fn svg_colorspace_resource_entries_are_dictionaries() {
         if let Ok(cs) = res.get(b"ColorSpace") {
             if resolve_dict(&doc, cs).is_err() {
                 failures.push(format!(
-                    "/XObject/{name}: /Resources/ColorSpace is not a dictionary (found {cs:?}) — \
+                    "/XObject/{name}: /Resources/ColorSpace is not a dictionary (found {cs:?}); \
                      issue #211"
                 ));
             }
@@ -654,7 +654,7 @@ fn svg_gradients_survive_as_pattern_or_shading_paint() {
 
     assert!(
         pattern_paint_found,
-        "no pattern/shading paint operator survived in the gradient SVG — gradients were \
+        "the gradient SVG has no pattern/shading paint operator: gradients were \
          flattened (issue #113 regression)"
     );
 }

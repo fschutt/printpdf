@@ -1,10 +1,10 @@
 //! Regression coverage for PDF stream compression.
 //!
-//! The writer used to advertise `PdfSaveOptions::optimize`, but left
-//! `Document::compress()` disabled. Font streams were also excluded because an old
-//! malformed-font regression was attributed to compression. These tests verify the
-//! actual contract: page and font streams use Flate when optimization is enabled,
-//! while `/Length1` keeps the decoded TrueType program size required by ISO 32000.
+//! `PdfSaveOptions::optimize` used to leave `Document::compress()` disabled, and font
+//! streams were excluded because an old malformed-font regression had been blamed on
+//! compression. These tests check that page and font streams use Flate when
+//! optimization is enabled, while `/Length1` keeps the decoded TrueType program size
+//! required by ISO 32000.
 
 #![cfg(feature = "text_layout")]
 

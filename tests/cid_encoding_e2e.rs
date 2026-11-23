@@ -1,5 +1,5 @@
 //! End-to-end Type0 /Encoding test: a hand-built PDF (via lopdf, independent
-//! of printpdf's writer) whose content stream uses 1-BYTE codes through an
+//! of printpdf's writer) whose content stream uses 1-byte codes through an
 //! embedded CMap, against the CID-keyed mock CFF font.
 //!
 //! The full decode chain under test:
@@ -8,10 +8,11 @@
 //! bytes --codespace--> 1-byte codes --cidchar--> CIDs --CFF charset⁻¹--> gids
 //! ```
 //!
-//! `mock_cff_cid.otf` (scripts/gen_mock_fonts.py) has charset
-//! gid 2..11 -> CID 901, 811, 821, …, 891 and DISTINCT defined advances
-//! (A=300, B=350, C=400 at 1000 upm), so glyph identity is asserted through
-//! the extracted selection-box widths — arithmetic, not another parser.
+//! `mock_cff_cid.otf` (scripts/gen_mock_fonts.py) has the charset
+//! gid 2..11 -> CID 901, 811, 821, …, 891 and a different defined advance for
+//! each glyph (A=300, B=350, C=400 at 1000 upm), so glyph identity is checked
+//! through the widths of the extracted selection boxes. That is arithmetic, not
+//! a second parser.
 
 #![cfg(feature = "text_layout")]
 
@@ -97,7 +98,7 @@ fn build_pdf() -> Vec<u8> {
         "ToUnicode" => to_unicode,
     });
 
-    // 1-byte codes: "ABC" is literally the bytes 41 42 43.
+    // 1-byte codes: "ABC" is the bytes 41 42 43.
     let content = b"BT /F1 10 Tf 50 700 Td (ABC) Tj ET".to_vec();
     let contents = doc.add_object(Stream::new(dictionary! {}, content));
 
@@ -151,8 +152,8 @@ fn one_byte_codes_through_embedded_cmap_decode_and_measure() {
         .join("");
     assert_eq!(text, "ABC", "1-byte codes must decode via the embedded CMap");
 
-    // Geometry proves the codes resolved to the RIGHT GLYPHS: the mock font's
-    // defined advances are A=300, B=350, C=400 (/1000 em) — at 10pt the glyph
+    // The geometry shows that the codes resolved to the right glyphs: the mock font's
+    // defined advances are A=300, B=350, C=400 (/1000 em), so at 10pt the glyph
     // boxes must be 3.0 / 3.5 / 4.0 pt wide. A decoder that treated the bytes
     // as 2-byte Identity codes (or skipped the charset) cannot produce these.
     let boxes = doc.extract_text_boxes();

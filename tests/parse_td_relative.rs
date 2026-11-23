@@ -1,4 +1,4 @@
-//! Regression: relative `Td` continuation moves parse to ABSOLUTE SetTextCursor
+//! Regression: relative `Td` continuation moves parse to absolute SetTextCursor
 //! positions. `50 700 Td … 0 -20 Td` must give (50,700) then (50,680), not
 //! (50,700) then (0,-20).
 use printpdf::*;

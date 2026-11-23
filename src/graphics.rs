@@ -14,7 +14,7 @@
 //!
 //! - [`Line`] is an open or closed path that is stroked.
 //! - [`Polygon`] is made of [`PolygonRing`]s (subpaths) and a [`PaintMode`]. Several rings make
-//!   shapes with holes, together with a [`WindingOrder`], the rule that decides which points are
+//!   shapes with holes, together with a [`WindingOrder`], the rule that determines which points are
 //!   inside. With `NonZero`, a hole needs a ring that runs in the opposite direction of the
 //!   outer ring. With `EvenOdd`, any ring inside another one makes a hole, whatever its direction.
 //! - [`Rect`] is an axis aligned rectangle and converts to both of the above.
@@ -34,9 +34,9 @@
 //! # Extended graphics state and transparency
 //!
 //! [`ExtendedGraphicsState`] (`ExtGState` in PDF) is a named set of graphics parameters. It also
-//! carries what has no operator of its own: opacity of fills and strokes, the [`BlendMode`] that
-//! decides how new paint mixes with what is below it, a [`SoftMask`], overprint settings for
-//! print, and flatness and smoothness tolerances. Register one with
+//! carries what has no operator of its own: opacity of fills and strokes, the [`BlendMode`] (how
+//! new paint mixes with what is below it), a [`SoftMask`], overprint settings for print, and
+//! flatness and smoothness tolerances. Register one with
 //! [`PdfDocument::add_graphics_state`](crate::PdfDocument::add_graphics_state) and apply it with
 //! [`Op::LoadGraphicsState`](crate::Op::LoadGraphicsState).
 //!
@@ -256,7 +256,7 @@ impl Rect {
     }
 }
 
-/// The rule that decides which points are inside a path, for filling and clipping.
+/// The rule that determines which points are inside a path, for filling and clipping.
 ///
 /// The two rules differ only for paths that overlap themselves or have several rings (ISO 32000-1,
 /// 8.5.3.3). `NonZero` is the usual choice. Serialized to JSON in kebab-case.
@@ -413,7 +413,7 @@ pub struct Polygon {
     pub rings: Vec<PolygonRing>,
     /// Fill, stroke, fill and stroke, or clip.
     pub mode: PaintMode,
-    /// Rule for filling and clipping. It decides which rings are holes.
+    /// Rule for filling and clipping. It determines which rings are holes.
     pub winding_order: WindingOrder,
 }
 
@@ -830,7 +830,7 @@ impl ExtendedGraphicsState {
         self.overprint_fill
     }
 
-    /// Overprint mode, which decides how zero components of a CMYK color are treated.
+    /// Overprint mode, which sets how zero components of a CMYK color are treated.
     pub fn overprint_mode(&self) -> OverprintMode {
         self.overprint_mode
     }
@@ -1542,7 +1542,7 @@ impl HalftoneType {
 }
 
 /// The predefined spot functions of PDF (ISO 32000-1, 10.5.3). A spot function maps a position in
-/// a halftone cell to a grey value and so decides the shape of the dot as it grows.
+/// a halftone cell to a grey value and so determines the shape of the dot as it grows.
 #[derive(Debug, PartialEq, Copy, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SpotFunction {

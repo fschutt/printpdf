@@ -5,7 +5,7 @@
 //! initial value `auto` a justified block sets such a line from the start edge. Verses
 //! set as one paragraph with a `<br>` after each line (a hymn, a poem) were printed
 //! with every short line pulled out to both edges. Fixed in azul-layout 0.0.19 (`text3`: a line
-//! is justified by its own resolved alignment); pinned here end to end.
+//! is justified by its own resolved alignment); the test covers it end to end.
 
 #![cfg(feature = "html")]
 

@@ -1,9 +1,10 @@
-//! Nothing in date.rs, serialize.rs, forms.rs, text_merge.rs, html/ and the JSON API may panic,
-//! hang or run out of memory, whatever the input.
+//! The code in date.rs, serialize.rs, forms.rs, text_merge.rs, html/ and the JSON API must not
+//! panic, hang or run out of memory, whatever the input.
 //!
-//! Tests that can abort the process (a stack overflow), spin forever or allocate without bound run
-//! in a child process of this test binary that the parent kills after a time limit or when its
-//! resident memory passes a limit, so a failure is a failed test and not a stuck machine.
+//! Tests that can abort the process (a stack overflow), loop without end or allocate without
+//! bound run in a child process of this test binary. The parent kills it after a time limit or
+//! when its resident memory passes a limit, so a failure is a failed test and not a stuck
+//! machine.
 
 use std::{
     io::Read,
@@ -944,7 +945,7 @@ fn html_page_sizes_that_leave_no_content_area_are_errors() {
     }
 }
 
-/// Sizes that ask layout for a page per sliver of content, or overflow its arithmetic.
+/// Sizes that make layout cut a page per sliver of content, or overflow its arithmetic.
 #[cfg(feature = "html")]
 #[test]
 fn html_tiny_and_huge_page_sizes_are_errors() {
@@ -1067,12 +1068,12 @@ const ENDPOINTS: [(&str, Endpoint); 7] = [
     ("Pdf_RegisterFontsSync", Pdf_RegisterFontsSync),
 ];
 
-/// Calls an endpoint like JS does. Returns the status of the envelope, or why the answer is wrong:
-/// a panic, an answer that is not JSON, a status outside 0 to 3, an error without a message.
+/// Calls an endpoint like JS does. Returns the status of the envelope, or why the response is wrong:
+/// a panic, a response that is not JSON, a status outside 0 to 3, an error without a message.
 fn call_checked(name: &str, f: Endpoint, input: &str) -> Result<i64, String> {
     let owned = input.to_string();
     let out = std::panic::catch_unwind(move || f(owned)).map_err(|_| format!("{name}: panicked"))?;
-    let envelope: Value = serde_json::from_str(&out).map_err(|e| format!("{name}: the answer is not JSON: {e}"))?;
+    let envelope: Value = serde_json::from_str(&out).map_err(|e| format!("{name}: the response is not JSON: {e}"))?;
     let status = envelope["status"].as_i64().ok_or_else(|| format!("{name}: no status"))?;
     if !(0..=3).contains(&status) {
         return Err(format!("{name}: status {status}"));
@@ -1326,7 +1327,7 @@ fn api_font_registry_rejects_what_is_not_base64_and_keeps_the_rest() {
         return;
     }
     let call = |input: Value| -> Value {
-        serde_json::from_str(&Pdf_RegisterFontsSync(input.to_string())).expect("the answer is JSON")
+        serde_json::from_str(&Pdf_RegisterFontsSync(input.to_string())).expect("the response is JSON")
     };
     let r = call(json!({ "replace": true }));
     assert_eq!(r["data"]["total"], 0);
