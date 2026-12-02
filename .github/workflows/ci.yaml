@@ -81,6 +81,10 @@ jobs:
       # svg is not a default feature, so its tests (Svg::parse, parse_with_fonts)
       # run nowhere else.
       - run: cargo test --verbose --features svg --test svg
+      # include_base_fonts is not a default feature either: the bundled standard fonts and
+      # the PDF/A and preflight tests that embed them.
+      - run: cargo test --verbose --features include_base_fonts --lib base14
+      - run: cargo test --verbose --features include_base_fonts --test pdfa_output --test preflight
 
 
   check-and-test-windows:
@@ -349,7 +353,7 @@ jobs:
         run: |
           set -euo pipefail
           # Everything under examples/assets is include_bytes!'d by tests/examples and
-          # must ship, which parks the package at ~87% of crates.io's 10 MiB limit. One
+          # must ship, which parks the package at ~67% of crates.io's 10 MiB limit. One
           # carelessly added asset and `cargo publish` refuses mid-release. --no-verify:
           # this step only measures; the jobs around it do the building.
           cargo package --no-verify

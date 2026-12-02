@@ -2,7 +2,7 @@
 //!
 //! The preflight is the oracle here (see `printpdf::preflight`). It is not a certification, so this
 //! file also checks the pieces of the output by hand: the XMP packet, the output intent, the
-//! embedded built-in fonts and the text that `pdftotext` reads back.
+//! fonts that replace the built-in fonts and the text that `pdftotext` reads back.
 
 use lopdf::{Dictionary, Document, Object};
 use printpdf::preflight::{Finding, PreflightProfile, Severity};
@@ -62,8 +62,9 @@ fn rect(x: f32, color: Color) -> Vec<Op> {
     ]
 }
 
-/// Text in a built-in font and in an embedded font, a grey rectangle, an image and a link. With
-/// `rgb`, the image is RGB and there is also an RGB rectangle; without it nothing uses RGB.
+/// Text in a built-in font (replaced by an embedded font, as PDF/A requires) and in an embedded
+/// font, a grey rectangle, an image and a link. With `rgb`, the image is RGB and there is also an
+/// RGB rectangle; without it nothing uses RGB.
 fn document(conformance: PdfConformance, rgb: bool) -> PdfDocument {
     let mut doc = PdfDocument::new("PDF/A test");
     doc.metadata.info.conformance = conformance;
@@ -74,6 +75,7 @@ fn document(conformance: PdfConformance, rgb: bool) -> PdfDocument {
     doc.metadata.info.keywords = vec!["one".to_string(), "two".to_string()];
     let font = ParsedFont::from_bytes(FONT, 0, &mut Vec::new()).expect("font");
     let id = doc.add_font(&font);
+    doc.replace_builtin_font(BuiltinFont::Helvetica, &font);
     let image_id = doc.add_image(&image(rgb));
 
     let mut ops = Vec::new();
@@ -474,7 +476,7 @@ fn a_saved_pdfa_file_reads_back_as_pdfa() {
         let parsed = PdfDocument::parse(&bytes, &PdfParseOptions::default(), &mut Vec::new())
             .expect("parse");
         assert_eq!(parsed.metadata.info.conformance, conformance);
-        // The embedded built-in font reads back as a font with the same text.
+        // The font that replaces the built-in font reads back with the same text.
         let text = parsed.extract_text().concat().concat();
         assert!(text.contains("Builtin Helvetica text"), "{text:?}");
     }
@@ -493,95 +495,50 @@ fn builtin_document(conformance: PdfConformance, font: BuiltinFont, text: &str) 
     doc
 }
 
+/// [`builtin_document`] with the built-in font replaced by Roboto.
+fn replaced_document(conformance: PdfConformance, font: BuiltinFont, text: &str) -> PdfDocument {
+    let mut doc = builtin_document(conformance, font, text);
+    let roboto = ParsedFont::from_bytes(FONT, 0, &mut Vec::new()).expect("font");
+    doc.replace_builtin_font(font, &roboto);
+    doc
+}
+
+// With the feature `include_base_fonts` the bundled fonts are embedded instead.
+#[cfg(not(feature = "include_base_fonts"))]
 #[test]
-fn builtin_fonts_are_embedded_for_the_standards_that_need_it() {
-    let text = "Hello Wörld";
-    for (conformance, embedded) in [
+fn a_builtin_font_is_named_and_the_standards_that_need_embedding_warn() {
+    for (conformance, must_embed) in [
         (PdfConformance::A1B_2005_PDF_1_4, true),
         (PdfConformance::A2B_2011_PDF_1_7, true),
         (PdfConformance::X1A_2001_PDF_1_3, true),
         (PdfConformance::X3_2002_PDF_1_3, true),
         (PdfConformance::default(), false),
     ] {
-        let (bytes, _) = save(&builtin_document(
+        let (bytes, warnings) = save(&builtin_document(
             conformance.clone(),
             BuiltinFont::TimesRoman,
-            text,
+            "Hello W\u{F6}rld",
         ));
         let loaded = load(&bytes);
         let fonts = fonts_named(&loaded, "Times-Roman");
         assert_eq!(fonts.len(), 1, "{conformance:?}");
         let font = fonts[0];
-        if embedded {
-            assert_eq!(name_of(font, b"Subtype"), Some(&b"TrueType"[..]), "{conformance:?}");
-            assert_eq!(name_of(font, b"Encoding"), Some(&b"WinAnsiEncoding"[..]));
-            let descriptor = font
-                .get(b"FontDescriptor")
-                .and_then(Object::as_reference)
-                .and_then(|id| loaded.get_dictionary(id))
-                .expect("descriptor");
-            let program = descriptor
-                .get(b"FontFile2")
-                .and_then(Object::as_reference)
-                .and_then(|id| loaded.get_object(id))
-                .and_then(Object::as_stream)
-                .expect("font program");
-            let bytes = program.decompressed_content().expect("program bytes");
-            assert_eq!(bytes.get(0..4), Some(&[0, 1, 0, 0][..]), "a TrueType program");
-            // Only the glyphs of the text are kept when fonts can be subset (the bundled file
-            // has more than 200 glyphs); without the `text_layout` feature the whole file is
-            // embedded.
-            if cfg!(feature = "text_layout") {
-                assert!(bytes.len() < 30_000, "{} bytes", bytes.len());
-            }
-            // The widths cover the codes of the text.
-            let first = font.get(b"FirstChar").and_then(Object::as_i64).expect("first");
-            let last = font.get(b"LastChar").and_then(Object::as_i64).expect("last");
-            let widths = font.get(b"Widths").and_then(Object::as_array).expect("widths");
-            assert_eq!(widths.len() as i64, last - first + 1);
-            assert_eq!(first, i64::from(b' '));
-            assert_eq!(last, 0xF6); // ö
-        } else {
-            assert_eq!(name_of(font, b"Subtype"), Some(&b"Type1"[..]), "{conformance:?}");
-            assert!(font.get(b"FontDescriptor").is_err());
-        }
+        assert_eq!(name_of(font, b"Subtype"), Some(&b"Type1"[..]), "{conformance:?}");
+        assert_eq!(name_of(font, b"Encoding"), Some(&b"WinAnsiEncoding"[..]));
+        assert!(font.get(b"FontDescriptor").is_err(), "{conformance:?}");
+        let warned = warnings
+            .iter()
+            .any(|w| w.msg.contains("Times-Roman") && w.msg.contains("is not embedded"));
+        assert_eq!(warned, must_embed, "{conformance:?}: {warnings:#?}");
     }
 }
 
+// With the feature `include_base_fonts` the bundled fonts are embedded instead.
+#[cfg(not(feature = "include_base_fonts"))]
 #[test]
-fn all_twelve_text_fonts_embed_and_pass_the_preflight() {
-    use BuiltinFont::*;
-    for font in [
-        TimesRoman,
-        TimesBold,
-        TimesItalic,
-        TimesBoldItalic,
-        Helvetica,
-        HelveticaBold,
-        HelveticaOblique,
-        HelveticaBoldOblique,
-        Courier,
-        CourierOblique,
-        CourierBold,
-        CourierBoldOblique,
-    ] {
-        let doc = builtin_document(PdfConformance::A2B_2011_PDF_1_7, font, "Quick brown fox 0123");
-        let (_, warnings) = save(&doc);
-        assert!(warnings.is_empty(), "{font:?}: {warnings:#?}");
-        let report = doc.preflight(PreflightProfile::PdfA2b);
-        assert_eq!(errors(&report.findings), Vec::new(), "{font:?}: {:#?}", report.findings);
-    }
-}
-
-#[test]
-fn symbol_and_zapfdingbats_stay_unembedded_and_warn() {
-    for font in [BuiltinFont::Symbol, BuiltinFont::ZapfDingbats] {
+fn a_builtin_font_without_a_replacement_fails_the_preflight() {
+    for font in [BuiltinFont::Helvetica, BuiltinFont::Symbol, BuiltinFont::ZapfDingbats] {
         let doc = builtin_document(PdfConformance::A1B_2005_PDF_1_4, font, "abc");
-        let (_, warnings) = save(&doc);
-        assert!(
-            warnings.iter().any(|w| w.msg.contains(font.get_id()) && w.msg.contains("not embedded")),
-            "{font:?}: {warnings:#?}"
-        );
         let report = doc.preflight(PreflightProfile::PdfA1b);
         assert!(
             errors(&report.findings).iter().any(|(rule, _)| *rule == "font-not-embedded"),
@@ -591,40 +548,100 @@ fn symbol_and_zapfdingbats_stay_unembedded_and_warn() {
 }
 
 #[test]
-fn a_character_the_bundled_font_lacks_is_named_in_a_warning() {
-    // The bundled Courier-BoldOblique has no euro sign.
-    let doc = builtin_document(
-        PdfConformance::A1B_2005_PDF_1_4,
-        BuiltinFont::CourierBoldOblique,
-        "5 \u{20AC}",
-    );
-    let (_, warnings) = save(&doc);
-    assert!(
-        warnings
-            .iter()
-            .any(|w| w.msg.contains("Courier-BoldOblique") && w.msg.contains("U+20AC")),
-        "{warnings:#?}"
-    );
+fn a_replaced_builtin_font_is_embedded() {
+    let text = "Hello W\u{F6}rld";
+    let (bytes, warnings) =
+        save(&replaced_document(PdfConformance::A2B_2011_PDF_1_7, BuiltinFont::TimesRoman, text));
+    assert!(warnings.is_empty(), "{warnings:#?}");
+    let loaded = load(&bytes);
+    assert!(fonts_named(&loaded, "Times-Roman").is_empty(), "the standard font is not named");
+    let programs = dictionaries(&loaded)
+        .into_iter()
+        .filter(|d| d.has(b"FontFile2"))
+        .count();
+    assert_eq!(programs, 1, "the replacement is embedded");
+
+    let parsed = PdfDocument::parse(&bytes, &PdfParseOptions::default(), &mut Vec::new())
+        .expect("parse");
+    assert_eq!(parsed.extract_text().concat().concat(), text);
 }
 
 #[test]
-fn a_font_used_in_a_form_is_embedded() {
-    let mut doc = PdfDocument::new("Form");
-    doc.metadata.info.conformance = PdfConformance::A2B_2011_PDF_1_7;
-    let form = FormXObject::new(
-        Rect::from_xywh(Pt(0.0), Pt(0.0), Pt(200.0), Pt(50.0)),
-        text_at(PdfFontHandle::Builtin(BuiltinFont::Courier), 10.0, "in a form"),
+fn every_replaced_builtin_font_passes_the_preflight() {
+    for font in BuiltinFont::all_ids() {
+        let doc =
+            replaced_document(PdfConformance::A2B_2011_PDF_1_7, font, "Quick brown fox 0123");
+        let (_, warnings) = save(&doc);
+        assert!(warnings.is_empty(), "{font:?}: {warnings:#?}");
+        let report = doc.preflight(PreflightProfile::PdfA2b);
+        assert_eq!(errors(&report.findings), Vec::new(), "{font:?}: {:#?}", report.findings);
+    }
+}
+
+#[test]
+fn a_replaced_font_used_in_a_form_is_embedded() {
+    let roboto = ParsedFont::from_bytes(FONT, 0, &mut Vec::new()).expect("font");
+    let ops = text_at(PdfFontHandle::Builtin(BuiltinFont::Courier), 10.0, "in a form");
+    let bbox = Rect::from_xywh(Pt(0.0), Pt(0.0), Pt(200.0), Pt(50.0));
+
+    // A form without resources of its own uses the replacement of the document, and a form with
+    // resources the replacement in them.
+    let mut own = PdfResources::default();
+    own.fonts.map.insert(
+        FontId(BuiltinFont::Courier.get_pdf_id().to_string()),
+        PdfFont::new(roboto.clone()),
+    );
+    for form in [
+        FormXObject::new(bbox.clone(), ops.clone()),
+        FormXObject::new(bbox, ops).with_resources(own),
+    ] {
+        let mut doc = PdfDocument::new("Form");
+        doc.metadata.info.conformance = PdfConformance::A2B_2011_PDF_1_7;
+        if form.resources.is_none() {
+            doc.replace_builtin_font(BuiltinFont::Courier, &roboto);
+        }
+        let id = doc.add_form(&form);
+        doc.pages.push(PdfPage::new(
+            Mm(210.0),
+            Mm(297.0),
+            vec![Op::UseXobject {
+                id,
+                transform: XObjectTransform::default(),
+            }],
+        ));
+        let (_, warnings) = save(&doc);
+        assert!(warnings.is_empty(), "{warnings:#?}");
+        let report = doc.preflight(PreflightProfile::PdfA2b);
+        assert_eq!(errors(&report.findings), Vec::new(), "{:#?}", report.findings);
+    }
+}
+
+/// HTML set in a built-in font and saved as PDF/A with a replacement: the glyph ids of the layout
+/// (the one-byte codes of the metrics face) are written as the glyphs of the replacement.
+#[cfg(feature = "html")]
+#[test]
+fn html_in_a_replaced_builtin_font_is_embedded() {
+    let html = r#"<html><body><p style="font-family: Helvetica; font-size: 12pt">Grüße, world</p></body></html>"#;
+    let mut doc = PdfDocument::from_html(
+        html,
+        &Default::default(),
+        &Default::default(),
+        &Default::default(),
+        &mut Vec::new(),
     )
-    .with_resources(PdfResources::default());
-    let id = doc.add_form(&form);
-    doc.pages.push(PdfPage::new(
-        Mm(210.0),
-        Mm(297.0),
-        vec![Op::UseXobject {
-            id,
-            transform: XObjectTransform::default(),
-        }],
-    ));
+    .expect("HTML renders");
+    doc.metadata.info.conformance = PdfConformance::A2B_2011_PDF_1_7;
+    let roboto = ParsedFont::from_bytes(FONT, 0, &mut Vec::new()).expect("font");
+    doc.replace_builtin_font(BuiltinFont::Helvetica, &roboto);
+
+    let (bytes, warnings) = save(&doc);
+    assert!(!warnings.iter().any(|w| w.msg.contains("is not embedded")), "{warnings:#?}");
+    let loaded = load(&bytes);
+    assert!(fonts_named(&loaded, "Helvetica").is_empty(), "the standard font is not named");
+    let parsed = PdfDocument::parse(&bytes, &PdfParseOptions::default(), &mut Vec::new())
+        .expect("parse");
+    let text = parsed.extract_text().concat().concat();
+    assert!(text.contains("Gr\u{FC}\u{DF}e") && text.contains("world"), "{text:?}");
     let report = doc.preflight(PreflightProfile::PdfA2b);
     assert_eq!(errors(&report.findings), Vec::new(), "{:#?}", report.findings);
 }
@@ -650,11 +667,11 @@ fn pdftotext(bytes: &[u8], name: &str) -> Option<String> {
 }
 
 #[test]
-fn pdftotext_reads_the_same_text_before_and_after_embedding() {
+fn pdftotext_reads_the_same_text_with_a_replacement() {
     let text = "Gr\u{FC}\u{DF}e \u{2013} \u{201C}quoted\u{201D} caf\u{E9} \u{20AC}5 and \u{2026}";
     for font in [BuiltinFont::Helvetica, BuiltinFont::TimesItalic, BuiltinFont::Courier] {
         let plain = save(&builtin_document(PdfConformance::default(), font, text)).0;
-        let embedded = save(&builtin_document(PdfConformance::A2B_2011_PDF_1_7, font, text)).0;
+        let embedded = save(&replaced_document(PdfConformance::A2B_2011_PDF_1_7, font, text)).0;
         let (Some(a), Some(b)) = (pdftotext(&plain, "plain"), pdftotext(&embedded, "embedded")) else {
             eprintln!("pdftotext is not installed or failed; skipping the text comparison");
             return;
@@ -662,6 +679,164 @@ fn pdftotext_reads_the_same_text_before_and_after_embedding() {
         assert!(a.contains("quoted"), "{font:?}: {a:?}");
         assert_eq!(a, b, "{font:?}");
         assert!(b.contains("caf\u{E9}") && b.contains("\u{20AC}5"), "{font:?}: {b:?}");
+    }
+}
+
+// --- the fonts of the feature `include_base_fonts` ---------------------------------------------
+
+/// The `/BaseFont` of every font dictionary of `doc`.
+#[cfg(feature = "include_base_fonts")]
+fn base_fonts(doc: &Document) -> Vec<String> {
+    dictionaries(doc)
+        .into_iter()
+        .filter(|d| name_of(d, b"Type") == Some(&b"Font"[..]))
+        .filter_map(|d| name_of(d, b"BaseFont"))
+        .map(|name| String::from_utf8_lossy(name).to_string())
+        .collect()
+}
+
+#[cfg(feature = "include_base_fonts")]
+#[test]
+fn the_bundled_fonts_replace_the_builtin_ones_where_fonts_must_be_embedded() {
+    for (conformance, profile) in [
+        (PdfConformance::A1B_2005_PDF_1_4, PreflightProfile::PdfA1b),
+        (PdfConformance::A2B_2011_PDF_1_7, PreflightProfile::PdfA2b),
+        (PdfConformance::X1A_2001_PDF_1_3, PreflightProfile::PdfX1a_2001),
+        (PdfConformance::X3_2002_PDF_1_3, PreflightProfile::PdfX3_2002),
+    ] {
+        for font in BuiltinFont::all_ids() {
+            let doc = builtin_document(conformance.clone(), font, "Quick brown fox 0123");
+            let (bytes, warnings) = save(&doc);
+            assert!(warnings.is_empty(), "{conformance:?} {font:?}: {warnings:#?}");
+            let loaded = load(&bytes);
+            // The standard font is not named (`fonts_named` would match `FoxitSymbol` too).
+            assert!(
+                !base_fonts(&loaded).iter().any(|name| name == font.get_id()),
+                "{conformance:?} {font:?}"
+            );
+            assert!(
+                base_fonts(&loaded).iter().any(|name| name.contains("Foxit")),
+                "{conformance:?} {font:?}: {:?}",
+                base_fonts(&loaded)
+            );
+            let programs = dictionaries(&loaded)
+                .into_iter()
+                .filter(|d| d.has(b"FontFile2"))
+                .count();
+            assert_eq!(programs, 1, "{conformance:?} {font:?}");
+            let report = doc.preflight(profile);
+            assert_eq!(
+                errors(&report.findings),
+                Vec::new(),
+                "{conformance:?} {font:?}: {:#?}",
+                report.findings
+            );
+        }
+    }
+    // Where fonts need not be embedded, the standard font is named as without the feature.
+    let (bytes, warnings) = save(&builtin_document(
+        PdfConformance::default(),
+        BuiltinFont::TimesRoman,
+        "Hello",
+    ));
+    assert!(warnings.is_empty(), "{warnings:#?}");
+    let loaded = load(&bytes);
+    assert_eq!(fonts_named(&loaded, "Times-Roman").len(), 1);
+    assert!(!base_fonts(&loaded).iter().any(|name| name.contains("Foxit")));
+}
+
+#[cfg(feature = "include_base_fonts")]
+#[test]
+fn a_replacement_of_the_document_wins_over_the_bundled_font() {
+    let (bytes, warnings) = save(&replaced_document(
+        PdfConformance::A2B_2011_PDF_1_7,
+        BuiltinFont::Helvetica,
+        "Hello",
+    ));
+    assert!(warnings.is_empty(), "{warnings:#?}");
+    let names = base_fonts(&load(&bytes));
+    assert!(names.iter().any(|name| name.contains("Roboto")), "{names:?}");
+    assert!(!names.iter().any(|name| name.contains("Foxit")), "{names:?}");
+}
+
+#[cfg(feature = "include_base_fonts")]
+#[test]
+fn a_bundled_font_used_in_a_form_is_embedded() {
+    let ops = text_at(PdfFontHandle::Builtin(BuiltinFont::Courier), 10.0, "in a form");
+    let bbox = Rect::from_xywh(Pt(0.0), Pt(0.0), Pt(200.0), Pt(50.0));
+    for form in [
+        FormXObject::new(bbox.clone(), ops.clone()),
+        FormXObject::new(bbox.clone(), ops.clone()).with_resources(PdfResources::default()),
+    ] {
+        let mut doc = PdfDocument::new("Form");
+        doc.metadata.info.conformance = PdfConformance::A2B_2011_PDF_1_7;
+        let id = doc.add_form(&form);
+        doc.pages.push(PdfPage::new(
+            Mm(210.0),
+            Mm(297.0),
+            vec![Op::UseXobject {
+                id,
+                transform: XObjectTransform::default(),
+            }],
+        ));
+        let (bytes, warnings) = save(&doc);
+        assert!(warnings.is_empty(), "{warnings:#?}");
+        assert!(base_fonts(&load(&bytes)).iter().any(|name| name.contains("FoxitFixed")));
+        let report = doc.preflight(PreflightProfile::PdfA2b);
+        assert_eq!(errors(&report.findings), Vec::new(), "{:#?}", report.findings);
+    }
+}
+
+/// HTML set in the standard fonts and saved as PDF/A: the glyph ids of the layout (the one-byte
+/// codes of the metrics faces) are written as the glyphs of the bundled fonts.
+#[cfg(all(feature = "html", feature = "include_base_fonts"))]
+#[test]
+fn html_in_a_builtin_font_embeds_the_bundled_font() {
+    let html = r#"<html><body>
+        <p style="font-family: Helvetica; font-size: 12pt">Grüße, world</p>
+        <p style="font-family: Times; font-size: 12pt; font-style: italic">café 5€</p>
+        <p style="font-family: Courier; font-size: 12pt; font-weight: bold">mono</p>
+    </body></html>"#;
+    let mut doc = PdfDocument::from_html(
+        html,
+        &Default::default(),
+        &Default::default(),
+        &Default::default(),
+        &mut Vec::new(),
+    )
+    .expect("HTML renders");
+    doc.metadata.info.conformance = PdfConformance::A2B_2011_PDF_1_7;
+
+    let (bytes, warnings) = save(&doc);
+    assert!(!warnings.iter().any(|w| w.msg.contains("is not embedded")), "{warnings:#?}");
+    let loaded = load(&bytes);
+    let names = base_fonts(&loaded);
+    for family in ["FoxitSans", "FoxitSerif-Italic", "FoxitFixed-Bold"] {
+        assert!(names.iter().any(|name| name.ends_with(family)), "{family}: {names:?}");
+    }
+    let parsed = PdfDocument::parse(&bytes, &PdfParseOptions::default(), &mut Vec::new())
+        .expect("parse");
+    let text = parsed.extract_text().concat().concat();
+    for word in ["Gr\u{FC}\u{DF}e", "world", "caf\u{E9}", "5\u{20AC}", "mono"] {
+        assert!(text.contains(word), "{word}: {text:?}");
+    }
+    let report = doc.preflight(PreflightProfile::PdfA2b);
+    assert_eq!(errors(&report.findings), Vec::new(), "{:#?}", report.findings);
+}
+
+#[cfg(feature = "include_base_fonts")]
+#[test]
+fn pdftotext_reads_the_same_text_with_a_bundled_font() {
+    let text = "Gr\u{FC}\u{DF}e \u{2013} \u{201C}quoted\u{201D} caf\u{E9} \u{20AC}5 and \u{2026}";
+    for font in [BuiltinFont::Helvetica, BuiltinFont::TimesItalic, BuiltinFont::CourierBold] {
+        let plain = save(&builtin_document(PdfConformance::default(), font, text)).0;
+        let embedded = save(&builtin_document(PdfConformance::A2B_2011_PDF_1_7, font, text)).0;
+        let (Some(a), Some(b)) = (pdftotext(&plain, "plain"), pdftotext(&embedded, "bundled")) else {
+            eprintln!("pdftotext is not installed or failed; skipping the text comparison");
+            return;
+        };
+        assert!(a.contains("quoted"), "{font:?}: {a:?}");
+        assert_eq!(a, b, "{font:?}");
     }
 }
 
@@ -839,10 +1014,13 @@ fn assert_verapdf(flavour: &str, doc: &PdfDocument, opts: &PdfSaveOptions, name:
     }
 }
 
-/// Only built-in fonts, no embedded TrueType font.
+/// Only built-in fonts, which a TrueType font replaces.
 fn builtin_only(conformance: PdfConformance) -> PdfDocument {
     let mut doc = PdfDocument::new("Built-in only");
     doc.metadata.info.conformance = conformance;
+    let roboto = ParsedFont::from_bytes(FONT, 0, &mut Vec::new()).expect("font");
+    doc.replace_builtin_font(BuiltinFont::Helvetica, &roboto);
+    doc.replace_builtin_font(BuiltinFont::TimesBoldItalic, &roboto);
     let mut ops = text_at(PdfFontHandle::Builtin(BuiltinFont::Helvetica), 280.0, "Plain Helvetica");
     ops.extend(text_at(PdfFontHandle::Builtin(BuiltinFont::TimesBoldItalic), 260.0, "Times caf\u{E9}"));
     ops.extend(rect(50.0, Color::Greyscale(Greyscale::new(0.3, None))));
@@ -854,6 +1032,30 @@ fn builtin_only(conformance: PdfConformance) -> PdfDocument {
 fn verapdf_accepts_builtin_fonts_only() {
     for (flavour, c) in [("1b", PdfConformance::A1B_2005_PDF_1_4), ("2b", PdfConformance::A2B_2011_PDF_1_7)] {
         assert_verapdf(flavour, &builtin_only(c), &PdfSaveOptions::default(), &format!("builtin-{flavour}"));
+    }
+}
+
+/// All 14 built-in fonts without a replacement, which the feature `include_base_fonts` embeds.
+#[cfg(feature = "include_base_fonts")]
+#[test]
+fn verapdf_accepts_the_bundled_fonts() {
+    for (flavour, c) in [("1b", PdfConformance::A1B_2005_PDF_1_4), ("2b", PdfConformance::A2B_2011_PDF_1_7)] {
+        let mut doc = PdfDocument::new("Bundled fonts");
+        doc.metadata.info.conformance = c;
+        let mut ops = Vec::new();
+        for (i, font) in BuiltinFont::all_ids().into_iter().enumerate() {
+            // Symbol has no glyph for the code of the euro sign.
+            let text = match font {
+                BuiltinFont::Symbol => "Quick caf\u{E9} 0123",
+                _ => "Quick caf\u{E9} 0123 \u{20AC}",
+            };
+            ops.extend(text_at(PdfFontHandle::Builtin(font), 280.0 - 15.0 * i as f32, text));
+        }
+        doc.pages.push(PdfPage::new(Mm(210.0), Mm(297.0), ops));
+        for subset in [true, false] {
+            let opts = PdfSaveOptions { subset_fonts: subset, ..Default::default() };
+            assert_verapdf(flavour, &doc, &opts, &format!("bundled-{flavour}-{subset}"));
+        }
     }
 }
 

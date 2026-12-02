@@ -276,7 +276,7 @@ interface RegisterFontsInput {
 The result is `{ registered: number, total: number }`.
 
 ```js
-JSON.parse(await Pdf_RegisterFonts(JSON.stringify({ fonts: { "Helvetica.ttf": helveticaBase64 } })));
+JSON.parse(await Pdf_RegisterFonts(JSON.stringify({ fonts: { "Roboto.ttf": robotoBase64 } })));
 ```
 
 ## Pdf_DecodeImage

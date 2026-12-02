@@ -38,7 +38,10 @@
 //!   through [rust-fontconfig](https://crates.io/crates/rust-fontconfig). The 14 standard PDF
 //!   fonts are always available: `Helvetica`, `Arial`, `Times New Roman`, `Courier New` and so on
 //!   resolve to them, and they back `serif`, `sans-serif` and `monospace` when no installed font
-//!   does.
+//!   does. Their text is laid out with their metrics and written with the standard font, which
+//!   the viewer supplies; they cover the characters of Windows-1252, and other characters fall
+//!   back to other fonts. A font in `fonts` with the same name (`Helvetica`) wins and is
+//!   embedded.
 //! - [`XmlRenderOptions::images`] maps an image id to the bytes of an image file.
 //!   `<img src="id">` draws it. Only the images a page draws are decoded. Give the `<img>` a
 //!   width and a height, because layout does not read the size of the picture.
@@ -351,21 +354,23 @@ fn builtin_generic_family(font: BuiltinFont) -> Option<&'static str> {
 }
 
 // Registers the 14 standard PDF fonts so `font-family: Helvetica` (and Times, Courier, Symbol,
-// ZapfDingbats) resolves to the face that is written into the PDF.
+// ZapfDingbats) resolves to them. The faces are their metrics faces (`BuiltinFont::get_parsed_font`):
+// text is measured with them and written with the standard font, nothing is embedded.
 //
 // Must run after `register_input_fonts`: registration keeps the first face of a family, weight
-// and style, so a caller-supplied Helvetica wins over the built-in one. Weight and style are read
-// from `head.macStyle` because the subsets have no OS/2 table.
+// and style, so a caller-supplied Helvetica wins over the built-in one, and is embedded. Weight
+// and style are read from `head.macStyle` because the faces have no OS/2 table.
 fn register_builtin_fonts<T: azul_layout::font_traits::ParsedFontTrait>(
     font_manager: &mut FontManager<T>,
 ) {
     for font in BuiltinFont::all_ids() {
-        let bytes = font.get_subset_font().bytes;
+        let bytes = crate::font::metrics_face(font);
 
-        // Real coverage matters: the subsets only cover Win-1252, and a codepoint outside it
-        // has to fall through to another font.
+        // Real coverage matters: a standard font has the characters of its one-byte codes only
+        // (Windows-1252 for the Latin fonts), and a codepoint outside them has to fall through
+        // to another font.
         let coverage: Vec<rust_fontconfig::UnicodeRange> =
-            rust_fontconfig::FcParseFontBytes(&bytes, font.get_id())
+            rust_fontconfig::FcParseFontBytes(bytes, font.get_id())
                 .and_then(|faces| faces.into_iter().next())
                 .map_or_else(Vec::new, |(pattern, _)| pattern.unicode_ranges);
 
@@ -373,7 +378,7 @@ fn register_builtin_fonts<T: azul_layout::font_traits::ParsedFontTrait>(
         register_all_spellings(
             font_manager,
             font.get_id(),
-            &bytes,
+            bytes,
             &coverage,
             MemoryFontTier::Primary,
         );
@@ -381,7 +386,7 @@ fn register_builtin_fonts<T: azul_layout::font_traits::ParsedFontTrait>(
             register_all_spellings(
                 font_manager,
                 css_name,
-                &bytes,
+                bytes,
                 &coverage,
                 MemoryFontTier::Primary,
             );
@@ -390,7 +395,7 @@ fn register_builtin_fonts<T: azul_layout::font_traits::ParsedFontTrait>(
             register_all_spellings(
                 font_manager,
                 generic,
-                &bytes,
+                bytes,
                 &coverage,
                 MemoryFontTier::Fallback,
             );
@@ -731,8 +736,12 @@ pub(crate) fn xml_to_pdf_pages_with_images(
                         }
                     }
                     
-                    // Look up each font hash in the font_manager
+                    // Look up each font hash in the font_manager. The standard fonts are not
+                    // embedded: their text names the font (see `font::layout_font_handle`).
                     for font_hash in used_font_hashes {
+                        if crate::font::builtin_for_font_hash(font_hash).is_some() {
+                            continue;
+                        }
                         let font_hash_key = FontHash::from_hash(font_hash);
                         if let std::collections::btree_map::Entry::Vacant(e) = font_data_map.entry(font_hash_key) {
                             // Get the font from the font manager by hash
@@ -1140,6 +1149,9 @@ pub(crate) fn xml_to_pdf_pages_debug_with_images(
                     }
                     
                     for font_hash in used_font_hashes {
+                        if crate::font::builtin_for_font_hash(font_hash).is_some() {
+                            continue;
+                        }
                         let font_hash_key = FontHash::from_hash(font_hash);
                         if let std::collections::btree_map::Entry::Vacant(e) = font_data_map.entry(font_hash_key) {
                             if let Some(font_ref) = font_manager.get_font_by_hash(font_hash) {
@@ -1725,8 +1737,8 @@ mod builtin_font_tests {
         );
     }
 
-    /// Concrete names outrank installed fonts. The generic families do not: a Win-1252 subset
-    /// must not displace the system's Unicode faces for `sans-serif`.
+    /// Concrete names outrank installed fonts. The generic families do not: a face with the
+    /// Windows-1252 characters only must not displace the system's Unicode faces for `sans-serif`.
     #[test]
     fn concrete_names_are_primary_and_generics_are_fallback_only() {
         let fm = registered();
@@ -1782,10 +1794,10 @@ mod builtin_font_tests {
             .iter()
             .map(|r| r.end - r.start + 1)
             .sum();
-        // 214 codepoints, plus U+0020 and U+00A0, which map to the empty space glyph.
+        // The 218 characters of WinAnsiEncoding: 0x20..=0x7E, 27 in 0x80..=0x9F, 0xA0..=0xFF.
         assert_eq!(
-            covered, 216,
-            "expected the 216 codepoints Helvetica.subset.ttf actually maps, got {covered} \
+            covered, 218,
+            "expected the 218 characters of WinAnsiEncoding, got {covered} \
              (256 means coverage was rounded up to the Latin-1 block again)"
         );
     }

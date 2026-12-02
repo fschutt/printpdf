@@ -381,9 +381,22 @@ fn drop_rgb_annotation_colors(doc: &mut Document) -> bool {
 
 /// The number of glyphs of a TrueType font file (`maxp`).
 fn glyph_count(font: &[u8]) -> Option<usize> {
-    let tables = super::builtin_font::read_tables(font)?;
-    let (_, maxp) = tables.iter().find(|(tag, _)| tag == b"maxp")?;
-    super::builtin_font::be16(maxp, 4).map(usize::from)
+    let be16 = |at: usize| -> Option<u16> {
+        Some(u16::from_be_bytes([*font.get(at)?, *font.get(at.checked_add(1)?)?]))
+    };
+    let be32 = |at: usize| -> Option<usize> {
+        let b = font.get(at..at.checked_add(4)?)?;
+        usize::try_from(u32::from_be_bytes([*b.first()?, *b.get(1)?, *b.get(2)?, *b.get(3)?])).ok()
+    };
+    let tables = usize::from(be16(4)?);
+    (0..tables).find_map(|i| {
+        let record = 12usize.checked_add(i.checked_mul(16)?)?;
+        if font.get(record..record.checked_add(4)?)? != b"maxp" {
+            return None;
+        }
+        let offset = be32(record.checked_add(8)?)?;
+        be16(offset.checked_add(4)?).map(usize::from)
+    })
 }
 
 /// The output intent dictionary: `/GTS_PDFA1` with sRGB or FOGRA39 for PDF/A, `/GTS_PDFX` with

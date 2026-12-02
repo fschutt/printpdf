@@ -125,6 +125,10 @@ fn mac_roman_char(code: u8) -> Option<char> {
 
 /// Glyph names the Adobe Glyph List for new fonts does not list, with their characters.
 const EXTRA_NAMES: &[(&str, char)] = &[
+    // In the full Adobe Glyph List and in the Latin-1 part of WinAnsiEncoding (0xB9, 0xB2, 0xB3).
+    ("onesuperior", '\u{00B9}'),
+    ("twosuperior", '\u{00B2}'),
+    ("threesuperior", '\u{00B3}'),
     ("nbspace", '\u{00A0}'),
     ("nonbreakingspace", '\u{00A0}'),
     ("sfthyphen", '\u{00AD}'),
@@ -275,6 +279,7 @@ mod tests {
         assert_eq!(glyph_name_to_string("uni20AC").as_deref(), Some("€"));
         assert_eq!(glyph_name_to_string("u1F600").as_deref(), Some("😀"));
         assert_eq!(glyph_name_to_string("nonbreakingspace").as_deref(), Some("\u{A0}"));
+        assert_eq!(glyph_name_to_string("twosuperior").as_deref(), Some("\u{B2}"));
         assert_eq!(glyph_name_to_string(".notdef"), None);
         assert_eq!(glyph_name_to_string("g12"), None);
     }

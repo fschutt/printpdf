@@ -241,7 +241,7 @@ where
 ///
 /// ```js
 /// const r = JSON.parse(Pdf_RegisterFontsSync(JSON.stringify({
-///   fonts: { "Helvetica.ttf": HELVETICA_B64 },
+///   fonts: { "Roboto.ttf": ROBOTO_B64 },
 /// })));
 /// // { status: 0, data: { registered: 1, total: 1 } }
 /// ```

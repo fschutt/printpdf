@@ -34,8 +34,11 @@ Experimental features:
   of a PDF and a subset of the PDF/A-1b, PDF/A-2b, PDF/X-1a and PDF/X-3 rules, with a severity, a
   location and a rule id. It is not a certification and does not replace veraPDF or Acrobat Preflight.
 - PDF/A-1b, PDF/A-2b and PDF/X-1a:2001 output (`PdfConformance`): the file gets the XMP
-  identification, an output intent with a colour profile, the built-in fonts embedded and the
-  header version of the standard. Content that the standard forbids (transparency in PDF/A-1,
+  identification, an output intent with a colour profile and the header version of the
+  standard. These standards require embedded fonts: printpdf has the metrics of the 14 built-in
+  fonts but no font files, so register a replacement font for each built-in font the document
+  uses with `PdfDocument::replace_builtin_font`, or turn on the feature `include_base_fonts`,
+  which embeds subsets of PDFium's Foxit fonts (BSD-3-Clause). Content that the standard forbids (transparency in PDF/A-1,
   layers, mixed RGB and CMYK) is written as it is and the save warns about it. The files pass
   printpdf's own preflight, and the PDF/A-1b and PDF/A-2b test documents pass veraPDF 1.30. The
   PDF/X files are not checked by veraPDF.

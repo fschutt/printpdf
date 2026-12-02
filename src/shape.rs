@@ -267,7 +267,9 @@ impl ShapedText {
 /// * `layout` - the layout from azul's text3 engine.
 /// * `page_height` - height of the page in pt.
 /// * `font_id` - ignored. Each run's font is named `F{font_hash}`, so the document's font
-///   resources must be registered under those ids, as the HTML renderer does.
+///   resources must be registered under those ids, as the HTML renderer does. Runs in a
+///   standard font ([`BuiltinFont::get_parsed_font`](crate::BuiltinFont::get_parsed_font))
+///   select the standard font instead.
 /// * `loaded_fonts` - the fonts the glyphs are looked up in.
 /// * `default_color` - ignored; colors come from the runs.
 ///
@@ -328,9 +330,8 @@ pub fn layout_to_ops_with_offset<T: ParsedFontTrait + 'static>(
         }
 
         // Set font (SetFont must be outside the text section in PDF)
-        let run_font_id = FontId(format!("F{}", run.font_hash));
         ops.push(Op::SetFont {
-            font: crate::ops::PdfFontHandle::External(run_font_id),
+            font: crate::font::layout_font_handle(run.font_hash),
             size: Pt(run.font_size_px),
         });
 

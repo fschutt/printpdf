@@ -1,7 +1,7 @@
 #![cfg(feature = "html")]
 
 //! Native replication of the demo's exact boot + first-render sequence:
-//! register all 8 default fonts, then render the invoice example. The browser
+//! register the default fonts, then render the invoice example. The browser
 //! run of this sequence hit `RuntimeError: unreachable` (a wasm panic).
 
 use printpdf::wasm::api::{Pdf_HtmlToDocumentSync, Pdf_RegisterFontsSync};
@@ -11,11 +11,7 @@ use serde_json::{json, Value};
 fn demo_boot_sequence_with_all_default_fonts() {
     use base64::Engine;
     let mut fonts = serde_json::Map::new();
-    for f in [
-        "Helvetica.ttf", "Helvetica-Bold.ttf", "Helvetica-Oblique.ttf",
-        "Helvetica-BoldOblique.ttf", "Times.ttf", "Courier.ttf",
-        "RobotoMedium.ttf", "NotoSansJP-Regular.otf",
-    ] {
+    for f in ["RobotoMedium.ttf", "NotoSansJP-Regular.otf"] {
         let bytes = std::fs::read(format!("examples/assets/fonts/{f}")).unwrap();
         fonts.insert(f.to_string(), Value::String(
             base64::prelude::BASE64_STANDARD.encode(bytes)));

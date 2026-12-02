@@ -82,8 +82,9 @@
 //!
 //! # Fonts
 //!
-//! The 14 standard PDF fonts ([`BuiltinFont`]) need no embedding. For anything else, parse a
-//! TrueType or OpenType file with [`ParsedFont::from_bytes`] and register it:
+//! The 14 standard PDF fonts ([`BuiltinFont`]) need no embedding: the PDF names them and the
+//! viewer supplies them. For anything else, and for PDF/A, parse a TrueType or OpenType file with
+//! [`ParsedFont::from_bytes`] and register it:
 //!
 //! ```
 //! use printpdf::*;
@@ -691,6 +692,69 @@ impl PdfDocument {
     pub fn add_font(&mut self, font: &ParsedFont) -> FontId {
         let id = FontId::new();
         let pdf_font = crate::font::PdfFont::new(font.clone());
+        self.resources.fonts.map.insert(id.clone(), pdf_font);
+        id
+    }
+
+    /// Writes the text that is set in the standard font `font` with `replacement`, which is
+    /// embedded like a font added with [`PdfDocument::add_font`].
+    ///
+    /// printpdf has the metrics of the 14 standard fonts, but no font program: a PDF names them
+    /// and the viewer draws them with a font of its own. PDF/A and PDF/X require every font to be
+    /// embedded, so a document that uses a standard font conforms only with a replacement, from
+    /// this function or from the feature `include_base_fonts` (saving warns about every standard
+    /// font without one).
+    ///
+    /// With the feature `include_base_fonts`, printpdf embeds fonts of its own for the standard
+    /// fonts that have no replacement: TrueType subsets of the Foxit fonts of PDFium
+    /// (BSD-3-Clause) with the widths of the standard fonts. Without it, ship the replacement
+    /// fonts with your program. A font with the widths of the standard font keeps the text as
+    /// wide as it was laid out. Fonts with open licenses and the same or nearly the same widths:
+    /// Liberation Sans, Serif and Mono (SIL OFL 1.1), TeX Gyre Heros, Termes and Cursor (GUST
+    /// Font License), and Nimbus Sans, Nimbus Roman and Nimbus Mono PS of URW, which come with
+    /// Ghostscript.
+    ///
+    /// The ops keep selecting the standard font with [`PdfFontHandle::Builtin`]. Their text is
+    /// looked up in `replacement` by its characters. Glyph ids of text set in a standard font are
+    /// the one-byte codes of its metrics face ([`BuiltinFont::get_parsed_font`]), and are looked
+    /// up by the character of the code. For `Symbol` and `ZapfDingbats` that character is the
+    /// one of the code in `WinAnsiEncoding` (`a` for the code of α in `Symbol`). The fonts of
+    /// `include_base_fonts` map these characters to the symbols; other symbol fonts do not.
+    ///
+    /// The replacement gets the resource name of the standard font (`F5` for Helvetica) as its
+    /// [`FontId`], which is returned. A font of the document that already has that id is
+    /// replaced.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use printpdf::*;
+    ///
+    /// // Any font works; one with the widths of Helvetica keeps the line widths.
+    /// let bytes = std::fs::read("examples/assets/fonts/RobotoMedium.ttf").unwrap();
+    /// let font = ParsedFont::from_bytes(&bytes, 0, &mut Vec::new()).unwrap();
+    ///
+    /// let mut doc = PdfDocument::new("PDF/A");
+    /// doc.metadata.info.conformance = PdfConformance::A2B_2011_PDF_1_7;
+    /// doc.replace_builtin_font(BuiltinFont::Helvetica, &font);
+    ///
+    /// let ops = vec![
+    ///     Op::StartTextSection,
+    ///     Op::SetTextCursor { pos: Point { x: Mm(10.0).into(), y: Mm(280.0).into() } },
+    ///     Op::SetFont { font: PdfFontHandle::Builtin(BuiltinFont::Helvetica), size: Pt(12.0) },
+    ///     Op::ShowText { items: vec![TextItem::Text("Embedded".to_string())] },
+    ///     Op::EndTextSection,
+    /// ];
+    /// doc.pages.push(PdfPage::new(Mm(210.0), Mm(297.0), ops));
+    ///
+    /// let mut warnings = Vec::new();
+    /// let pdf = doc.save(&PdfSaveOptions::default(), &mut warnings);
+    /// assert!(pdf.starts_with(b"%PDF"));
+    /// assert!(!warnings.iter().any(|w| w.msg.contains("is not embedded")));
+    /// ```
+    pub fn replace_builtin_font(&mut self, font: BuiltinFont, replacement: &ParsedFont) -> FontId {
+        let id = FontId(font.get_pdf_id().to_string());
+        let pdf_font = crate::font::PdfFont::new(replacement.clone());
         self.resources.fonts.map.insert(id.clone(), pdf_font);
         id
     }

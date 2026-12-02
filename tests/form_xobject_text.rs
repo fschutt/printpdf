@@ -322,11 +322,11 @@ fn a_name_in_a_form_does_not_clash_with_the_same_name_on_the_page() {
 /// The same name for two embedded fonts, one on the page and one in the form: both are written.
 #[test]
 fn two_embedded_fonts_with_the_same_name_survive_a_save() {
-    let courier = include_bytes!("../examples/assets/fonts/Courier.ttf");
-    let helvetica = include_bytes!("../examples/assets/fonts/Helvetica.ttf");
+    // The same font file twice, as two fonts.
+    let roboto = include_bytes!("../examples/assets/fonts/RobotoMedium.ttf");
     let bytes = build(b"BT /F1 12 Tf 50 750 Td (Page Text) Tj ET /Fm1 Do", |doc| {
-        let page_font = truetype_font(doc, "ABCDEF+TestMono", courier);
-        let form_font = truetype_font(doc, "GHIJKL+TestSans", helvetica);
+        let page_font = truetype_font(doc, "ABCDEF+TestMono", roboto);
+        let form_font = truetype_font(doc, "GHIJKL+TestSans", roboto);
         let fm1 = form(
             doc,
             dictionary! {
@@ -713,7 +713,7 @@ fn the_matrix_of_a_form_made_in_code_scales_its_text() {
 /// part of the font that is written.
 #[test]
 fn a_form_made_in_code_uses_a_font_of_the_document() {
-    let bytes = include_bytes!("../examples/assets/fonts/Courier.ttf");
+    let bytes = include_bytes!("../examples/assets/fonts/RobotoMedium.ttf");
     let font = ParsedFont::from_bytes(bytes, 0, &mut Vec::new()).expect("a font");
     let mut doc = PdfDocument::new("font of the document");
     let font_id = doc.add_font(&font);
@@ -721,21 +721,21 @@ fn a_form_made_in_code_uses_a_font_of_the_document() {
         Op::StartTextSection,
         Op::SetFont { font: PdfFontHandle::External(font_id), size: Pt(14.0) },
         Op::SetTextCursor { pos: Point { x: Pt(10.0), y: Pt(10.0) } },
-        Op::ShowText { items: vec![TextItem::Text("Courier text".to_string())] },
+        Op::ShowText { items: vec![TextItem::Text("Roboto text".to_string())] },
         Op::EndTextSection,
     ];
     let form = doc.add_form(&FormXObject::new(Rect::from_wh(Pt(300.0), Pt(40.0)), ops));
     doc.pages.push(PdfPage::new(Mm(210.0), Mm(297.0), vec![place(&form, 50.0, 700.0)]));
 
-    assert_eq!(text(&doc), vec!["Courier text".to_string()]);
+    assert_eq!(text(&doc), vec!["Roboto text".to_string()]);
     let again = parse(&save(&doc)).0;
-    assert_eq!(text(&again), vec!["Courier text".to_string()]);
+    assert_eq!(text(&again), vec!["Roboto text".to_string()]);
 }
 
 /// A form with resources of its own carries its font, and the document has none.
 #[test]
 fn a_form_made_in_code_can_have_a_font_of_its_own() {
-    let bytes = include_bytes!("../examples/assets/fonts/Helvetica.ttf");
+    let bytes = include_bytes!("../examples/assets/fonts/RobotoMedium.ttf");
     let font = ParsedFont::from_bytes(bytes, 0, &mut Vec::new()).expect("a font");
     let mut resources = PdfResources::default();
     resources

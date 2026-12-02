@@ -187,7 +187,7 @@ fn write_tiling(
         local,
         ops,
         parent.depth.saturating_add(1),
-        parent.embed_builtin_fonts,
+        parent.must_embed_fonts,
         opts,
         warnings,
     );
