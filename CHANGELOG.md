@@ -3,7 +3,9 @@
 All notable changes to printpdf are documented in this file. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
+## 0.13.1 - 2026-12-03
+
+0.13.0 is yanked. It linked proprietary and GPL font files (#308, #309).
 
 ### Added
 
@@ -37,7 +39,7 @@ All notable changes to printpdf are documented in this file. The format follows
 - `examples/assets/fonts/OFL.txt` names Noto Sans JP, the font it covers. `Roboto-LICENSE.txt` holds the Apache License of Roboto.
 - The subset tag of an embedded font is six uppercase letters for every font id (ISO 32000-1, 9.6.4). Fonts of an HTML layout and replaced standard fonts had an invalid tag. PDF/A-1 files lacked their `/CIDSet`.
 
-## 0.13.0 - 2026-11-25
+## 0.13.0 - 2026-11-25 [YANKED]
 
 ### Added
 
