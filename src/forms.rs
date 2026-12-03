@@ -598,8 +598,8 @@ fn da_colour(da: &[u8]) -> String {
     "0 g".to_string()
 }
 
-/// Helvetica's advance widths for the printable ASCII range (AFM, per 1000
-/// units); a character outside it counts as 556.
+/// Helvetica's advance widths for the printable ASCII range (per 1000 units); a
+/// character outside it counts as 556.
 const HELVETICA_WIDTHS: [u16; 95] = [
     278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, // ' '..'/'
     556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556, // '0'..'?'

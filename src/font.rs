@@ -7,7 +7,7 @@
 //! - **Built-in fonts.** The 14 standard fonts (Times, Helvetica, Courier, Symbol, ZapfDingbats)
 //!   are expected to exist in every viewer, so nothing is embedded. They are written with
 //!   `/WinAnsiEncoding`, one byte per character, and cover Latin text only. printpdf has their
-//!   metrics, from Adobe's AFM files, but no font files. See [`BuiltinFont`].
+//!   metrics (measured from PDFium's Foxit fonts), but no font files. See [`BuiltinFont`].
 //! - **Embedded fonts.** The font file (TrueType or OpenType) is copied into the PDF as a font
 //!   program, so the page looks the same everywhere and can use any script. printpdf writes
 //!   them as Type0 composite fonts with `/Encoding /Identity-H`: the content stream does not
@@ -690,8 +690,8 @@ pub enum Font {
 
 /// The 14 standard PDF fonts. Every viewer has them, so they are never embedded.
 ///
-/// printpdf has the metrics of these fonts (the widths and the font-wide values of Adobe's Core 14
-/// AFM files, in `third_party/adobe-core14-afm`) to measure and lay out text, but no font files.
+/// printpdf has the metrics of these fonts (the widths and the font-wide values, measured from
+/// PDFium's Foxit fonts in `third_party/foxit-fonts`) to measure and lay out text, but no font files.
 /// The PDF names the font and the viewer draws the text with a font of its own.
 /// [`BuiltinFont::get_parsed_font`] gives a face with the metrics. PDF/A and PDF/X require
 /// embedded fonts: see [`PdfDocument::replace_builtin_font`](crate::PdfDocument::replace_builtin_font)
@@ -754,7 +754,7 @@ impl BuiltinFont {
     /// A face with the metrics of this font, to measure text and lay it out with.
     ///
     /// printpdf has no font file of the standard fonts: a PDF names them and the viewer draws
-    /// them with a font of its own. The face is built from Adobe's AFM metrics. It has the
+    /// them with a font of its own. The face is built from the metrics of the font. It has the
     /// advance width of every character the font encodes (the Windows-1252 characters for the
     /// Latin fonts) and no glyph outlines, so it cannot be embedded or drawn. Text measured with
     /// it is written with the standard font, as in [`PdfFontHandle::Builtin`](crate::PdfFontHandle).

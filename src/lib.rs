@@ -707,9 +707,9 @@ impl PdfDocument {
     ///
     /// With the feature `include_base_fonts`, printpdf embeds fonts of its own for the standard
     /// fonts that have no replacement: TrueType subsets of the Foxit fonts of PDFium
-    /// (BSD-3-Clause) with the widths of the standard fonts. Without it, ship the replacement
-    /// fonts with your program. A font with the widths of the standard font keeps the text as
-    /// wide as it was laid out. Fonts with open licenses and the same or nearly the same widths:
+    /// (BSD-3-Clause) with the widths that printpdf measures the standard fonts with. Without it,
+    /// ship the replacement fonts with your program. A font with the widths of the standard font
+    /// keeps the text as wide as it was laid out. Fonts with open licenses and the same or nearly the same widths:
     /// Liberation Sans, Serif and Mono (SIL OFL 1.1), TeX Gyre Heros, Termes and Cursor (GUST
     /// Font License), and Nimbus Sans, Nimbus Roman and Nimbus Mono PS of URW, which come with
     /// Ghostscript.

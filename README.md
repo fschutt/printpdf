@@ -311,6 +311,6 @@ Here are some resources I found while working on this library:
 
 ## License / Support
 
-Library is licensed MIT.
+Library is licensed MIT. The Foxit fonts of PDFium in `third_party/foxit-fonts` and the metrics of the 14 standard fonts that are measured from them are BSD-3-Clause.
 
 You can donate (one-time or recurrent) at https://github.com/sponsors/fschutt. Thanks!

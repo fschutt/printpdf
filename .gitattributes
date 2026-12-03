@@ -1,2 +1,0 @@
-# Adobe's Core 14 AFM files, kept byte for byte as Adobe distributed them (CRLF line ends).
-third_party/adobe-core14-afm/** -text -diff

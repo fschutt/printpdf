@@ -2,9 +2,10 @@
 //!
 //! A PDF only names a standard font (`/BaseFont /Helvetica`); the viewer draws the text with a
 //! font of its own. printpdf therefore has no font files for them. Measuring text and laying it out
-//! only needs the advance widths and a few values of the whole font, and those come from Adobe's
-//! Core 14 AFM files: they are in `third_party/adobe-core14-afm` with their license, and
-//! `scripts/gen_base14_metrics.py` turns them into the tables of `afm.rs`.
+//! only needs the advance widths and a few values of the whole font, and those are measured from the
+//! Foxit fonts of PDFium (BSD-3-Clause, in `third_party/foxit-fonts`): `scripts/gen_base14_fonts.py`
+//! writes them into the tables of `metrics.rs`, and the fonts of the feature `include_base_fonts`
+//! have the same widths.
 //!
 //! The code that measures text with a [`ParsedFont`](super::ParsedFont) (HTML layout and the text
 //! boxes) gets a *metrics face* of the font ([`metrics_face`]): a TrueType font built from these
@@ -16,29 +17,29 @@ use std::{collections::BTreeMap, sync::OnceLock};
 
 use crate::BuiltinFont;
 
-mod afm;
+mod metrics;
 
-/// The values of an AFM file that printpdf uses. Lengths are in thousandths of an em.
-pub(crate) struct Afm {
-    /// `FontName`, the PostScript name and the `/BaseFont` of the font.
+/// The values of a standard font that printpdf uses. Lengths are in thousandths of an em.
+pub(crate) struct Metrics {
+    /// The PostScript name and the `/BaseFont` of the font.
     pub font_name: &'static str,
-    /// `FullName`.
+    /// The full name of the font.
     pub full_name: &'static str,
-    /// `FamilyName`.
+    /// The family name.
     pub family_name: &'static str,
-    /// `Version`.
+    /// The version of the Foxit font that the metrics are measured from.
     pub version: &'static str,
-    /// `Notice`: the copyright and trademark notice.
+    /// The copyright notice.
     pub notice: &'static str,
-    /// `ItalicAngle`, in degrees counter-clockwise from the vertical.
+    /// The italic angle, in degrees counter-clockwise from the vertical.
     pub italic_angle: f32,
-    /// `IsFixedPitch`.
+    /// Whether all glyphs have the same advance width.
     pub is_fixed_pitch: bool,
-    /// `FontBBox`: x min, y min, x max, y max.
+    /// The bounding box of all glyphs: x min, y min, x max, y max.
     pub font_bbox: [i16; 4],
-    /// `UnderlinePosition`.
+    /// The position of the underline.
     pub underline_position: i16,
-    /// `UnderlineThickness`.
+    /// The thickness of the underline.
     pub underline_thickness: i16,
     /// The advance width of the glyph that each one-byte code selects, 0 where it selects none:
     /// `WinAnsiEncoding` codes for the Latin fonts, codes of the font's built-in encoding for
@@ -48,23 +49,23 @@ pub(crate) struct Afm {
 
 impl BuiltinFont {
     /// The metrics of this font.
-    pub(crate) fn afm(&self) -> &'static Afm {
+    pub(crate) fn metrics(&self) -> &'static Metrics {
         use BuiltinFont::*;
         match self {
-            TimesRoman => &afm::TIMES_ROMAN,
-            TimesBold => &afm::TIMES_BOLD,
-            TimesItalic => &afm::TIMES_ITALIC,
-            TimesBoldItalic => &afm::TIMES_BOLDITALIC,
-            Helvetica => &afm::HELVETICA,
-            HelveticaBold => &afm::HELVETICA_BOLD,
-            HelveticaOblique => &afm::HELVETICA_OBLIQUE,
-            HelveticaBoldOblique => &afm::HELVETICA_BOLDOBLIQUE,
-            Courier => &afm::COURIER,
-            CourierOblique => &afm::COURIER_OBLIQUE,
-            CourierBold => &afm::COURIER_BOLD,
-            CourierBoldOblique => &afm::COURIER_BOLDOBLIQUE,
-            Symbol => &afm::SYMBOL,
-            ZapfDingbats => &afm::ZAPFDINGBATS,
+            TimesRoman => &metrics::TIMES_ROMAN,
+            TimesBold => &metrics::TIMES_BOLD,
+            TimesItalic => &metrics::TIMES_ITALIC,
+            TimesBoldItalic => &metrics::TIMES_BOLDITALIC,
+            Helvetica => &metrics::HELVETICA,
+            HelveticaBold => &metrics::HELVETICA_BOLD,
+            HelveticaOblique => &metrics::HELVETICA_OBLIQUE,
+            HelveticaBoldOblique => &metrics::HELVETICA_BOLDOBLIQUE,
+            Courier => &metrics::COURIER,
+            CourierOblique => &metrics::COURIER_OBLIQUE,
+            CourierBold => &metrics::COURIER_BOLD,
+            CourierBoldOblique => &metrics::COURIER_BOLDOBLIQUE,
+            Symbol => &metrics::SYMBOL,
+            ZapfDingbats => &metrics::ZAPFDINGBATS,
         }
     }
 
@@ -72,7 +73,7 @@ impl BuiltinFont {
     /// em: a `WinAnsiEncoding` code for the Latin fonts, a code of the font's own encoding for
     /// `Symbol` and `ZapfDingbats`. `None` when the code selects no glyph.
     pub(crate) fn code_width(&self, code: u8) -> Option<u16> {
-        self.afm()
+        self.metrics()
             .widths
             .get(usize::from(code))
             .copied()
@@ -160,7 +161,7 @@ pub(crate) fn layout_font_handle(font_hash: u64) -> crate::ops::PdfFontHandle {
 ///
 /// It is a TrueType subset of the Foxit font of PDFium for this font (BSD-3-Clause, see
 /// `third_party/foxit-fonts`), made by `scripts/gen_base14_fonts.py`: a glyph for every one-byte
-/// code of the standard font, the advance widths of the AFM file and the `cmap` of the metrics
+/// code of the standard font, the advance widths of the metrics and the `cmap` of the metrics
 /// face, so the text is drawn where the layout put it.
 #[cfg(feature = "include_base_fonts")]
 pub(crate) fn bundled_font(font: BuiltinFont) -> Option<crate::ParsedFont> {
@@ -197,14 +198,14 @@ const TRUETYPE: [u8; 4] = [0, 1, 0, 0];
 const MIN_LINE_HEIGHT: i32 = 1150;
 
 fn build_metrics_face(font: BuiltinFont) -> Vec<u8> {
-    let afm = font.afm();
+    let metrics = font.metrics();
     let bold = font.get_font_weight() == "bold";
     let italic = font.get_font_style() == "italic";
 
     // Glyph `n` is the glyph of code `n`. Glyph 0 (`.notdef`) stands for a character the font
     // lacks, which printpdf writes as `?`, so it is as wide as the question mark.
-    let mut advances = afm.widths;
-    if let (Some(notdef), Some(question)) = (advances.first_mut(), afm.widths.get(usize::from(b'?'))) {
+    let mut advances = metrics.widths;
+    if let (Some(notdef), Some(question)) = (advances.first_mut(), metrics.widths.get(usize::from(b'?'))) {
         *notdef = *question;
     }
     let num_glyphs = advances.len() as u16;
@@ -225,7 +226,7 @@ fn build_metrics_face(font: BuiltinFont) -> Vec<u8> {
     cmap_table.extend_from_slice(&12u32.to_be_bytes()); // offset of the subtable
     cmap_table.extend_from_slice(&super::cmap_format4(&cmap));
 
-    let [x_min, y_min, x_max, y_max] = afm.font_bbox;
+    let [x_min, y_min, x_max, y_max] = metrics.font_bbox;
     let mut mac_style = 0u16;
     if bold {
         mac_style |= 1;
@@ -253,14 +254,14 @@ fn build_metrics_face(font: BuiltinFont) -> Vec<u8> {
 
     // The line height comes from the regular face of the family, at least `MIN_LINE_HEIGHT`; the
     // ascender and descender are the top and bottom of its bounding box.
-    let [_, family_y_min, _, family_y_max] = font.regular_of_family().afm().font_bbox;
+    let [_, family_y_min, _, family_y_max] = font.regular_of_family().metrics().font_bbox;
     let extent = i32::from(family_y_max) - i32::from(family_y_min);
     let line_gap = i16::try_from((MIN_LINE_HEIGHT - extent).max(0)).unwrap_or(0);
-    let (caret_rise, caret_run) = if afm.italic_angle == 0.0 {
+    let (caret_rise, caret_run) = if metrics.italic_angle == 0.0 {
         (1i16, 0i16)
     } else {
         // A negative angle leans to the right, where the caret runs in positive x.
-        let run = (-f64::from(afm.italic_angle).to_radians().tan() * 1000.0).round();
+        let run = (-f64::from(metrics.italic_angle).to_radians().tan() * 1000.0).round();
         (1000, run as i16)
     };
     let mut hhea = Vec::with_capacity(36);
@@ -307,33 +308,34 @@ fn build_metrics_face(font: BuiltinFont) -> Vec<u8> {
         (false, true) => "Italic",
         (true, true) => "Bold Italic",
     };
-    let family = format!("PDF {}", afm.family_name);
-    let full_name = format!("PDF {}", afm.full_name);
-    let unique = format!("printpdf: metrics of {}", afm.font_name);
-    let version = format!("Version {}", afm.version);
+    let family = format!("PDF {}", metrics.family_name);
+    let full_name = format!("PDF {}", metrics.full_name);
+    let unique = format!("printpdf: metrics of {}", metrics.font_name);
+    let version = format!("Version {}", metrics.version);
     let description = format!(
-        "The metrics of the standard PDF font {} from Adobe's AFM file, without glyph outlines. \
-         printpdf measures text with this face and writes it with the standard font.",
-        afm.font_name
+        "The metrics of the standard PDF font {}, measured from a Foxit font of PDFium, without \
+         glyph outlines. printpdf measures text with this face and writes it with the standard \
+         font.",
+        metrics.font_name
     );
     let name = name_table(&[
-        (0, afm.notice),
+        (0, metrics.notice),
         (1, &family),
         (2, subfamily),
         (3, &unique),
         (4, &full_name),
         (5, &version),
-        (6, afm.font_name),
+        (6, metrics.font_name),
         (10, &description),
     ]);
 
     let mut post = Vec::with_capacity(32);
     post.extend_from_slice(&0x0003_0000u32.to_be_bytes()); // version 3: no glyph names
-    let italic_angle = (f64::from(afm.italic_angle) * 65536.0).round() as i32;
+    let italic_angle = (f64::from(metrics.italic_angle) * 65536.0).round() as i32;
     post.extend_from_slice(&italic_angle.to_be_bytes());
-    post.extend_from_slice(&afm.underline_position.to_be_bytes());
-    post.extend_from_slice(&afm.underline_thickness.to_be_bytes());
-    post.extend_from_slice(&u32::from(afm.is_fixed_pitch).to_be_bytes());
+    post.extend_from_slice(&metrics.underline_position.to_be_bytes());
+    post.extend_from_slice(&metrics.underline_thickness.to_be_bytes());
+    post.extend_from_slice(&u32::from(metrics.is_fixed_pitch).to_be_bytes());
     post.extend_from_slice(&[0u8; 16]); // memory usage of Type 42 and Type 1 downloads
 
     super::build_sfnt(
@@ -378,74 +380,86 @@ fn name_table(records: &[(u16, &str)]) -> Vec<u8> {
 mod tests {
     use crate::{BuiltinFont, ParsedFont};
 
-    /// The advance width of each glyph of an AFM file, by glyph name, and the code it has in the
-    /// font's built-in encoding (-1 for none).
-    fn read_afm(font: BuiltinFont) -> Vec<(i32, u16, String)> {
-        let path = format!(
-            "{}/third_party/adobe-core14-afm/{}.afm",
-            env!("CARGO_MANIFEST_DIR"),
-            font.get_id()
-        );
-        let text = std::fs::read_to_string(&path).unwrap();
-        let mut glyphs = Vec::new();
-        let mut in_metrics = false;
-        for line in text.lines().map(str::trim) {
-            if line.starts_with("StartCharMetrics") {
-                in_metrics = true;
-            } else if line.starts_with("EndCharMetrics") {
-                break;
-            } else if in_metrics {
-                let mut code = None;
-                let mut width = None;
-                let mut name = None;
-                for field in line.split(';').map(str::trim) {
-                    let mut parts = field.splitn(2, ' ');
-                    match (parts.next(), parts.next()) {
-                        (Some("C"), Some(v)) => code = v.trim().parse::<i32>().ok(),
-                        (Some("WX"), Some(v)) => width = v.trim().parse::<u16>().ok(),
-                        (Some("N"), Some(v)) => name = Some(v.trim().to_string()),
-                        _ => {}
-                    }
-                }
-                glyphs.push((code.unwrap(), width.unwrap(), name.unwrap()));
-            }
-        }
-        glyphs
+    /// The font that `include_base_fonts` embeds for each standard font, a file in
+    /// `third_party/foxit-fonts`.
+    const FOXIT_FILES: [(BuiltinFont, &str); 14] = [
+        (BuiltinFont::TimesRoman, "FoxitSerif"),
+        (BuiltinFont::TimesBold, "FoxitSerifBold"),
+        (BuiltinFont::TimesItalic, "FoxitSerifItalic"),
+        (BuiltinFont::TimesBoldItalic, "FoxitSerifBoldItalic"),
+        (BuiltinFont::Helvetica, "FoxitSans"),
+        (BuiltinFont::HelveticaBold, "FoxitSansBold"),
+        (BuiltinFont::HelveticaOblique, "FoxitSansItalic"),
+        (BuiltinFont::HelveticaBoldOblique, "FoxitSansBoldItalic"),
+        (BuiltinFont::Courier, "FoxitFixed"),
+        (BuiltinFont::CourierOblique, "FoxitFixedItalic"),
+        (BuiltinFont::CourierBold, "FoxitFixedBold"),
+        (BuiltinFont::CourierBoldOblique, "FoxitFixedBoldItalic"),
+        (BuiltinFont::Symbol, "FoxitSymbol"),
+        (BuiltinFont::ZapfDingbats, "FoxitDingbats"),
+    ];
+
+    fn foxit_font(file: &str) -> Vec<u8> {
+        let path = format!("{}/third_party/foxit-fonts/{file}.ttf", env!("CARGO_MANIFEST_DIR"));
+        std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
     }
 
+    /// The advance width of every glyph of a TrueType font, in font units.
+    fn advances(font: &[u8]) -> Vec<u16> {
+        let maxp = find(font, b"maxp");
+        let num_glyphs = usize::from(u16::from_be_bytes([maxp[4], maxp[5]]));
+        let hhea = find(font, b"hhea");
+        let long_metrics = usize::from(u16::from_be_bytes([hhea[34], hhea[35]]));
+        let hmtx = find(font, b"hmtx");
+        (0..num_glyphs)
+            .map(|gid| {
+                // The glyphs after the last long metric have the advance of the last one.
+                let i = gid.min(long_metrics - 1);
+                u16::from_be_bytes([hmtx[4 * i], hmtx[4 * i + 1]])
+            })
+            .collect()
+    }
+
+    /// The tables are generated from the Foxit fonts with the fonts in `third_party/foxit-fonts`,
+    /// so the files have the widths and the font-wide values of the tables.
     #[test]
-    fn widths_match_the_afm_files() {
-        for font in BuiltinFont::all_ids() {
-            let glyphs = read_afm(font);
-            let mut expected = [0u16; 256];
-            if matches!(font, BuiltinFont::Symbol | BuiltinFont::ZapfDingbats) {
-                for (code, width, _) in &glyphs {
-                    if let Ok(code) = usize::try_from(*code) {
-                        expected[code] = *width;
-                    }
-                }
-            } else {
-                // The glyph of each WinAnsi code, found by the character its name stands for.
-                for (_, width, name) in &glyphs {
-                    let Some(text) = crate::encoding::glyph_name_to_string(name) else {
-                        continue;
-                    };
-                    let mut chars = text.chars();
-                    let (Some(c), None) = (chars.next(), chars.next()) else {
-                        continue;
-                    };
-                    for code in 0..=255u8 {
-                        if super::win_ansi_char(code) == Some(c) {
-                            expected[usize::from(code)] = *width;
-                        }
-                    }
-                }
-                // WinAnsiEncoding draws the glyphs `space` and `hyphen` for 0xA0 and 0xAD.
-                expected[0xA0] = expected[usize::from(b' ')];
-                expected[0xAD] = expected[usize::from(b'-')];
+    fn the_tables_match_the_foxit_fonts() {
+        for (font, file) in FOXIT_FILES {
+            let metrics = font.metrics();
+            assert_eq!(metrics.font_name, font.get_id());
+            let bytes = foxit_font(file);
+            let head = find(&bytes, b"head");
+            assert_eq!(u16::from_be_bytes([head[18], head[19]]), 1000, "{font:?}: units per em");
+
+            // The glyphs of a file are `.notdef` and then the glyph of each code, in code order.
+            // WinAnsiEncoding draws the glyphs `space` and `hyphen` for 0xA0 and 0xAD, which the
+            // glyphs of 0x20 and 0x2D already are.
+            let latin = !matches!(font, BuiltinFont::Symbol | BuiltinFont::ZapfDingbats);
+            if latin {
+                assert_eq!(font.code_width(0xA0), font.code_width(b' '), "{font:?}");
+                assert_eq!(font.code_width(0xAD), font.code_width(b'-'), "{font:?}");
             }
-            assert_eq!(font.afm().widths, expected, "{font:?}");
-            assert_eq!(font.afm().font_name, font.get_id());
+            let expected: Vec<u16> = (0..=255u8)
+                .filter(|code| !(latin && (*code == 0xA0 || *code == 0xAD)))
+                .filter_map(|code| font.code_width(code))
+                .collect();
+            let actual = advances(&bytes);
+            assert_eq!(actual.get(1..), Some(expected.as_slice()), "{font:?}: advance widths");
+
+            // The font-wide values.
+            let post = find(&bytes, b"post");
+            let angle = i32::from_be_bytes([post[4], post[5], post[6], post[7]]);
+            let want = (f64::from(metrics.italic_angle) * 65536.0).round() as i32;
+            assert!((angle - want).abs() <= 1, "{font:?}: italic angle {angle} {want}");
+            let underline = |at: usize| i16::from_be_bytes([post[at], post[at + 1]]);
+            assert_eq!(underline(8), metrics.underline_position, "{font:?}");
+            assert_eq!(underline(10), metrics.underline_thickness, "{font:?}");
+            let fixed = u32::from_be_bytes([post[12], post[13], post[14], post[15]]);
+            assert_eq!(fixed != 0, metrics.is_fixed_pitch, "{font:?}");
+
+            // The line height of the file is that of the metrics face of the font.
+            let face = super::metrics_face(font);
+            assert_eq!(find(&bytes, b"hhea")[4..10], find(face, b"hhea")[4..10], "{font:?}: line height");
         }
     }
 
@@ -466,7 +480,7 @@ mod tests {
     }
 
     #[test]
-    fn metrics_faces_measure_like_the_afm_files() {
+    fn metrics_faces_measure_like_the_tables() {
         for font in BuiltinFont::all_ids() {
             let parsed = ParsedFont::from_bytes(super::metrics_face(font), 0, &mut Vec::new())
                 .unwrap_or_else(|| panic!("{font:?}: the metrics face does not parse"));
