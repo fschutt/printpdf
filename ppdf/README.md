@@ -6,8 +6,8 @@ It converts a PDF to a JSON document model and back, so a PDF can be edited with
 images. It also renders HTML to PDF.
 
 ```sh
-# from GitHub
-cargo install --git https://github.com/fschutt/printpdf ppdf
+# from crates.io
+cargo install ppdf
 # from a clone of the repository
 cargo install --path ppdf
 ```

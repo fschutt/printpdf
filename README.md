@@ -288,7 +288,7 @@ and back, so a PDF can be edited with `jq`, and it extracts text, text boxes, SV
 pages, fonts and images. It also renders HTML to PDF.
 
 ```sh
-cargo install --git https://github.com/fschutt/printpdf ppdf
+cargo install ppdf
 ppdf json in.pdf | jq '.pages |= [.[1], .[0]] + .[2:]' | ppdf pdf - -o swapped.pdf
 ppdf text in.pdf
 ```
