@@ -687,7 +687,7 @@ struct PendingGlyphRun {
 enum RunFont<'a> {
     /// An embedded font: two-byte codes, advanced by the `/W` widths.
     Embedded(&'a RuntimeFontInfo),
-    /// A standard font: one-byte codes, advanced by the widths of its AFM file.
+    /// A standard font: one-byte codes, advanced by the widths of its metrics.
     Standard(BuiltinFont),
 }
 
@@ -854,8 +854,8 @@ pub(crate) fn translate_operations(
                             TextItem::GlyphIds(glyphs) => {
                                 for cp in glyphs {
                                     // The code of the glyph and its width in 1/1000 em: the `/W`
-                                    // width of an embedded font, the AFM width of a standard
-                                    // font, which is what the viewer advances by.
+                                    // width of an embedded font, the metrics width of a
+                                    // standard font, which is what the viewer advances by.
                                     let (code, width) = match run_font {
                                         RunFont::Embedded(fi) => {
                                             let gid = glyph_in_font(cp.gid, current_builtin, fi);

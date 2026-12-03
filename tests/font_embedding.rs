@@ -612,7 +612,7 @@ fn font_descriptor_metrics_are_normalised_to_1000_em() {
 /// `/ItalicAngle` and `/Flags` when they have to substitute the font.
 ///
 /// The face is the metrics face of Times-Italic: it has no outlines, but the caret slope of the
-/// italic angle of the AFM file (-15.5 degrees).
+/// italic angle of the metrics (-15.4 degrees).
 #[test]
 fn italic_font_descriptor_reports_the_slant() {
     let times_italic = BuiltinFont::TimesItalic.get_parsed_font().expect("metrics face");

@@ -7,9 +7,9 @@ authors = [
 ]
 repository = "https://github.com/fschutt/printpdf"
 homepage = "https://github.com/fschutt/printpdf"
-# APAFML: the metrics of the 14 standard fonts, from Adobe's AFM files (third_party/adobe-core14-afm).
-# BSD-3-Clause: the fonts of the feature `include_base_fonts` (third_party/foxit-fonts).
-license = "MIT AND APAFML AND BSD-3-Clause"
+# BSD-3-Clause: the Foxit fonts of PDFium (third_party/foxit-fonts). The metrics of the 14 standard
+# fonts are measured from them, and the feature `include_base_fonts` embeds subsets of them.
+license = "MIT AND BSD-3-Clause"
 readme = "README.md"
 description = "Rust library for reading and writing PDF files"
 keywords = ["pdf", "gui", "graphics", "wkhtmltopdf"]
@@ -194,7 +194,7 @@ html_multithreaded = [
 svg = ["html", "dep:svg2pdf", "azul-layout/svg", "azul-layout/cpurender"]
 # Fonts for the 14 standard fonts, embedded where the conformance needs every font embedded
 # (PDF/A, PDF/X): TrueType subsets of PDFium's Foxit fonts (BSD-3-Clause, third_party/foxit-fonts),
-# 435 KB in the binary. Without it the standard fonts are not embedded there.
+# 433 KB in the binary. Without it the standard fonts are not embedded there.
 include_base_fonts = []
 # Image decoding support
 images = ["dep:image"]
