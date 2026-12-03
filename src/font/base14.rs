@@ -1,17 +1,16 @@
 //! The metrics of the 14 standard fonts.
 //!
-//! A PDF only names a standard font (`/BaseFont /Helvetica`); the viewer draws the text with a
-//! font of its own. printpdf therefore has no font files for them. Measuring text and laying it out
-//! only needs the advance widths and a few values of the whole font, and those are measured from the
-//! Foxit fonts of PDFium (BSD-3-Clause, in `third_party/foxit-fonts`): `scripts/gen_base14_fonts.py`
-//! writes them into the tables of `metrics.rs`, and the fonts of the feature `include_base_fonts`
-//! have the same widths.
+//! Measuring and laying out text needs the advance widths and a few values of the whole font.
+//! `scripts/gen_base14_fonts.py` writes them into the tables of `metrics.rs`.
+//! See [`BuiltinFont`] for where they come from.
 //!
-//! The code that measures text with a [`ParsedFont`](super::ParsedFont) (HTML layout and the text
-//! boxes) gets a *metrics face* of the font ([`metrics_face`]): a TrueType font built from these
-//! numbers, with 256 glyphs and no outlines, where glyph id `n` is the glyph that the one-byte code
-//! `n` selects. It is never written into a PDF; text measured with it is written with the standard
-//! font.
+//! The HTML layout and the text boxes measure text with a [`ParsedFont`](super::ParsedFont).
+//! For a standard font they get a *metrics face* ([`metrics_face`]).
+//!
+//! - It is a TrueType font built from the numbers of the tables.
+//! - It has 256 glyphs and no outlines. Glyph id `n` is the glyph that the one-byte code `n`
+//!   selects.
+//! - printpdf never writes it into a PDF. Text measured with it is written with the standard font.
 
 use std::{collections::BTreeMap, sync::OnceLock};
 
@@ -41,9 +40,9 @@ pub(crate) struct Metrics {
     pub underline_position: i16,
     /// The thickness of the underline.
     pub underline_thickness: i16,
-    /// The advance width of the glyph that each one-byte code selects, 0 where it selects none:
-    /// `WinAnsiEncoding` codes for the Latin fonts, codes of the font's built-in encoding for
-    /// `Symbol` and `ZapfDingbats`.
+    /// The advance width of the glyph that each one-byte code selects. It is 0 where a code
+    /// selects none. The Latin fonts use `WinAnsiEncoding` codes. `Symbol` and `ZapfDingbats` use
+    /// the codes of their built-in encoding.
     pub widths: [u16; 256],
 }
 
@@ -70,8 +69,8 @@ impl BuiltinFont {
     }
 
     /// The advance width of the glyph that the one-byte code `code` selects, in thousandths of an
-    /// em: a `WinAnsiEncoding` code for the Latin fonts, a code of the font's own encoding for
-    /// `Symbol` and `ZapfDingbats`. `None` when the code selects no glyph.
+    /// em. The Latin fonts use `WinAnsiEncoding` codes. `Symbol` and `ZapfDingbats` use the codes
+    /// of their own encoding. `None` when the code selects no glyph.
     pub(crate) fn code_width(&self, code: u8) -> Option<u16> {
         self.metrics()
             .widths
@@ -80,8 +79,8 @@ impl BuiltinFont {
             .filter(|w| *w != 0)
     }
 
-    /// The one-byte code that shows glyph `gid` of the metrics face: the glyph id itself, or `?`
-    /// for a glyph id that is not a code of the font (glyph 0 stands for a missing character).
+    /// The one-byte code that shows glyph `gid` of the metrics face. It is the glyph id itself.
+    /// A glyph id that is not a code of the font gives `?`. Glyph 0 stands for a missing character.
     pub(crate) fn code_of_glyph(&self, gid: u16) -> u8 {
         u8::try_from(gid)
             .ok()
@@ -89,14 +88,14 @@ impl BuiltinFont {
             .unwrap_or(b'?')
     }
 
-    /// The character that the one-byte code of glyph `gid` stands for in `WinAnsiEncoding`, the
-    /// encoding that printpdf writes the standard fonts with.
+    /// The character that the one-byte code of glyph `gid` stands for in `WinAnsiEncoding`.
+    /// printpdf writes the standard fonts with this encoding.
     pub(crate) fn char_of_glyph(&self, gid: u16) -> char {
         win_ansi_char(self.code_of_glyph(gid)).unwrap_or('?')
     }
 
-    /// The regular face of the family: its bounding box sets the line height of all four faces,
-    /// so bold or italic words do not change the line spacing.
+    /// The regular face of the family. Its bounding box sets the line height of all four faces.
+    /// Bold or italic words then do not change the line spacing.
     fn regular_of_family(&self) -> BuiltinFont {
         use BuiltinFont::*;
         match self {
@@ -109,8 +108,9 @@ impl BuiltinFont {
     }
 }
 
-/// The character of a `WinAnsiEncoding` code (ISO 32000-1, Annex D.2), the encoding that printpdf
-/// writes the standard fonts with. `None` for the codes that the encoding leaves undefined.
+/// The character of a `WinAnsiEncoding` code (ISO 32000-1, Annex D.2).
+/// printpdf writes the standard fonts with this encoding. `None` for the codes that it leaves
+/// undefined.
 pub(crate) fn win_ansi_char(code: u8) -> Option<char> {
     let c = crate::text::win_ansi_char(code);
     (c != '\u{FFFD}' && !c.is_control()).then_some(c)
@@ -126,8 +126,8 @@ pub(crate) fn metrics_face(font: BuiltinFont) -> &'static [u8] {
     }
 }
 
-/// The standard font whose metrics face has the font hash `hash`, as azul-layout computes it for
-/// the faces it lays text out with.
+/// The standard font whose metrics face has the font hash `hash`.
+/// azul-layout computes the hash for the faces it lays text out with.
 #[cfg(feature = "text_layout")]
 pub(crate) fn builtin_for_font_hash(hash: u64) -> Option<BuiltinFont> {
     static HASHES: OnceLock<Vec<(u64, BuiltinFont)>> = OnceLock::new();
@@ -143,11 +143,13 @@ pub(crate) fn builtin_for_font_hash(hash: u64) -> Option<BuiltinFont> {
         .map(|(_, font)| *font)
 }
 
-/// The font that a glyph run of a layout, in the face with the hash `font_hash`, is written with.
+/// The font that a glyph run of a layout is written with. The run uses the face with the hash
+/// `font_hash`.
 ///
-/// The metrics faces have no glyphs: their text is written with the standard font, which the
-/// viewer supplies, and their glyph ids are its one-byte codes. Any other face is the embedded
-/// font `F<hash>`, the id that the HTML renderer gives the fonts of a layout.
+/// - A metrics face has no glyphs. Its text is written with the standard font, which the viewer
+///   supplies. Its glyph ids are the one-byte codes of that font.
+/// - Any other face is the embedded font `F<hash>`. The HTML renderer gives this id to the fonts
+///   of a layout.
 #[cfg(feature = "text_layout")]
 pub(crate) fn layout_font_handle(font_hash: u64) -> crate::ops::PdfFontHandle {
     match builtin_for_font_hash(font_hash) {
@@ -156,13 +158,16 @@ pub(crate) fn layout_font_handle(font_hash: u64) -> crate::ops::PdfFontHandle {
     }
 }
 
-/// The font that printpdf embeds in place of `font` where every font must be embedded (PDF/A,
-/// PDF/X) and the document has no replacement for it.
+/// The font that printpdf embeds in place of `font`. It is used where every font must be embedded
+/// (PDF/A, PDF/X) and the document has no replacement for it.
 ///
-/// It is a TrueType subset of the Foxit font of PDFium for this font (BSD-3-Clause, see
-/// `third_party/foxit-fonts`), made by `scripts/gen_base14_fonts.py`: a glyph for every one-byte
-/// code of the standard font, the advance widths of the metrics and the `cmap` of the metrics
-/// face, so the text is drawn where the layout put it.
+/// It is a TrueType subset of the Foxit font for this font (see [`BuiltinFont`]).
+/// `scripts/gen_base14_fonts.py` makes it.
+///
+/// - It has a glyph for every one-byte code of the standard font.
+/// - It has the advance widths of the metrics and the `cmap` of the metrics face.
+///
+/// The text is then drawn where the layout put it.
 #[cfg(feature = "include_base_fonts")]
 pub(crate) fn bundled_font(font: BuiltinFont) -> Option<crate::ParsedFont> {
     crate::ParsedFont::from_bytes(bundled_font_bytes(font), 0, &mut Vec::new())
@@ -193,8 +198,8 @@ fn bundled_font_bytes(font: BuiltinFont) -> &'static [u8] {
 const TRUETYPE: [u8; 4] = [0, 1, 0, 0];
 
 /// The smallest height of a line (`line-height: normal`) of a metrics face, in thousandths of an
-/// em. It is about what browsers give Arial, Times New Roman and Courier New, the fonts that they
-/// draw for these names.
+/// em. Browsers give Arial, Times New Roman and Courier New about this height. They draw these
+/// fonts for the standard names.
 const MIN_LINE_HEIGHT: i32 = 1150;
 
 fn build_metrics_face(font: BuiltinFont) -> Vec<u8> {
@@ -202,8 +207,8 @@ fn build_metrics_face(font: BuiltinFont) -> Vec<u8> {
     let bold = font.get_font_weight() == "bold";
     let italic = font.get_font_style() == "italic";
 
-    // Glyph `n` is the glyph of code `n`. Glyph 0 (`.notdef`) stands for a character the font
-    // lacks, which printpdf writes as `?`, so it is as wide as the question mark.
+    // Glyph `n` is the glyph of code `n`. Glyph 0 (`.notdef`) stands for a character that the
+    // font lacks. printpdf writes that character as `?`, so glyph 0 is as wide as the question mark.
     let mut advances = metrics.widths;
     if let (Some(notdef), Some(question)) = (advances.first_mut(), metrics.widths.get(usize::from(b'?'))) {
         *notdef = *question;
@@ -252,8 +257,8 @@ fn build_metrics_face(font: BuiltinFont) -> Vec<u8> {
     head.extend_from_slice(&0i16.to_be_bytes()); // indexToLocFormat: short offsets
     head.extend_from_slice(&0i16.to_be_bytes()); // glyphDataFormat
 
-    // The line height comes from the regular face of the family, at least `MIN_LINE_HEIGHT`; the
-    // ascender and descender are the top and bottom of its bounding box.
+    // The line height comes from the regular face of the family. It is at least `MIN_LINE_HEIGHT`.
+    // The ascender and descender are the top and bottom of its bounding box.
     let [_, family_y_min, _, family_y_max] = font.regular_of_family().metrics().font_bbox;
     let extent = i32::from(family_y_max) - i32::from(family_y_min);
     let line_gap = i16::try_from((MIN_LINE_HEIGHT - extent).max(0)).unwrap_or(0);
@@ -299,9 +304,8 @@ fn build_metrics_face(font: BuiltinFont) -> Vec<u8> {
         maxp.extend_from_slice(&value.to_be_bytes());
     }
 
-    // The family name gets the prefix `PDF `: azul-layout gives faces whose family is exactly
-    // `Times`, `Helvetica` or `Courier` a taller ascent on macOS (as browsers do there), which
-    // would make the layout depend on the operating system.
+    // The family name gets the prefix `PDF `. So azul-layout does not apply its macOS ascent to
+    // the families `Times`, `Helvetica` and `Courier`.
     let subfamily = match (bold, italic) {
         (false, false) => "Regular",
         (true, false) => "Bold",
@@ -380,8 +384,8 @@ fn name_table(records: &[(u16, &str)]) -> Vec<u8> {
 mod tests {
     use crate::{BuiltinFont, ParsedFont};
 
-    /// The font that `include_base_fonts` embeds for each standard font, a file in
-    /// `third_party/foxit-fonts`.
+    /// The file in `third_party/foxit-fonts` that `include_base_fonts` embeds for each standard
+    /// font.
     const FOXIT_FILES: [(BuiltinFont, &str); 14] = [
         (BuiltinFont::TimesRoman, "FoxitSerif"),
         (BuiltinFont::TimesBold, "FoxitSerifBold"),
@@ -420,8 +424,8 @@ mod tests {
             .collect()
     }
 
-    /// The tables are generated from the Foxit fonts with the fonts in `third_party/foxit-fonts`,
-    /// so the files have the widths and the font-wide values of the tables.
+    /// The generator writes the tables and the fonts in `third_party/foxit-fonts` together.
+    /// The files must have the widths and the font-wide values of the tables.
     #[test]
     fn the_tables_match_the_foxit_fonts() {
         for (font, file) in FOXIT_FILES {
@@ -432,8 +436,8 @@ mod tests {
             assert_eq!(u16::from_be_bytes([head[18], head[19]]), 1000, "{font:?}: units per em");
 
             // The glyphs of a file are `.notdef` and then the glyph of each code, in code order.
-            // WinAnsiEncoding draws the glyphs `space` and `hyphen` for 0xA0 and 0xAD, which the
-            // glyphs of 0x20 and 0x2D already are.
+            // WinAnsiEncoding draws `space` and `hyphen` for 0xA0 and 0xAD. The glyphs of 0x20
+            // and 0x2D are those already.
             let latin = !matches!(font, BuiltinFont::Symbol | BuiltinFont::ZapfDingbats);
             if latin {
                 assert_eq!(font.code_width(0xA0), font.code_width(b' '), "{font:?}");

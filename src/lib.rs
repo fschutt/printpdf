@@ -696,33 +696,35 @@ impl PdfDocument {
         id
     }
 
-    /// Writes the text that is set in the standard font `font` with `replacement`, which is
-    /// embedded like a font added with [`PdfDocument::add_font`].
+    /// Writes the text that is set in the standard font `font` with `replacement`. The
+    /// replacement is embedded like a font added with [`PdfDocument::add_font`].
     ///
-    /// printpdf has the metrics of the 14 standard fonts, but no font program: a PDF names them
-    /// and the viewer draws them with a font of its own. PDF/A and PDF/X require every font to be
-    /// embedded, so a document that uses a standard font conforms only with a replacement, from
-    /// this function or from the feature `include_base_fonts` (saving warns about every standard
-    /// font without one).
+    /// PDF/A and PDF/X require every font to be embedded. A document that uses a standard font
+    /// conforms only with a replacement. See [`BuiltinFont`] for the metrics.
     ///
-    /// With the feature `include_base_fonts`, printpdf embeds fonts of its own for the standard
-    /// fonts that have no replacement: TrueType subsets of the Foxit fonts of PDFium
-    /// (BSD-3-Clause) with the widths that printpdf measures the standard fonts with. Without it,
-    /// ship the replacement fonts with your program. A font with the widths of the standard font
-    /// keeps the text as wide as it was laid out. Fonts with open licenses and the same or nearly the same widths:
-    /// Liberation Sans, Serif and Mono (SIL OFL 1.1), TeX Gyre Heros, Termes and Cursor (GUST
-    /// Font License), and Nimbus Sans, Nimbus Roman and Nimbus Mono PS of URW, which come with
-    /// Ghostscript.
+    /// - Set the replacement with this function.
+    /// - Or turn on the feature `include_base_fonts`, which embeds the Foxit fonts.
+    /// - Saving warns about every standard font without a replacement.
+    ///
+    /// Without the feature, ship the replacement fonts with your program. A font with the widths
+    /// of the standard font keeps the text as wide as it was laid out. These fonts have open
+    /// licenses and the same or nearly the same widths:
+    ///
+    /// - Liberation Sans, Serif and Mono (SIL OFL 1.1)
+    /// - TeX Gyre Heros, Termes and Cursor (GUST Font License)
+    /// - Nimbus Sans, Nimbus Roman and Nimbus Mono PS of URW, which come with Ghostscript
     ///
     /// The ops keep selecting the standard font with [`PdfFontHandle::Builtin`]. Their text is
-    /// looked up in `replacement` by its characters. Glyph ids of text set in a standard font are
-    /// the one-byte codes of its metrics face ([`BuiltinFont::get_parsed_font`]), and are looked
-    /// up by the character of the code. For `Symbol` and `ZapfDingbats` that character is the
-    /// one of the code in `WinAnsiEncoding` (`a` for the code of alpha in `Symbol`). The fonts of
-    /// `include_base_fonts` map these characters to the symbols; other symbol fonts do not.
+    /// looked up in `replacement` by its characters.
+    ///
+    /// Glyph ids of text set in a standard font are the one-byte codes of its metrics face
+    /// ([`BuiltinFont::get_parsed_font`]). They are looked up by the character of the code. For
+    /// `Symbol` and `ZapfDingbats` that is the character of the code in `WinAnsiEncoding` (`a` for
+    /// the code of alpha in `Symbol`). The fonts of `include_base_fonts` map these characters to
+    /// the symbols. Other symbol fonts do not.
     ///
     /// The replacement gets the resource name of the standard font (`F5` for Helvetica) as its
-    /// [`FontId`], which is returned. A font of the document that already has that id is
+    /// [`FontId`]. The function returns it. A font of the document that already has that id is
     /// replaced.
     ///
     /// # Examples
@@ -1418,6 +1420,10 @@ pub struct PdfDocumentInfo {
     pub subject: String,
     /// Identifier of the document (for example an ISBN or an internal id).
     pub identifier: String,
+    /// The CMYK output intent of a PDF/X file and of a PDF/A file that uses only CMYK.
+    /// The default is `None`. See [`OutputIntent`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_intent: Option<OutputIntent>,
 }
 
 impl Default for PdfDocumentInfo {
@@ -1436,6 +1442,7 @@ impl Default for PdfDocumentInfo {
             keywords: Vec::new(),
             subject: String::new(),
             identifier: String::new(),
+            output_intent: None,
         }
     }
 }

@@ -1,14 +1,13 @@
 [package]
 name = "printpdf"
-version = "0.13.0"
+version = "0.13.1"
 authors = [
   "Felix Schütt <felix.schuett@maps4print.com>",
   "Julien Schminke <julien.schminke@web.de",
 ]
 repository = "https://github.com/fschutt/printpdf"
 homepage = "https://github.com/fschutt/printpdf"
-# BSD-3-Clause: the Foxit fonts of PDFium (third_party/foxit-fonts). The metrics of the 14 standard
-# fonts are measured from them, and the feature `include_base_fonts` embeds subsets of them.
+# BSD-3-Clause: the Foxit fonts of PDFium (third_party/foxit-fonts) and the metrics measured from them.
 license = "MIT AND BSD-3-Clause"
 readme = "README.md"
 description = "Rust library for reading and writing PDF files"
@@ -76,16 +75,15 @@ flate2 = "1.0.35"                                       # Flate streams of image
 serde_json = { version = "1" }
 smallvec = { version = "1.15.1", features = ["serde"] }
 # Feature-gated dependencies
-# rust-fontconfig 5: the tiered FontFallbackChain (css groups with per-script
+# rust-fontconfig 5 has the tiered FontFallbackChain (css groups with per-script
 # faces, script groups, last_resort) and the FcFallbackConfig generic-family
-# model that azul-layout 0.0.15 builds its font resolution on. printpdf only
-# touches the stable surface (FcFontCache, FcPattern/FcFont, FcParseFontBytes,
-# FontBytes, UnicodeRange), so no code changed — but the range MUST intersect
-# azul-layout's (`>=5.0, <5.1`) on one version: two rust-fontconfigs in one
-# binary are two independent FcFontCaches, i.e. layout resolving a font the
-# renderer cannot find. `only_one_allsorts_is_linked` still guards the repo
-# against a second allsorts underneath.
-rust-fontconfig = { version = ">=5.0, <6", default-features = false, features = [
+# model. azul-layout builds its font resolution on them.
+# printpdf touches only the stable surface: FcFontCache, FcPattern/FcFont,
+# FcParseFontBytes, FontBytes and UnicodeRange.
+# The range must intersect the one of azul-layout (`^5.3` in 0.0.22) on one version.
+# Two rust-fontconfigs in one binary are two independent FcFontCaches.
+# `only_one_allsorts_is_linked` guards the repo against a second allsorts underneath.
+rust-fontconfig = { version = ">=5.3, <6", default-features = false, features = [
   "std",
   "parsing",
 ], optional = true }
@@ -124,20 +122,20 @@ wasm-bindgen-futures = { version = "0.4.50", optional = true, default-features =
 # All three must stay pinned to the SAME version: azul-layout reaches its
 # siblings by in-repo path, so mixing versions would put two incompatible
 # azul-cores in the graph. Bump them together or not at all. On 0.0.x crates
-# a "0.0.20" requirement is EXACT, which is what that rule needs.
+# a "0.0.22" requirement is exact, which is what that rule needs.
 #
 # The exactness has a cost worth knowing: azul's workspace [patch] redirects
 # THIS dependency to its own path crates so the dll links one azul-layout, and
 # an exact pin stops matching the moment azul bumps in-tree. That is why the
 # two repos release as a pair — azul-* publish first, printpdf follows, then
 # azul re-pins printpdf. Never paper over it with a [patch] here.
-azul-css = { version = "0.0.21", default-features = false, features = [
+azul-css = { version = "0.0.22", default-features = false, features = [
   "parser",
 ], optional = true }
-azul-core = { version = "0.0.21", default-features = false, features = [
+azul-core = { version = "0.0.22", default-features = false, features = [
   "std",
 ], optional = true }
-azul-layout = { version = "0.0.21", default-features = false, optional = true }
+azul-layout = { version = "0.0.22", default-features = false, optional = true }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 wasm-bindgen = { version = "0.2" }
@@ -192,9 +190,9 @@ html_multithreaded = [
 # NOTE: azul-layout's `svg` feature references `crate::cpurender` (in xml/svg.rs) without
 # enabling it, so we must pull in `azul-layout/cpurender` as well.
 svg = ["html", "dep:svg2pdf", "azul-layout/svg", "azul-layout/cpurender"]
-# Fonts for the 14 standard fonts, embedded where the conformance needs every font embedded
-# (PDF/A, PDF/X): TrueType subsets of PDFium's Foxit fonts (BSD-3-Clause, third_party/foxit-fonts),
-# 433 KB in the binary. Without it the standard fonts are not embedded there.
+# Embeds the 14 standard fonts in PDF/A and PDF/X files (see `BuiltinFont`).
+# They are TrueType subsets of the Foxit fonts of PDFium (third_party/foxit-fonts).
+# They add 433 KB to the binary.
 include_base_fonts = []
 # Image decoding support
 images = ["dep:image"]

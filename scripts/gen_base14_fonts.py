@@ -1,58 +1,63 @@
 #!/usr/bin/env python3
 """Writes the metrics of the 14 standard PDF fonts and the fonts of the feature `include_base_fonts`.
 
-A PDF only names a standard font (`/BaseFont /Helvetica`) and the viewer draws the text. printpdf
-still needs the metrics of these fonts to measure text, and PDF/A and PDF/X need every font
-embedded, so with the feature `include_base_fonts` printpdf embeds fonts in place of the standard
-ones. Both are made from the Foxit fonts of PDFium (BSD-3-Clause), which PDFium and pdf.js draw
-the standard fonts with. No other font data is used. The script writes:
+A PDF only names a standard font, such as `/BaseFont /Helvetica`. The viewer draws the text.
+printpdf needs the metrics of these fonts to measure text.
+PDF/A and PDF/X need every font embedded. With the feature `include_base_fonts`, printpdf
+embeds fonts in place of the standard ones.
 
-- src/font/base14/metrics.rs: the advance width of the glyph that each one-byte code selects
-  (WinAnsiEncoding for the twelve Latin fonts, the built-in encoding for Symbol and
-  ZapfDingbats) and the font-wide values of each font
-- third_party/foxit-fonts/*.ttf, the fonts of `include_base_fonts`, and LICENSE, the license of
-  the Foxit fonts. Each font has:
-  - glyphs: the glyph of every one-byte code that printpdf writes for the standard font, and
-    `.notdef`
-  - cmap: the character of each code in WinAnsiEncoding, as for the metrics faces of
+Both come from the Foxit fonts of PDFium (BSD-3-Clause). PDFium and pdf.js draw the standard
+fonts with them. No other font data is used. The script writes:
+
+- src/font/base14/metrics.rs, the metrics:
+  - the advance width of the glyph that each one-byte code selects
+  - the font-wide values of each font
+  - the codes are those of WinAnsiEncoding for the twelve Latin fonts and those of the built-in
+    encoding for Symbol and ZapfDingbats
+- third_party/foxit-fonts/*.ttf, the fonts of `include_base_fonts`. Each font has:
+  - the glyph of every one-byte code that printpdf writes for the standard font, and `.notdef`
+  - a cmap with the character of each code in WinAnsiEncoding, as for the metrics faces of
     src/font/base14.rs (so `a` is the glyph `alpha` in the Symbol font)
-  - advance widths: those of the Foxit glyphs, the same numbers as in metrics.rs
-  - outlines: converted from CFF to TrueType curves, without hints. TrueType can be embedded in
-    PDF 1.4 (PDF/A-1); a CFF-based OpenType font cannot.
+  - the advance widths of the Foxit glyphs, the same numbers as in metrics.rs
+  - outlines converted from CFF to TrueType curves, without hints
+- third_party/foxit-fonts/LICENSE, the license of the Foxit fonts
 
-The widths are the native widths of the Foxit glyphs, and the outlines are not scaled. The widths
-equal those of Adobe's Core 14 AFM files, the usual metrics of the standard fonts, except for 16
-of the 3,007 codes (ADOBE_DIFFERENCES). They were compared once with the AFM files, which printpdf
-does not contain.
+TrueType can be embedded in PDF 1.4 (PDF/A-1). A CFF-based OpenType font cannot.
 
-The code to glyph name tables are the standard encodings (ISO 32000-1, Annex D): WinAnsiEncoding
-for the Latin fonts, and for Symbol and ZapfDingbats the encodings of D.5 and D.6. The Foxit files
-do not carry them (their CFF encoding is the default). The tables of Symbol and ZapfDingbats were
-compared once with the AFM files and with the encodings of pdf.js, and all three agree, except that
-D.6 lacks 14 codes of ZapfDingbats (ZAPF_RUNS).
+The widths are the native widths of the Foxit glyphs. The outlines are not scaled.
+The widths equal those of Adobe's Core 14 AFM files, the usual metrics of the standard fonts,
+except for 16 of 3,007 codes (ADOBE_DIFFERENCES). They were compared once with the AFM files.
+printpdf does not contain these files.
 
-The font-wide values come from the Foxit fonts as well:
+The code to glyph name tables are the standard encodings of ISO 32000-1, Annex D.
+- The Latin fonts use WinAnsiEncoding.
+- Symbol and ZapfDingbats use D.5 and D.6.
+The Foxit files carry no encoding. Their CFF encoding is the default.
+The tables of Symbol and ZapfDingbats were compared once with the AFM files and with the
+encodings of pdf.js. All three agree. D.6 lacks 14 codes of ZapfDingbats (ZAPF_RUNS).
 
-- FontBBox is the union of the bounds of all glyphs. The FontBBox in the CFF header is not that
-  (FoxitSerif says -250 to 878 vertically, its glyphs reach from -218 to 898).
-- ItalicAngle, UnderlinePosition and UnderlineThickness are the values of the CFF header, except
-  for the italic angle of the two italic Foxit Fixed fonts (ITALIC_ANGLE).
+The font-wide values come from the Foxit fonts too.
+- FontBBox is the union of the bounds of all glyphs. The FontBBox in the CFF header is wrong.
+  FoxitSerif says -250 to 878 vertically, but its glyphs reach from -218 to 898.
+- ItalicAngle, UnderlinePosition and UnderlineThickness are the values of the CFF header.
+  The two italic Foxit Fixed fonts are the exception (ITALIC_ANGLE).
 - IsFixedPitch is true when all widths are equal. The CFF header says false for Foxit Fixed.
 - The cap height and the x height (OS/2 of the TrueType fonts) are the tops of `H` and `x`.
 
-The input is the directory of the Foxit fonts as pdf.js ships them, with their license
-(pdfjs-dist 3.0.279: https://cdn.jsdelivr.net/npm/pdfjs-dist@3.0.279/standard_fonts/FoxitSans.pfb
-and so on, and LICENSE_FOXIT; the same files are in the pdf.js repository at
-`external/standard_fonts`). The files end in `.pfb` but are bare CFF fonts. The hashes in SOURCES
-check that the input is the same.
+The input is the directory of the Foxit fonts as pdf.js ships them, with their license.
+- The source is pdfjs-dist 3.0.279, for example
+  https://cdn.jsdelivr.net/npm/pdfjs-dist@3.0.279/standard_fonts/FoxitSans.pfb and LICENSE_FOXIT.
+- The same files are in the pdf.js repository at `external/standard_fonts`.
+- The files end in `.pfb` but are bare CFF fonts.
+- The hashes in SOURCES check that the input is the same.
 
-Needs fontTools (pip install fonttools). The output is checked in, and a second run writes the
-same bytes:
+Needs fontTools (pip install fonttools). The output is checked in. A second run writes the same
+bytes:
 
     python3 -I scripts/gen_base14_fonts.py path/to/standard_fonts
 
-The tests in src/font/base14.rs read the fonts and check the tables (with --features
-include_base_fonts they also check the glyphs and the cmap).
+The tests in src/font/base14.rs read the fonts and check the tables. With
+--features include_base_fonts they also check the glyphs and the cmap.
 """
 
 import hashlib
@@ -60,7 +65,6 @@ import io
 import math
 import re
 import sys
-import textwrap
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
@@ -77,8 +81,8 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT_DIR = ROOT / "third_party" / "foxit-fonts"
 OUT_METRICS = ROOT / "src" / "font" / "base14" / "metrics.rs"
 
-# The standard font, the Foxit font that replaces it, its family and its style. In the order of
-# `BuiltinFont` (`BuiltinFont::get_num`).
+# The standard font, the Foxit font that replaces it, its family and its style.
+# The order is that of `BuiltinFont` (`BuiltinFont::get_num`).
 FONTS = [
     ("Times-Roman", "FoxitSerif", "Foxit Serif", "Regular"),
     ("Times-Bold", "FoxitSerifBold", "Foxit Serif", "Bold"),
@@ -116,8 +120,8 @@ SOURCES = {
 
 SYMBOLIC = {"Symbol", "ZapfDingbats"}
 
-# The regular face of each family: its bounding box sets the line height of the family, as for
-# the metrics faces (`regular_of_family` in src/font/base14.rs).
+# The regular face of each family. Its bounding box sets the line height of the family.
+# The metrics faces do the same (`regular_of_family` in src/font/base14.rs).
 REGULAR = {
     "Times": "Times-Roman",
     "Helvetica": "Helvetica",
@@ -128,13 +132,14 @@ REGULAR = {
 # `MIN_LINE_HEIGHT` of src/font/base14.rs.
 MIN_LINE_HEIGHT = 1150
 
-# The Foxit files say the italic angle is 0 for the two italic faces of Foxit Fixed, but their
-# stems lean by 11 to 12 degrees. -12 is the usual angle of an oblique Courier.
+# The Foxit files say the italic angle is 0 for the two italic faces of Foxit Fixed.
+# Their stems lean by 11 to 12 degrees. -12 is the usual angle of an oblique Courier.
 ITALIC_ANGLE = {"FoxitFixedItalic": -12.0, "FoxitFixedBoldItalic": -12.0}
 
-# The codes whose Foxit width is not the width in Adobe's Core 14 AFM files, found by comparing
-# the two once: (standard font, glyph, Foxit width, Adobe width). The other 2,991 of the 3,007
-# codes have the same width. The script checks the Foxit widths.
+# The codes whose Foxit width differs from the width in Adobe's Core 14 AFM files.
+# They were found by comparing the two once. Each entry is (standard font, glyph, Foxit width,
+# Adobe width). The other 2,991 of the 3,007 codes have the same width.
+# The script checks the Foxit widths.
 ADOBE_DIFFERENCES = [
     ("Times-Roman", "Euro", 722, 500),
     ("Times-Bold", "Euro", 722, 500),
@@ -158,8 +163,9 @@ COPYRIGHT = "Copyright 2014 PDFium Authors. All rights reserved."
 # A fixed date, so that the output is the same every time.
 TIMESTAMP = timestampFromString("Tue Dec 01 00:00:00 2026")
 
-# The glyph name of each WinAnsiEncoding code (ISO 32000-1, Annex D.2). Codes the encoding
-# leaves undefined are missing. 0xA0 is the glyph `space` and 0xAD the glyph `hyphen`.
+# The glyph name of each WinAnsiEncoding code (ISO 32000-1, Annex D.2).
+# Codes that the encoding leaves undefined are missing.
+# 0xA0 is the glyph `space` and 0xAD is the glyph `hyphen`.
 WIN_ANSI = {}
 ASCII = (
     "space exclam quotedbl numbersign dollar percent ampersand quotesingle parenleft "
@@ -219,14 +225,11 @@ LATIN1 = (
 assert len(LATIN1) == 0x100 - 0xA0
 for i, name in enumerate(LATIN1):
     WIN_ANSI[0xA0 + i] = name
-# The code of each glyph, the codes 0xA0 and 0xAD left out (the codes of `space` and `hyphen`
-# are 0x20 and 0x2D).
-WIN_ANSI_CODE = {name: code for code, name in WIN_ANSI.items() if code not in (0xA0, 0xAD)}
-
 # The glyph name of each code of the built-in encodings of Symbol (ISO 32000-1, Annex D.5, 189
-# codes) and ZapfDingbats (D.6), as runs of consecutive codes: (first code, names). The table of
-# D.6 has 188 of the 202 codes of the font: it leaves out 0x80 to 0x8D (the glyphs a85 to a96,
-# a205 and a206), which the font has and which pdf.js lists too.
+# codes) and ZapfDingbats (D.6). The codes come as runs of consecutive codes: (first code, names).
+# The table of D.6 has 188 of the 202 codes of the font.
+# It lacks 0x80 to 0x8D, the glyphs a85 to a96, a205 and a206. The font has them, and pdf.js
+# lists them too.
 SYMBOL_RUNS = [
     (
         0x20,
@@ -448,23 +451,6 @@ def check_adobe_differences(faces):
         assert face.widths[codes[0]] == foxit_width != adobe_width, (std, glyph)
 
 
-def adobe_difference_lines():
-    """One line per glyph: its code, and its Foxit and Adobe widths in the fonts that differ."""
-    lines = []
-    glyphs = sorted({glyph for _, glyph, _, _ in ADOBE_DIFFERENCES}, key=lambda g: WIN_ANSI_CODE[g])
-    for glyph in glyphs:
-        by_widths = {}
-        for std, g, foxit_width, adobe_width in ADOBE_DIFFERENCES:
-            if g == glyph:
-                by_widths.setdefault((foxit_width, adobe_width), []).append(std)
-        parts = []
-        for (foxit_width, adobe_width), fonts in by_widths.items():
-            parts.append(f"{foxit_width} instead of {adobe_width} in {' and '.join(fonts)}")
-        lines.append(f"{glyph} (code {WIN_ANSI_CODE[glyph]:#04x}): " + ", ".join(parts))
-    return lines
-
-
-
 def family_extent(face, faces):
     """The top and bottom of the bounding box of the regular face of the family of `face`."""
     regular = faces[REGULAR[family_of(face.std)]]
@@ -476,8 +462,8 @@ def build_font(face, faces, license_text):
     charstrings = top.CharStrings
     symbolic = face.std in SYMBOLIC
 
-    # Glyph order: .notdef, then the glyphs of the codes in code order (a glyph that two codes
-    # select, such as `space` for 0x20 and 0xA0, once).
+    # Glyph order: `.notdef`, then the glyphs of the codes in code order.
+    # A glyph that two codes select, such as `space` for 0x20 and 0xA0, comes once.
     order = [".notdef"]
     advance = {}
     cmap = {}
@@ -600,31 +586,17 @@ def metrics_module(faces):
     out.append("//!")
     out.append("//! Generated by scripts/gen_base14_fonts.py. Do not edit by hand.")
     out.append("//!")
-    header = (
-        "They are measured from the Foxit fonts of PDFium (BSD-3-Clause, the license is in "
-        "third_party/foxit-fonts/LICENSE) in the files that pdf.js ships (pdfjs-dist 3.0.279, "
-        "standard_fonts). Each table has the font-wide values and the advance width of the glyph "
-        "that each one-byte code selects: the codes of WinAnsiEncoding for the twelve Latin fonts "
-        "(that is how printpdf writes their text) and the codes of the built-in encoding for "
-        "Symbol and ZapfDingbats. Kerning pairs, glyph bounding boxes and ligatures are left out. "
-        "The fonts that the feature `include_base_fonts` embeds have the same widths."
-    )
-    for line in textwrap.wrap(header, width=96):
-        out.append("//! " + line)
+    out.append("//! Each table has the font-wide values and the advance width of the glyph that each")
+    out.append("//! one-byte code selects.")
     out.append("//!")
-    adobe = (
-        "The widths are the widths of the Foxit glyphs. They equal the widths in Adobe's Core 14 "
-        "AFM files, the usual metrics of the standard fonts, except for "
-        f"{len(ADOBE_DIFFERENCES)} of the 3,007 codes:"
-    )
-    for line in textwrap.wrap(adobe, width=96):
-        out.append("//! " + line)
+    out.append("//! - The Latin fonts use the codes of WinAnsiEncoding. That is how printpdf writes their text.")
+    out.append("//! - Symbol and ZapfDingbats use the codes of their built-in encoding.")
     out.append("//!")
-    for text in adobe_difference_lines():
-        wrapped = textwrap.wrap(text, width=94)
-        out.append("//! - " + wrapped[0])
-        for line in wrapped[1:]:
-            out.append("//!   " + line)
+    out.append("//! Kerning pairs, glyph bounding boxes and ligatures are left out.")
+    out.append("//!")
+    out.append("//! The numbers come from the Foxit fonts of PDFium (BSD-3-Clause, see")
+    out.append("//! third_party/foxit-fonts/LICENSE).")
+    out.append(f"//! The widths equal Adobe's except for {len(ADOBE_DIFFERENCES)} of 3,007 codes. third_party/README.md lists them.")
     out.append("")
     out.append("use super::Metrics;")
     out.append("")

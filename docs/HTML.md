@@ -50,7 +50,7 @@ parsed, except for the `@footnote` area described below. `<header>` and
 
 `show_page_numbers`, `header_text` and `footer_text` draw a header, a footer
 and page numbers on every page, in the default font of the document.
-`skip_first_page` leaves them off the first page. They need azul-layout 0.0.21
+`skip_first_page` leaves them off the first page. They need azul-layout 0.0.22
 or later.
 
 ## Images and fonts
