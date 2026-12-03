@@ -329,10 +329,9 @@ async function renderHtmlTab() {
 // printpdf output should look like. Fonts are injected as @font-face so the
 // reference uses the same faces the PDF embeds. Sandboxed: no scripts run.
 //
-// Of the default fonts only Roboto Medium (160 KB), under the family name
-// stored in the file: inlining NotoSansJP (4.4 MB) into the iframe srcdoc
-// stalled it to blank. The standard PDF fonts (Helvetica, Times, Courier)
-// have system equivalents.
+// The reference loads only Roboto Medium (160 KB) of the default fonts, under the family
+// name stored in the file: inlining NotoSansJP (4.4 MB) into the iframe srcdoc left the
+// frame blank. The standard PDF fonts (Helvetica, Times, Courier) have system equivalents.
 const REFERENCE_DEFAULT_FONTS = { 'RobotoMedium.ttf': 'Roboto Medium' };
 function fontFaceCss() {
     // Uploaded fonts come last, so they win over a default of the same family.

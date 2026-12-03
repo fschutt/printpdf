@@ -11,8 +11,8 @@ fonts in place of the standard ones. They are made from the Foxit fonts of PDFiu
   ZapfDingbats), and `.notdef`
 - cmap: the character of each code in WinAnsiEncoding, as for the metrics faces of
   src/font/base14.rs (so `a` is the glyph `alpha` in the Symbol font)
-- advance widths: the widths of Adobe's AFM files in third_party/adobe-core14-afm. Where the
-  Foxit glyph is wider or narrower, its outline is scaled horizontally to the AFM width.
+- advance widths: the widths of Adobe's AFM files in third_party/adobe-core14-afm. A Foxit
+  glyph that is wider or narrower has its outline scaled horizontally to the AFM width.
 - outlines: converted from CFF to TrueType curves, without hints. TrueType can be embedded
   in PDF 1.4 (PDF/A-1); a CFF-based OpenType font cannot.
 
