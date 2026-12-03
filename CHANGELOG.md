@@ -7,116 +7,113 @@ All notable changes to printpdf are documented in this file. The format follows
 
 ### Added
 
-- `PdfDocument::replace_builtin_font` writes the text that is set in a standard font with a font of your own, which is embedded. PDF/A and PDF/X require it for every standard font a document uses.
-- `third_party/adobe-core14-afm`: Adobe's Core 14 AFM files and their license (SPDX `APAFML`). `scripts/gen_base14_metrics.py` writes the metrics in `src/font/base14/afm.rs` from them.
-- The feature `include_base_fonts` embeds fonts for the standard fonts that have no replacement where every font must be embedded (PDF/A, PDF/X). They are TrueType subsets of PDFium's Foxit fonts (BSD-3-Clause) with the glyphs of the one-byte codes and the widths of the AFM files, in `third_party/foxit-fonts` (435 KB in the binary). `scripts/gen_base14_fonts.py` makes them from the Foxit fonts that pdf.js ships. Off by default.
+- `PdfDocument::replace_builtin_font` embeds a font of your own for text that is set in a standard font, as PDF/A and PDF/X require.
+- `third_party/adobe-core14-afm` holds Adobe's Core 14 AFM files and their license (SPDX `APAFML`). `scripts/gen_base14_metrics.py` generates `src/font/base14/afm.rs` from them.
+- The feature `include_base_fonts` (off by default) embeds subsets of PDFium's Foxit fonts (BSD-3-Clause, in `third_party/foxit-fonts`) for the standard fonts of PDF/A and PDF/X documents that have no replacement. `scripts/gen_base14_fonts.py` generates them from the Foxit fonts that pdf.js ships.
 
 ### Changed
 
-- **Breaking:** printpdf no longer contains font files of the 14 standard fonts, only their metrics from Adobe's AFM files (#308). The bundled files were proprietary (Times New Roman and Courier New of Monotype, Helvetica of Apple and Linotype, Zapf Dingbats of Galapagos Design Group) or GPL (Symbol, from GNU FreeFont), and since 0.13.0 every binary that saved a PDF linked all 14 (478 KB). The crate license is now `MIT AND APAFML AND BSD-3-Clause` (the AFM files, and the fonts of `include_base_fonts`).
-- `BuiltinFont::get_parsed_font` returns a face built from the AFM metrics: the advance widths of the 256 one-byte codes and no glyph outlines. It measures text like the standard font; it cannot be embedded or drawn.
-- **Breaking:** PDF/A and PDF/X files no longer embed the standard fonts unless the feature `include_base_fonts` is on. Without it, a standard font without a replacement (`PdfDocument::replace_builtin_font`) is written unembedded, the save warns, and the file does not conform.
-- HTML: text in `Helvetica`, `Times`, `Courier`, `Symbol`, `ZapfDingbats` and their CSS names (`Arial`, `Times New Roman`, `Courier New`, ...) is laid out with the AFM metrics and written with the standard font. It was embedded before. A font in `XmlRenderOptions::fonts` with the same name still wins and is embedded.
-- Glyph ids (`TextItem::GlyphIds`) in a standard font are its one-byte codes, the glyph ids of `get_parsed_font`. They were written as two-byte codes, which a standard font does not read.
-- `optimize_text` drops a redundant `/ActualText` of text in a Latin standard font too (read through `/WinAnsiEncoding`).
-- The web demo and `tests/wasm_api_demo_boot.rs` register Roboto and Noto Sans JP only.
+- **Breaking:** printpdf no longer contains the font files of the 14 standard fonts (they were proprietary or GPL), only Adobe's AFM metrics (#308, #309). The crate license is now `MIT AND APAFML AND BSD-3-Clause` (the AFM files and the fonts of `include_base_fonts`).
+- `BuiltinFont::get_parsed_font` returns a face built from the AFM metrics, with the advance widths of the 256 one-byte codes and no glyph outlines. It measures text like the standard font but cannot be embedded or drawn.
+- **Breaking:** PDF/A and PDF/X files embed the standard fonts only with the feature `include_base_fonts`. Without it, a standard font that has no `PdfDocument::replace_builtin_font` replacement is written unembedded, and the save warns.
+- HTML text in `Helvetica`, `Times`, `Courier`, `Symbol`, `ZapfDingbats` and their CSS names (`Arial`, `Times New Roman`, `Courier New`, ...) is laid out with the AFM metrics and written with the standard font, which is no longer embedded. A font in `XmlRenderOptions::fonts` with the same name still wins and is embedded.
+- `TextItem::GlyphIds` in a standard font are the one-byte codes of `get_parsed_font` and are written as such (they were two-byte codes).
+- `optimize_text` also drops a redundant `/ActualText` on text in a Latin standard font.
+- The web demo and `tests/wasm_api_demo_boot.rs` register only Roboto and Noto Sans JP.
 
 ### Removed
 
 - **Breaking:** `BuiltinFont::get_subset_font` and the `defaultfonts/` directory.
-- The proprietary font files in `examples/assets/fonts` (Times, Helvetica, Courier, ZapfDingbats and the GPL `PDFASymbol.woff2`), and `scripts/add_space_glyphs.py`. Tests use Roboto or the metrics faces instead.
+- The proprietary and GPL font files in `examples/assets/fonts` (including `PDFASymbol.woff2`) and `scripts/add_space_glyphs.py`. Tests use Roboto or the metrics faces instead.
 
 ### Fixed
 
-- The glyph names `onesuperior`, `twosuperior` and `threesuperior` decode to `¹`, `²` and `³` in the encodings of simple fonts. They are not in the Adobe Glyph List for new fonts.
+- The glyph names `onesuperior`, `twosuperior` and `threesuperior` decode to `¹`, `²` and `³` in the encodings of simple fonts (they were unknown).
 - `examples/assets/fonts/OFL.txt` names Noto Sans JP, the font it covers, and `Roboto-LICENSE.txt` holds the Apache License of Roboto.
-- The subset tag of an embedded font is six uppercase letters for every font id (ISO 32000-1, 9.6.4). It was the first six characters of the id, which for the fonts of an HTML layout (`F<hash>`) and for replaced standard fonts (`F5`) is no subset tag: readers did not take these fonts for subsets, and PDF/A-1 files had no `/CIDSet` for a replaced standard font.
+- The subset tag of an embedded font is six uppercase letters for every font id (ISO 32000-1, 9.6.4). Fonts of an HTML layout and replaced standard fonts had an invalid tag, and PDF/A-1 files lacked their `/CIDSet`.
 
 ## 0.13.0 - 2026-11-25
 
 ### Added
 
-- The features `text_layout_hyphenation_all` and `html_hyphenation_all` embed the hyphenation dictionaries of all 82 languages. `text_layout_hyphenation`, and so `html`, hyphenate English (US) only, which makes the binary 2.9 MB smaller (the WebAssembly demo was 13.8 MB).
-- `ppdf`, a command-line tool in `ppdf/` (its own crate, not part of the printpdf package). It converts a PDF to JSON and back so the document can be edited with `jq`, prints text, text boxes, SVG pages, fonts and images, and renders HTML to PDF. See `ppdf/README.md`.
-- `web/minimal.html`: a single HTML file that makes a PDF in the browser with two wasm calls. It imports the package of the latest release from the demo site, and is deployed with it. Described in `docs/API.md`.
-- `docs/HTML.md` documents the HTML and CSS that `from_html` supports. It replaces `SYNTAX.md`, which described an API that no longer exists.
-- The library denies `unwrap`, `expect`, `panic!`, `unreachable!`, `todo!`, indexing and string slicing outside tests (`clippy::unwrap_used` and its relatives, set in `src/lib.rs`). A CI job runs clippy with `--all-features`, `--no-default-features` and `--no-default-features --features text_layout`. On `wasm32-unknown-unknown` a panic traps and cannot be caught, so a failure has to come back as an `Err`, a warning or a skipped item.
-- More than 180 regression tests for hostile input in `tests/no_panic_*.rs`: crafted and mutated PDFs, fonts, images, dates, form values, CSS sizes and JSON of the wasm API.
-- `GeneratePdfOptions::show_page_numbers`, `header_text`, `footer_text` and `skip_first_page` draw a header, a footer and page numbers on every page (azul-layout 0.0.21; they drew nothing before).
-- Form XObjects are part of the document model. A form read from a PDF is an `XObject::Form` with its own `ops`, `/BBox` and resources, and it is written back as a form. `extract_text`, `extract_text_boxes` and `to_svg` read the text and drawing inside forms (PDFs from macOS Quartz draw their whole page in one form; their text was empty before). `FormXObject::new`, `with_matrix`, `with_resources`, `with_group`, `from_content_stream` and `PdfDocument::add_form` create a form in code, for example a watermark that several pages draw.
-- Variable fonts from Rust code (feature `text_layout`): `font_variation_axes` lists the axes of a font, `instantiate_variable_font_bytes` creates a static font at chosen axis values, and `PdfDocument::add_variable_font` registers such an instance. TrueType (`gvar`) and CFF2 fonts work; a CFF2 instance is converted to CFF1, which a PDF can embed. The types are `FontVariationTag`, `FontVariationAxis`, `FontVariationSettings` and `VariableFontError`. Based on #278 by NicTanghe.
-- `shape_line` turns a string into positioned glyphs in one font without HTML (feature `text_layout`, not `html`): script and direction come from the text, kerning and mark offsets are applied, and the result is a `PlacedLine` with the `PlacedGlyph`s and the width, ready for `show_placed_glyphs`. `LineShaper` shapes many lines in one font without copying the font each time. `examples/shape_line.rs` shows Latin, Arabic and mixed-direction lines (#229, #230).
-
-- Patterns as fill and stroke colors. `Pattern::Tiling` (a repeated drawing, colored or uncolored) and `Pattern::Shading` (a gradient that fills or strokes the shape) are registered with `PdfDocument::add_pattern` and selected with `Op::SetFillPattern` and `Op::SetOutlinePattern`. A PDF that sets `/Pattern cs /P1 scn` keeps its fills and strokes when it is read, and patterns are written and read back in pages and forms. A pattern that has no model, such as a mesh shading, is kept as `Pattern::External` and written as it was read. The SVG preview draws a pattern as one solid color, with a warning. See `examples/patterns.rs`.
-
-- Preflight (`printpdf::preflight`): `preflight_bytes`, `PdfDocument::preflight` and `PdfDocument::preflight_with_options` check a PDF and return a `PreflightReport` of findings, each with a severity, a stable rule id (`RULES` lists the 97 ids), a page, an object and, for some PDF/A-1b rules, the clause of the standard. Profiles: `General` (file structure, page tree, resources, colour spaces such as the malformed one behind #211, fonts, content stream balance), `PdfA1b`, `PdfA2b`, `PdfX1a_2001` and `PdfX3_2002` (embedded fonts, output intent, XMP and PDF/A identification, transparency, layers, encryption, JavaScript, LZW, page boxes, Info dictionary). The work and the number of findings are bounded, and hostile files do not panic (`tests/no_panic_preflight.rs`). It is not a certification and does not replace veraPDF or Acrobat Preflight; `NOT_CHECKED` lists what it does not look at.
-- `ppdf check FILE [--profile general|pdfa-1b|pdfa-2b|pdfx-1a|pdfx-3] [--json]` prints the report. Exit code 0: no errors, 1: errors found, 2: the file cannot be read.
-
-- PDF/A-1b and PDF/A-2b files that pass printpdf's own preflight, and PDF/X-1a:2001 with its output intent. Saving a document with `PdfConformance::A1B_2005_PDF_1_4`, `A2B_2011_PDF_1_7` (and the other PDF/A variants) writes: XMP metadata with `pdfaid:part` and `pdfaid:conformance` and the title, author, subject, keywords, creator, producer and dates of the Info dictionary as the same values; an output intent with `/S /GTS_PDFA1`, `/OutputConditionIdentifier` and an embedded sRGB profile (the FOGRA39 profile when the document uses DeviceCMYK and no DeviceRGB); the header version 1.4 (PDF/A-1) or 1.7 (PDF/A-2 and 3); and the `/Print` flag on link annotations. `tests/pdfa_output.rs` checks this against the preflight and, when `verapdf` is installed, against veraPDF 1.30 (`--flavour 1b` and `2b`): the oracle document with built-in fonts only, with a TrueType font subset and complete, with and without stream compression, with grey, RGB or CMYK-only colour, and for PDF/A-2b with transparency pass. The PDF/X files, `Symbol` and `ZapfDingbats`, level `a` and `u`, and CFF fonts in PDF/A-1 are not covered.
-- PDF/A-1 files get an sRGB output intent profile of ICC version 2.1, built at save time from the sRGB colorants and transfer function (PDF/A-1 is based on ICC version 2, and veraPDF rejects the bundled version 4 profile there). PDF/A-2 and 3 use the version 4 profile.
-- A PDF/A document whose output intent is the CMYK profile (it uses DeviceCMYK and no DeviceRGB) has the RGB `/C` colour of its link annotations left out, with a warning, because PDF/A allows an annotation colour only with an RGB output intent.
+- The features `text_layout_hyphenation_all` and `html_hyphenation_all` embed the hyphenation dictionaries of all 82 languages. `text_layout_hyphenation`, and so `html`, hyphenates English (US) only.
+- `ppdf`, a command-line tool in `ppdf/` (its own crate, not part of the printpdf package), converts a PDF to JSON and back for editing with `jq`, extracts text, text boxes, SVG pages, fonts and images, and renders HTML to PDF. See `ppdf/README.md`.
+- `web/minimal.html` makes a PDF in the browser with two wasm calls, using the package of the latest release from the demo site. It is described in `docs/API.md`.
+- `docs/HTML.md` documents the HTML and CSS that `from_html` supports and replaces `SYNTAX.md`.
+- The library denies `unwrap`, `expect`, `panic!`, indexing and string slicing outside tests (clippy lints in `src/lib.rs`), and a CI job runs clippy on three feature sets.
+- Regression tests for hostile input in `tests/no_panic_*.rs` cover crafted PDFs, fonts, images, dates, form values, CSS sizes and the JSON of the wasm API.
+- `GeneratePdfOptions::show_page_numbers`, `header_text`, `footer_text` and `skip_first_page` now draw a header, a footer and page numbers on every page (azul-layout 0.0.21).
+- A form read from a PDF is an `XObject::Form` with its own `ops`, `/BBox` and resources, is written back as a form, and is read by `extract_text`, `extract_text_boxes` and `to_svg`. `FormXObject::new`, `with_matrix`, `with_resources`, `with_group`, `from_content_stream` and `PdfDocument::add_form` create a form in code.
+- `font_variation_axes` lists the axes of a variable font, `instantiate_variable_font_bytes` creates a static font at chosen axis values, and `PdfDocument::add_variable_font` registers such an instance (feature `text_layout`). TrueType (`gvar`) and CFF2 fonts work, based on #278 by NicTanghe.
+- `shape_line` turns a string into a `PlacedLine` of positioned glyphs for `show_placed_glyphs`, without HTML (feature `text_layout`). `LineShaper` shapes many lines in one font, and `examples/shape_line.rs` shows Latin, Arabic and mixed-direction lines (#229, #230).
+- `Pattern::Tiling` and `Pattern::Shading` work as fill and stroke colors, registered with `PdfDocument::add_pattern` and selected with `Op::SetFillPattern` and `Op::SetOutlinePattern` (see `examples/patterns.rs`). A pattern without a model, such as a mesh shading, is kept as `Pattern::External`, and the SVG preview draws patterns as one solid color.
+- Preflight (`preflight_bytes`, `PdfDocument::preflight`, `PdfDocument::preflight_with_options`) reports structural problems, such as the malformed color space of #211, and a subset of the PDF/A-1b, PDF/A-2b, PDF/X-1a:2001 and PDF/X-3:2002 rules in a `PreflightReport`. It is not a certification and does not replace veraPDF or Acrobat Preflight, and `NOT_CHECKED` lists what it does not look at.
+- `ppdf check FILE [--profile general|pdfa-1b|pdfa-2b|pdfx-1a|pdfx-3] [--json]` prints the preflight report. The exit code is 0 without errors, 1 with errors and 2 when the file cannot be read.
+- Saving with a PDF/A variant (`PdfConformance::A1B_2005_PDF_1_4`, `A2B_2011_PDF_1_7`, ...) writes the XMP identification, an output intent with a color profile, the header version of the standard and the `/Print` flag on link annotations. The PDF/A-1b and PDF/A-2b test documents (`tests/pdfa_output.rs`) pass printpdf's own preflight and veraPDF 1.30, and PDF/X-1a:2001 files get an output intent.
+- PDF/A-1 files get an sRGB output intent profile of ICC version 2.1, built at save time. PDF/A-2 and PDF/A-3 files use the version 4 profile.
+- Link annotations of a PDF/A document with a CMYK output intent are written without their RGB `/C` color, and the save warns.
 - PDF/A-1 files get a `/CIDSet` in the descriptor of every subset TrueType CID font.
-- The 14 standard fonts are embedded when the conformance level requires embedded fonts (all PDF/A and PDF/X variants, `PdfConformance::must_embed_fonts`). They are written as TrueType subsets with the same resource names, `WinAnsiEncoding` and codes in the content stream, so extracted text does not change. `Symbol` and `ZapfDingbats` stay unembedded because the font files that printpdf bundles for them are not the standard glyph sets; the save warns. The save also warns, naming the characters, when a bundled font has no glyph for a character of the text.
-- Save warnings for content that the chosen standard forbids; the content is written as it is. Transparency (`/CA` and `/ca` below 1, soft masks, blend modes, transparency groups) in PDF/A-1, PDF/X-1a and PDF/X-3; layers in PDF/A-1, PDF/X-1a and PDF/X-3; the LZW filter, JavaScript and launch actions in PDF/A; JPEG 2000 and JBIG2 in PDF/A-1; embedded files in PDF/A-1 and 2; DeviceCMYK together with DeviceRGB in PDF/A (one output intent cannot cover both); DeviceRGB in PDF/X-1a.
-- `PdfConformance::is_pdfa`, `pdfa_part`, `pdfa_level`, `must_embed_fonts` and `is_transparency_allowed`.
-- A saved PDF/A file is read back as the PDF/A variant that its XMP names. It was `Custom` before, because the variant was only in `/GTS_PDFXVersion`.
+- The 14 standard fonts are embedded as TrueType subsets when the conformance level requires embedded fonts (`PdfConformance::must_embed_fonts`), and extracted text does not change. `Symbol` and `ZapfDingbats` stay unembedded, and the save warns about them and about characters that a bundled font has no glyph for.
+- The save warns about content that the chosen standard forbids, such as transparency, layers, the LZW filter, JavaScript, embedded files and mixed DeviceRGB and DeviceCMYK. The content is written as it is.
+- `PdfConformance` has the methods `is_pdfa`, `pdfa_part`, `pdfa_level`, `must_embed_fonts` and `is_transparency_allowed`.
+- A saved PDF/A file is read back as the PDF/A variant that its XMP names (it was `Custom`).
 
 ### Changed
 
-- Reading `/Pattern cs /P1 scn` gives `Op::SetFillPattern` (and `Op::SetOutlinePattern` for `CS` and `SCN`). Before, the name was read as the gray level 0, so the fill became black, and `cs` was read as `Op::SetColorSpaceFill`. A form that sets a pattern from its own resources is now read as `XObject::Form` instead of being kept as `XObject::External`. `PdfResources` and `PageState` have a new field, `patterns` and `pattern_spaces`.
-- The README no longer lists conformance checking as unsupported (it is a subset, see the preflight) and no longer says that PDF/X-3:2002 is covered.
-- `Mm` and `Pt` compare NaN equal to NaN and an infinity equal to itself, so `x == x` holds for every value as `Eq` requires. Before, `Mm(f32::NAN) == Mm(f32::NAN)` was false (#292).
-- Pin every GitHub Action to a commit SHA, give workflow tokens no default permissions, and lint the workflows with zizmor. Dependabot keeps the pins up to date (#296).
-- Dependabot opens one pull request for all GitHub Actions updates and one for the minor and patch updates of each crate, instead of one per dependency. Major crate updates stay separate.
+- Reading `/Pattern cs /P1 scn` gives `Op::SetFillPattern` (`Op::SetOutlinePattern` for `CS` and `SCN`) and no longer a black fill. `PdfResources` and `PageState` gain the fields `patterns` and `pattern_spaces`, and a form that sets a pattern is read as `XObject::Form`.
+- The README no longer lists conformance checking as unsupported (the preflight checks a subset) and no longer says that PDF/X-3:2002 is covered.
+- `Mm` and `Pt` compare NaN equal to NaN and an infinity equal to itself, so `x == x` holds as `Eq` requires (#292).
+- Pin every GitHub Action to a commit SHA, remove the default permissions of workflow tokens and lint the workflows with zizmor. Dependabot keeps the pins up to date (#296).
+- Dependabot opens one pull request for all GitHub Actions updates and one for the minor and patch updates of each crate. Major crate updates stay separate.
 - Move the web demo sources to `web/`, the documentation to `docs/` and `gen.sh` to `scripts/gen-examples.sh`. `scripts/build-demo.sh` assembles the demo in `_site/`.
 - The crates.io package excludes `web/`, `docs/` and `ppdf/`.
-- `docs/API.md` now documents all seven functions of the wasm API. It listed five, used wrong option names (`subsetFonts` instead of `subset_fonts`, `pageWidth` instead of `page_width`) and a `title` input that does not exist.
-- The README example no longer shows `<head><header>` and `{builtin:pagenum}`, which the layout engine does not implement.
-- Write this changelog in one format for every release, and add the releases that had no entry.
-- `RawImage::encode_to_bytes`, `apply_dithering` and `resize_to_fit_size` return `Err` when the pixel buffer is not exactly `width * height * channels` samples, and `encode_to_bytes` also for an image of size 0. They used to panic or abort inside the encoder.
-- `xml_to_pdf_pages` and `xml_to_pdf_pages_debug` return `Err` when the page, or the area inside the margins, is NaN or outside 1 to 1,000,000 pt.
-- A page of a parsed document that cannot be read becomes an empty page with a warning instead of failing the whole document.
-- **Breaking:** `FormXObject` has `ops`, `bbox` and its own `resources` (a `PdfResources`) instead of `bytes`; its JSON changes. Forms that a PDF contains are `XObject::Form` and no longer `XObject::External`. A form that cannot be read without loss stays `External`, with an info message.
-- `to_svg` multiplies nested `cm` operators. It replaced the transform before.
+- `docs/API.md` documents all seven functions of the wasm API (it listed five) with the right option names.
+- The README example no longer uses `<head><header>` and `{builtin:pagenum}`, which the layout engine does not implement.
+- Write this changelog in one format for every release and add the releases that had no entry.
+- `RawImage::encode_to_bytes`, `apply_dithering` and `resize_to_fit_size` return `Err` for a pixel buffer of the wrong length, and `encode_to_bytes` also for an image of size 0 (they panicked).
+- `xml_to_pdf_pages` and `xml_to_pdf_pages_debug` return `Err` when the page or the area inside the margins is NaN or outside 1 to 1,000,000 pt.
+- A page of a parsed document that cannot be read becomes an empty page with a warning and no longer fails the document.
+- **Breaking:** `FormXObject` has `ops`, `bbox` and `resources` (a `PdfResources`) instead of `bytes`, and its JSON changes. Forms read from a PDF are `XObject::Form`, not `XObject::External`, unless they cannot be read without loss.
+- `to_svg` multiplies nested `cm` operators (it replaced the transform).
 - `save` warns when a variable font added with `add_font` is embedded at its default instance. Use `add_variable_font` to choose the axes.
-- Pages and forms are read and written by the same functions: both use a `PdfResources` as their scope for fonts, images, graphics states and shadings.
-- printpdf depends on `glyph-names` and `encoding_rs` directly (both were in the tree through allsorts).
-- `Pt` and `Mm` order by `f32::total_cmp` (-0.0 sorts before 0.0, NaN last), so `==` and `cmp` can differ within the 0.0005 tolerance of `==`. `Px` addition and subtraction saturate. `PageState` has two more public fields, `untracked_saves` and `untracked_marked_content`.
-- `PdfConformance::must_have_icc_profile` is `true` for `X1A_2001_PDF_1_3`. PDF/X-1a:2001 requires an output intent, and printpdf wrote none, so its files are larger by the FOGRA39 profile (650 KB before compression). `must_have_xmp_metadata` is `true` for the PDF/A variants.
-- The `a` variants (`A1A_2005_PDF_1_4`, `A2A_2011_PDF_1_7`) write `pdfaid:conformance` as `B` and the save warns that level a needs tagged document structure, which printpdf does not write. `A2U_2011_PDF_1_7` writes `B` too, because printpdf does not check that all text maps to Unicode. `get_identifier_string` is unchanged.
-- The Info dictionary of a PDF/A file has no `/GTS_PDFXVersion`. It named a PDF/X standard, and for PDF/A it held a string such as `PDF/A-1b:2005`.
-- The README roadmap and the `conformance` module docs say what saving a standard writes, what it only warns about, and that the preflight is not a certification. The PDF/A-1b and PDF/A-2b test documents were checked with veraPDF 1.30; the PDF/X output was not.
+- Pages and forms are read and written by the same functions, with a `PdfResources` as the scope for fonts, images, graphics states and shadings.
+- printpdf depends on `glyph-names` and `encoding_rs` directly.
+- `Pt` and `Mm` order by `f32::total_cmp`, so `==` and `cmp` can differ within the tolerance of `==`. `Px` addition and subtraction saturate, and `PageState` gains the fields `untracked_saves` and `untracked_marked_content`.
+- `PdfConformance::must_have_icc_profile` is `true` for `X1A_2001_PDF_1_3`, so PDF/X-1a:2001 files get an output intent. `must_have_xmp_metadata` is `true` for the PDF/A variants.
+- The `a` variants (`A1A_2005_PDF_1_4`, `A2A_2011_PDF_1_7`) write `pdfaid:conformance` as `B`, and the save warns that level `a` needs tagged structure. `A2U_2011_PDF_1_7` writes `B` too, and `get_identifier_string` is unchanged.
+- The Info dictionary of a PDF/A file has no `/GTS_PDFXVersion`, which names a PDF/X standard.
+- The README roadmap and the `conformance` module docs say what saving a standard writes, what it only warns about, and that the preflight is not a certification. The PDF/A-1b and PDF/A-2b test documents pass veraPDF 1.30, and the PDF/X output is not checked with it.
 
 ### Documentation
 
-- Rewrite the documentation of the public API in plain language for readers who are new to PDF. The crate root has a guide with a first program, and every module explains the part of PDF it covers. All 620 public items that had no documentation now have one, and `#![warn(missing_docs)]` keeps it that way. Remove history, issue numbers, pasted spec text and examples that did not compile; the 34 doctests all run.
+- Rewrite the documentation of the public API in plain language for readers who are new to PDF, with a guide and a first program at the crate root. `#![warn(missing_docs)]` keeps every public item documented.
 
 ### Removed
 
-- **Breaking:** the `font_embedding` and `image_optimization` fields of `GeneratePdfOptions`. `from_html` never read them: fonts are always embedded, and image recompression is `PdfSaveOptions::image_optimization`. JSON that still contains the fields is accepted and the fields are ignored.
-- **Breaking:** `render_to_svg` and `render_to_svg_async` are no longer public. Use `PdfPage::to_svg`, `PdfPage::to_svg_async` or `PdfDocument::page_to_svg`; `PdfToSvgOptions` stays.
-- Unused files: the working notes of the image decoding change, `subset.ttf`, `build.sh`, a disabled shape test and two example files that were never registered. `CHANGELOG2.md` is merged into this file.
+- **Breaking:** the `font_embedding` and `image_optimization` fields of `GeneratePdfOptions`, which `from_html` never read (use `PdfSaveOptions::image_optimization`). JSON that still contains them is accepted and ignored.
+- **Breaking:** `render_to_svg` and `render_to_svg_async` are no longer public. Use `PdfPage::to_svg`, `PdfPage::to_svg_async` or `PdfDocument::page_to_svg` instead.
+- Remove unused files (working notes, `subset.ttf`, `build.sh`, a disabled shape test and two unregistered examples) and merge `CHANGELOG2.md` into this file.
 
 ### Fixed
 
-- The XMP metadata stream of PDF/A, PDF/X and the other standards is written without a filter, which PDF/A-1 requires (it was compressed). The PDF/A XMP packet has no `pdf:Trapped`, which veraPDF does not accept as a predefined property.
-- The XMP dates (`xmp:CreateDate`, `xmp:ModifyDate`, `xmp:MetadataDate`) are ISO 8601, `2018-09-19T10:05:05+00:00`. They had the `D:` prefix and the `+00'00'` offset of PDF dates, which XMP does not allow.
-- The output intent that PDF/X-3 and the other standards with an ICC profile write names the profile with `/DestOutputProfile`. It used `/DestinationOutputProfile`, which readers do not look for.
-- The XMP metadata escapes the title, creator, subject, keywords, identifier and producer. A title with `&` or `<` made the XMP packet invalid XML.
+- The XMP metadata stream is written without a filter, as PDF/A-1 requires (it was compressed). The PDF/A XMP packet has no `pdf:Trapped`, which veraPDF rejects.
+- The XMP dates (`xmp:CreateDate`, `xmp:ModifyDate`, `xmp:MetadataDate`) are ISO 8601, such as `2018-09-19T10:05:05+00:00` (they had the PDF date format).
+- Fix `/DestOutputProfile` in the output intent (it was written under another name).
+- The XMP metadata escapes `&` and `<` in its text fields (the packet was invalid XML).
 - `PdfConformance::is_layering_allowed` is `false` for PDF/A-1b and PDF/A-1a, which forbid optional content.
-- Saving a document no longer panics when every bookmark points at a page that does not exist, for example after the pages were removed from a parsed document. The outline `/Count` now counts only the bookmarks that are written.
-- Reading a CMap (`/ToUnicode` or a Type0 `/Encoding`) no longer panics on a multi-byte character inside a hex token such as `<000é000>`; the token is an error and only costs that font its map.
-- A `begincidrange` whose destination runs past `u32::MAX` maps the affected codes to CID 0 (notdef) instead of overflowing.
-- Hostile files no longer make the parser loop, run out of memory or overflow the stack. A bookmark `/Next` cycle stops with a warning. References that fan out (a 2 KB file took 1.6 GB) are inlined within a budget of 2 million objects and 256 MiB per document. A page tree whose `/Count` is huge no longer panics with `capacity overflow` (the parser, `optimize_text` and the form reader read the page list page by page). Image and soft-mask sizes that overflow are rejected. A form field value that refers to itself overflowed the stack: values are read to a depth of 8 and 4096 objects.
-- Every stream read from a document inflates to at most 256 MiB (CMaps 16 MiB), and `RawImage::decode_from_bytes` sets limits of 512 MiB and 2^20 pixels per side.
-- `q`, `BMC` and `BDC` nest at most 256 levels deep (deeper ones are counted and warned about once), and a repeated `W` or `W*` on a path that is already clipped is skipped: 28 KB of them produced 4 million points. The SVG output caps `q` the same way.
-- ToUnicode and CID CMaps are limited to 2^20 entries and 1024 codespace ranges, a `usecmap` chain no longer takes quadratic time, and the CFF width scan stops after 10,000 steps per glyph (subroutine fan-out hung it). `/W` runs and the synthetic sfnt of a CFF font no longer overflow.
-- A multi-byte first character of a timezone offset, and offset parts that overflow, no longer panic in the date parser.
-- The arc of a rounded corner is cut into at most 256 segments (a radius of 1e5 made a million points).
-- Simple TrueType fonts without a Unicode character map keep the glyphs of their codes through parse and save. A saved page from macOS Quartz kept none of its text before.
-- A simple font with an embedded CFF program (`/Subtype /Type1` with `/FontFile3 /Type1C`, as Quartz, Distiller and ps2pdf write it) survives parse and save. A bare CFF font had no character map, so no character found a glyph on save and the font was dropped, with the text unreadable. The font now gets a map from its glyph names (Adobe Glyph List).
-- The text of a simple font follows its `/Encoding` (`StandardEncoding`, `MacRomanEncoding`, `WinAnsiEncoding` and `/Differences`) and the built-in encoding of its CFF program, where it used to read every code as WinAnsi (`ƒtats-Unis` for `États-Unis`). With poppler as the reference, parse, save and parse again keeps 100% of the words of an Apple CFF PDF and about 80% of two TeX PDFs; it was 0%, 7% and 5%.
-- The SVG output (`PdfPage::to_svg`, `PdfDocument::page_to_svg`, the wasm `Pdf_PageToSvg`) escapes every string it takes from a PDF: the tags of marked content, marker ids, layer ids and names, link targets, font names and the names of unknown operators. A crafted PDF could add an `onmouseover` attribute or a `<script>` element through them, which runs wherever the SVG is inlined into a page, as the web demo does. A link other than `http`, `https`, `mailto`, `tel` or a relative reference (`javascript:`, `data:`) is left out with a warning. Font names in the `@font-face` rule and the `<text>` elements keep only letters, digits and `.`, `-`, `+`, `_`.
+- Fix a panic on save when every bookmark points at a missing page. The outline `/Count` counts only the bookmarks that are written.
+- Fix a panic on a CMap (`/ToUnicode` or a Type0 `/Encoding`) with a multi-byte character inside a hex token such as `<000é000>`. The token is an error and only that font loses its map.
+- Fix an overflow in a `begincidrange` whose destination runs past `u32::MAX`. The affected codes map to CID 0 (notdef).
+- Hostile files no longer make the parser loop, run out of memory, overflow the stack or panic (huge page counts, overflowing image sizes). Reference inlining is limited to 2 million objects and 256 MiB per document, form field values to a depth of 8 and 4096 objects, and a bookmark `/Next` cycle stops with a warning.
+- Streams read from a document inflate to at most 256 MiB (CMaps 16 MiB), and `RawImage::decode_from_bytes` limits an image to 512 MiB and 2^20 pixels per side.
+- `q`, `BMC` and `BDC` nest at most 256 levels deep (the SVG output caps `q` the same way), and a repeated `W` or `W*` on an already clipped path is skipped.
+- ToUnicode and CID CMaps are limited to 2^20 entries and 1024 codespace ranges, a `usecmap` chain no longer takes quadratic time, and the CFF width scan stops after 10,000 steps per glyph. `/W` runs and the synthetic sfnt of a CFF font no longer overflow.
+- The date parser no longer panics on a multi-byte first character of a timezone offset or on offset parts that overflow.
+- The arc of a rounded corner is cut into at most 256 segments (a huge radius made millions of points).
+- Simple TrueType fonts without a Unicode character map keep the glyphs of their codes through parse and save (a page from macOS Quartz lost its text).
+- A simple font with an embedded CFF program (`/Subtype /Type1` with `/FontFile3 /Type1C`) survives parse and save (it was dropped). Its character map comes from the glyph names (Adobe Glyph List).
+- The text of a simple font follows its `/Encoding` (`StandardEncoding`, `MacRomanEncoding`, `WinAnsiEncoding` and `/Differences`) and the built-in encoding of its CFF program (every code was read as WinAnsi).
+- The SVG output (`PdfPage::to_svg`, `PdfDocument::page_to_svg`, the wasm `Pdf_PageToSvg`) escapes every string it takes from a PDF, so a crafted PDF can no longer inject an attribute or a `<script>` element. Links other than `http`, `https`, `mailto`, `tel` and relative references are left out with a warning, and font names keep only letters, digits and `.`, `-`, `+`, `_`.
 
 ## 0.12.14 - 2026-11-21
 
@@ -130,7 +127,7 @@ All notable changes to printpdf are documented in this file. The format follows
 
 - `from_html` supports `float: footnote`. A footnote is printed at the bottom of the page where its call appears and continues on the next page if it does not fit.
 - Footnote calls and markers come from the `footnote` counter (`content: none` on `::footnote-call` and `::footnote-marker` turns them off). `@page { @footnote { ... } }` styles the area with `border-top`, `padding`, `margin-top` and `max-height`.
-- Add `--azul-margin-note: outside` for absolutely positioned boxes inside multi-column blocks. The box is placed outside the block at the height of its line. This is a layout extension, not CSS.
+- Add `--azul-margin-note: outside`, a layout extension (not CSS) that places an absolutely positioned box in a multi-column block outside the block, at the height of its line.
 
 ### Changed
 
@@ -154,7 +151,7 @@ All notable changes to printpdf are documented in this file. The format follows
 
 ### Changed
 
-- `from_html` now converts each page to PDF operations as the layout cuts it (azul-layout `layout_document_paged_streaming`) instead of keeping every page's display list. Output is unchanged. Peak memory for a 227-page document drops from 599 MB to 437 MB (debug build).
+- `from_html` converts each page to PDF operations as the layout cuts it (azul-layout `layout_document_paged_streaming`), which lowers the peak memory. The output is unchanged.
 
 ## 0.12.10 - 2026-11-18
 
@@ -162,8 +159,8 @@ All notable changes to printpdf are documented in this file. The format follows
 
 - Add the `forms` module: `parse_form_fields` reads a PDF's AcroForm fields, `fill_form` fills or flattens them and stamps drawings onto pages, `fields_svg` draws field values as SVG.
 - `text_boxes` words now record their standard-14 font, fill colour and whether they are invisible (`Tr 3`).
-- Add `show_placed_glyphs(fonts, size, glyphs, actual_text)` and `PlacedGlyph` to write glyphs where an external text layout placed them. It emits one `TJ` per font stretch, kerned against the `/W` widths from `glyph_pdf_width`, and uses text rise for marks. Rotated text matrices work.
-- Add `actual_text_span(text)`, the `/ActualText` span the HTML renderer wraps glyph runs in. `show_placed_glyphs` uses it when given text, so letters that share one glyph copy and search as written. Saving with `optimize` drops the span where the glyphs already read the same.
+- Add `show_placed_glyphs(fonts, size, glyphs, actual_text)` and `PlacedGlyph` to write glyphs where an external text layout placed them. It writes one kerned `TJ` per font stretch, uses text rise for marks and works with rotated text matrices.
+- Add `actual_text_span(text)`, the `/ActualText` span that the HTML renderer wraps around glyph runs. `show_placed_glyphs` uses it when given text, and saving with `optimize` drops it where the glyphs already read the same.
 
 ### Changed
 
@@ -171,7 +168,7 @@ All notable changes to printpdf are documented in this file. The format follows
 
 ### Fixed
 
-- Fix SVG `<path>` in `from_html`: strokes were missing and fills printed as solid boxes. Strokes are now written as PDF strokes (width, caps, joins, miter limit, dashes) and fills are clipped to the path with its fill rule. A mask that is only an image is still painted unclipped.
+- Fix SVG `<path>` in `from_html` (strokes were missing and fills were solid boxes). A mask that is only an image is still painted unclipped.
 - Fix the SVG renderer drawing cubic curves as quadratics and placing shapes under a `cm` transform in the wrong place.
 - Fix `re` when reading a PDF: it now appends a closed rectangle to the current path, so `re f` no longer draws nothing and `re W n` no longer paints a box.
 - Fix runs in synthetic bold, which are now filled and stroked.
@@ -188,7 +185,7 @@ All notable changes to printpdf are documented in this file. The format follows
 ### Changed
 
 - Update azul-css, azul-core and azul-layout to 0.0.17 (azul#476). The HTML components use azul-core's `ComponentCodegen`.
-- `from_html*`, `xml_to_pdf_pages` and `add_xml_to_document` decode and embed only the pictures the pages draw, once each (#290). Rendering a 1053-page book page by page with 57 pictures drops from 22 to 3.5 minutes. `from_html_debug*` no longer decodes pictures twice. `bridge::resolve_html_images` still decodes a whole map.
+- `from_html*`, `xml_to_pdf_pages` and `add_xml_to_document` decode and embed only the pictures the pages draw, once each (#290). `from_html_debug*` no longer decodes pictures twice, and `bridge::resolve_html_images` still decodes a whole map.
 - A shown picture with a missing or undecodable entry is now a warning naming its `src` instead of an error. An unused entry can no longer fail the call.
 - Write black-and-white pictures with 1 bit per pixel (#290). They are Flate-compressed even when JPEG is requested.
 - Write one text object per line instead of one per word (#288). On a 1000-word page the content stream drops from 45 KB to 17 KB with positioned words and from 32 KB to 12 KB with flowing paragraphs.
@@ -200,10 +197,10 @@ All notable changes to printpdf are documented in this file. The format follows
 - Fix `from_html`, `from_html_with_cache` and `from_html_debug_with_cache` returning `Ok` with an empty document when the HTML loader could not read the page, for example on U+FFFE or a C0 control character. They now return `Err` with the loader's messages (#294, pdfocr #11).
 - Fix `PdfPage::to_svg` re-shaping glyphs in the browser. Shaped runs are now painted from glyph outlines with the PDF's `/W` advances, so Arabic joins, ligatures and Indic conjuncts render as in the PDF (#293).
 - Fix CID-keyed CFF fonts read from a PDF losing glyph widths when the first hint operator sits in a subroutine.
-- Fix HTML text ignoring colour alpha (#287). `color: transparent` is now invisible text (`3 Tr`) that stays selectable and searchable, and `rgba()` text uses an `ExtGState` alpha. Translucent inline `background-color` is fixed the same way.
+- Fix HTML text ignoring color alpha (#287). `color: transparent` is invisible but selectable text (`3 Tr`), `rgba()` text uses an `ExtGState` alpha, and a translucent inline `background-color` works the same way.
 - Fix `RawImage::optimize` dithering before scaling down, which turned a flat grey all white. Dithering is now the last step.
 - Fix bookmarks on the same page losing their insertion order (#282).
-- Fix the bundled base-14 subsets having no space glyph, so every space fell back to a system font. Each of the 14 subsets now has an empty `space` glyph. `!`, `”` and a few others are still missing (#288).
+- Fix the missing space glyph in the bundled base-14 subsets (every space fell back to a system font). `!`, `”` and a few other glyphs are still missing (#288).
 - Fix azul#478: a table that overflows a page now fills every non-final page. The page-break regression tests (#291) run by default.
 
 ## 0.12.8 - 2026-09-04
@@ -255,7 +252,7 @@ All notable changes to printpdf are documented in this file. The format follows
 
 ### Fixed
 
-- Text selection in Chrome and Edge (PDFium) now spans the whole line for text from the HTML and layout pipelines. The serializer merges per-glyph `Tm` and `TJ` pairs on one baseline into a single kerned `TJ`. Rendering is unchanged.
+- Text selection in Chrome and Edge (PDFium) spans the whole line for text from the HTML and layout pipelines, because the serializer merges per-glyph `Tm` and `TJ` pairs on one baseline into one kerned `TJ`. Rendering is unchanged.
 
 ## 0.12.3 - 2026-07-23
 
@@ -474,7 +471,7 @@ External fonts embed as an empty `/FontFile2` in this release; use 0.10.1 or lat
 - **Breaking:** `PdfResources` fonts are `PdfFont` values, which hold the `ParsedFont` in `parsed_font`.
 - **Breaking:** the `image` and `svg2pdf` dependencies are optional. `RawImage::decode_from_bytes` needs the `images` feature, and the `svg` module needs the new `svg` feature, which is not a default.
 - HTML to PDF now runs on azul-layout's text3 layout and display list, with new border, pagination, text clipping and hyphenation handling. The `html` feature enables hyphenation.
-- Font internals moved to azul-layout (see Removed). With `text_layout`, `ParsedFont`, `OwnedGlyph`, `FontType`, `FontMetrics` (azul's `PdfFontMetrics`) and `PdfFontParseWarning` are azul-layout's types, re-exported by printpdf. `ParsedFont` implements `Serialize`, `Deserialize`, `PartialEq` and `Debug` there and has its own `from_bytes`.
+- Font internals moved to azul-layout (see Removed). With `text_layout`, `ParsedFont`, `OwnedGlyph`, `FontType`, `FontMetrics` (azul's `PdfFontMetrics`) and `PdfFontParseWarning` are azul-layout's types, re-exported by printpdf.
 - Without `text_layout`, printpdf provides a stand-in `ParsedFont`, `FontMetrics` and `FontType`.
 - Dependencies: lopdf 0.35 to 0.39, `allsorts` 0.16 instead of `allsorts-subset-browser`, and azul 0.0.6 from crates.io.
 
