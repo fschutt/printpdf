@@ -7,30 +7,35 @@ All notable changes to printpdf are documented in this file. The format follows
 
 ### Added
 
-- `PdfDocument::replace_builtin_font` embeds a font of your own for text that is set in a standard font, as PDF/A and PDF/X require.
-- The feature `include_base_fonts` (off by default) embeds subsets of PDFium's Foxit fonts (BSD-3-Clause, in `third_party/foxit-fonts`) for the standard fonts of PDF/A and PDF/X documents that have no replacement. `scripts/gen_base14_fonts.py` generates them, and the metrics of the standard fonts, from the Foxit fonts that pdf.js ships.
+- `PdfDocument::replace_builtin_font` embeds your own font for text in a standard font. PDF/A and PDF/X require this.
+- The feature `include_base_fonts` is off by default. It embeds the Foxit fonts of PDFium (BSD-3-Clause) for standard fonts in PDF/A and PDF/X documents. `scripts/gen_base14_fonts.py` generates them and the standard-font metrics from the files pdf.js ships.
 
 ### Changed
 
-- **Breaking:** printpdf no longer contains the font files of the 14 standard fonts (they were proprietary or GPL), only their metrics (#308, #309).
-- The metrics of the standard fonts are measured from the Foxit fonts of PDFium (BSD-3-Clause), not read from Adobe's AFM files, and the crate license is `MIT AND BSD-3-Clause`. The widths equal Adobe's except for 16 of 3,007 codes, which `third_party/README.md` lists.
-- `BuiltinFont::get_parsed_font` returns a face built from these metrics, with the advance widths of the 256 one-byte codes and no glyph outlines. It measures text like the standard font but cannot be embedded or drawn.
-- **Breaking:** PDF/A and PDF/X files embed the standard fonts only with the feature `include_base_fonts`. Without it, a standard font that has no `PdfDocument::replace_builtin_font` replacement is written unembedded, and the save warns.
-- HTML text in `Helvetica`, `Times`, `Courier`, `Symbol`, `ZapfDingbats` and their CSS names (`Arial`, `Times New Roman`, `Courier New`, ...) is laid out with the metrics of the standard font and written with the standard font, which is no longer embedded. A font in `XmlRenderOptions::fonts` with the same name still wins and is embedded.
-- `TextItem::GlyphIds` in a standard font are the one-byte codes of `get_parsed_font` and are written as such (they were two-byte codes).
+- **Breaking:** printpdf contains no font files for the 14 standard fonts. They were proprietary or GPL (#308, #309). It keeps their metrics.
+- The standard-font metrics are measured from the Foxit fonts of PDFium (BSD-3-Clause). printpdf does not read Adobe's AFM files. The crate license is `MIT AND BSD-3-Clause`.
+- The widths equal Adobe's except for 16 of 3,007 codes. `third_party/README.md` lists them.
+- `BuiltinFont::get_parsed_font` returns a face built from these metrics. It has the advance widths of the 256 one-byte codes and no outlines. It measures text like the standard font but cannot be embedded or drawn.
+- **Breaking:** PDF/A and PDF/X files embed standard fonts only with the feature `include_base_fonts`. Without it, a standard font stays unembedded unless `PdfDocument::replace_builtin_font` replaces it. The save warns.
+- HTML text in `Helvetica`, `Times`, `Courier`, `Symbol`, `ZapfDingbats` and their CSS names (`Arial`, `Times New Roman`, `Courier New`) uses the standard-font metrics. The text is written with the standard font, which is not embedded.
+- A font in `XmlRenderOptions::fonts` with the same name still wins. It is embedded.
+- `TextItem::GlyphIds` in a standard font are the one-byte codes of `get_parsed_font`. They were two-byte codes.
 - `optimize_text` also drops a redundant `/ActualText` on text in a Latin standard font.
 - The web demo and `tests/wasm_api_demo_boot.rs` register only Roboto and Noto Sans JP.
+- **Breaking:** printpdf contains no CMYK profile. The one it had was under Adobe's Color Profile Bundling Agreement.
+- PDF/X files and CMYK-only PDF/A files need the new `PdfDocumentInfo::output_intent` (`OutputIntent`). Without it, a PDF/X file has no output intent and saving reports an error.
 
 ### Removed
 
 - **Breaking:** `BuiltinFont::get_subset_font` and the `defaultfonts/` directory.
-- The proprietary and GPL font files in `examples/assets/fonts` (including `PDFASymbol.woff2`) and `scripts/add_space_glyphs.py`. Tests use Roboto or the metrics faces instead.
+- The proprietary and GPL font files in `examples/assets/fonts`, including `PDFASymbol.woff2`, and `scripts/add_space_glyphs.py`. Tests use Roboto or the metrics faces instead.
+- The CMYK profile `src/res/CoatedFOGRA39.icc` and its license text.
 
 ### Fixed
 
-- The glyph names `onesuperior`, `twosuperior` and `threesuperior` decode to `¹`, `²` and `³` in the encodings of simple fonts (they were unknown).
-- `examples/assets/fonts/OFL.txt` names Noto Sans JP, the font it covers, and `Roboto-LICENSE.txt` holds the Apache License of Roboto.
-- The subset tag of an embedded font is six uppercase letters for every font id (ISO 32000-1, 9.6.4). Fonts of an HTML layout and replaced standard fonts had an invalid tag, and PDF/A-1 files lacked their `/CIDSet`.
+- The glyph names `onesuperior`, `twosuperior` and `threesuperior` decode in the encodings of simple fonts. They were unknown.
+- `examples/assets/fonts/OFL.txt` names Noto Sans JP, the font it covers. `Roboto-LICENSE.txt` holds the Apache License of Roboto.
+- The subset tag of an embedded font is six uppercase letters for every font id (ISO 32000-1, 9.6.4). Fonts of an HTML layout and replaced standard fonts had an invalid tag. PDF/A-1 files lacked their `/CIDSet`.
 
 ## 0.13.0 - 2026-11-25
 

@@ -26,10 +26,28 @@ fn text_ops(font: PdfFontHandle) -> Vec<Op> {
     ]
 }
 
+/// A header-only CMYK ICC profile, as in `tests/output_intent.rs`.
+fn header_only_cmyk_profile() -> Vec<u8> {
+    let mut icc = vec![0u8; 132];
+    icc[0..4].copy_from_slice(&132u32.to_be_bytes()); // size
+    icc[8..12].copy_from_slice(&[2, 0x10, 0, 0]); // version 2.1.0
+    icc[12..16].copy_from_slice(b"prtr");
+    icc[16..20].copy_from_slice(b"CMYK");
+    icc[20..24].copy_from_slice(b"Lab ");
+    icc[36..40].copy_from_slice(b"acsp");
+    icc
+}
+
+/// The CMYK profile that PDF/X files need as output intent.
+fn cmyk_intent() -> OutputIntent {
+    OutputIntent::new(IccProfile::new(header_only_cmyk_profile(), IccProfileType::Cmyk), "OWN39")
+}
+
 /// A document with default content and one embedded font.
 fn document(conformance: PdfConformance) -> PdfDocument {
     let mut doc = PdfDocument::new("Preflight test");
     doc.metadata.info.conformance = conformance;
+    doc.metadata.info.output_intent = Some(cmyk_intent());
     let font = ParsedFont::from_bytes(FONT, 0, &mut Vec::new()).expect("font");
     let id = doc.add_font(&font);
     doc.pages.push(PdfPage::new(
@@ -128,6 +146,7 @@ fn a_standard_that_needs_embedded_fonts_embeds_a_replaced_builtin_font() {
     ] {
         let mut doc = PdfDocument::new("Builtin");
         doc.metadata.info.conformance = conformance.clone();
+        doc.metadata.info.output_intent = Some(cmyk_intent());
         doc.pages.push(PdfPage::new(
             Mm(210.0),
             Mm(297.0),

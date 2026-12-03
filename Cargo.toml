@@ -7,8 +7,7 @@ authors = [
 ]
 repository = "https://github.com/fschutt/printpdf"
 homepage = "https://github.com/fschutt/printpdf"
-# BSD-3-Clause: the Foxit fonts of PDFium (third_party/foxit-fonts). The metrics of the 14 standard
-# fonts are measured from them, and the feature `include_base_fonts` embeds subsets of them.
+# BSD-3-Clause: the Foxit fonts of PDFium (third_party/foxit-fonts) and the metrics measured from them.
 license = "MIT AND BSD-3-Clause"
 readme = "README.md"
 description = "Rust library for reading and writing PDF files"
@@ -192,9 +191,9 @@ html_multithreaded = [
 # NOTE: azul-layout's `svg` feature references `crate::cpurender` (in xml/svg.rs) without
 # enabling it, so we must pull in `azul-layout/cpurender` as well.
 svg = ["html", "dep:svg2pdf", "azul-layout/svg", "azul-layout/cpurender"]
-# Fonts for the 14 standard fonts, embedded where the conformance needs every font embedded
-# (PDF/A, PDF/X): TrueType subsets of PDFium's Foxit fonts (BSD-3-Clause, third_party/foxit-fonts),
-# 433 KB in the binary. Without it the standard fonts are not embedded there.
+# Embeds the 14 standard fonts in PDF/A and PDF/X files (see `BuiltinFont`).
+# They are TrueType subsets of the Foxit fonts of PDFium (third_party/foxit-fonts).
+# They add 433 KB to the binary.
 include_base_fonts = []
 # Image decoding support
 images = ["dep:image"]

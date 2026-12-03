@@ -34,7 +34,12 @@ Experimental features:
     - Each finding has a severity, a location and a rule id
     - The preflight is not a certification and does not replace veraPDF or Acrobat Preflight
 - PDF/A-1b, PDF/A-2b and PDF/X-1a:2001 output (`PdfConformance`) writes the XMP identification, an output intent with a color profile and the header version of the standard
-    - Embedded fonts are required and printpdf has no font files for the 14 built-in fonts, so register a replacement for each one the document uses with `PdfDocument::replace_builtin_font`, or turn on the feature `include_base_fonts` (subsets of PDFium's Foxit fonts, BSD-3-Clause)
+    - Embedded fonts are required, and printpdf has no font files for the 14 built-in fonts
+    - Register a replacement for each built-in font the document uses with `PdfDocument::replace_builtin_font`
+    - Or turn on the feature `include_base_fonts`, which embeds the Foxit fonts of PDFium (BSD-3-Clause)
+    - PDF/X files and CMYK-only PDF/A files need a CMYK profile as output intent, and printpdf contains none
+    - Set the profile in `PdfDocumentInfo::output_intent`. The printing company supplies it, and eci.org offers the ECI profiles
+    - Without the profile the save reports an error
     - Forbidden content, such as transparency in PDF/A-1, layers and mixed RGB and CMYK, is written as it is and the save warns
     - The files pass printpdf's own preflight, the PDF/A-1b and PDF/A-2b test documents pass veraPDF 1.30, and the PDF/X files are not checked by veraPDF
 - XHTML layouting for simple page layout, using `azul-layout` and `xmlparser`
@@ -311,6 +316,6 @@ Here are some resources I found while working on this library:
 
 ## License / Support
 
-Library is licensed MIT. The Foxit fonts of PDFium in `third_party/foxit-fonts` and the metrics of the 14 standard fonts that are measured from them are BSD-3-Clause.
+Library is licensed MIT. The Foxit fonts of PDFium in `third_party/foxit-fonts` are BSD-3-Clause. So are the standard-font metrics measured from them.
 
 You can donate (one-time or recurrent) at https://github.com/sponsors/fschutt. Thanks!

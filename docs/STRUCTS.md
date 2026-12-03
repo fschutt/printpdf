@@ -75,6 +75,33 @@ interface PdfDocumentInfo {
     subject: string;
     // Identifier associated with the document.
     identifier: string;
+    // CMYK profile of the output intent of PDF/X files and of PDF/A files that use only CMYK.
+    // Left out when the document has none. PDF/X files and CMYK-only PDF/A files need it.
+    outputIntent?: OutputIntent;
+}
+```
+
+```typescript
+// The print condition of a PDF/X file: an ICC profile and its name.
+interface OutputIntent {
+    // The profile: the bytes of the ICC file and how to embed them.
+    profile: IccProfile;
+    // The name of the print condition, for example "FOGRA39L".
+    identifier: string;
+    // A description of the print condition for people.
+    info: string;
+}
+
+// An ICC profile with the settings used to embed it.
+interface IccProfile {
+    // The bytes of the ICC file.
+    icc: number[];
+    // The color model: "cmyk", "rgb" or "greyscale".
+    iccType: string;
+    // Write an /Alternate entry.
+    hasAlternate: boolean;
+    // Write a /Range entry.
+    hasRange: boolean;
 }
 ```
 

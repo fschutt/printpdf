@@ -6,8 +6,8 @@
 //! filters and active content the file uses. Then it
 //!
 //! - sets the header version of PDF/A files,
-//! - adds the output intent: the FOGRA39 CMYK profile with `/S /GTS_PDFX` for PDF/X, and for PDF/A
-//!   an sRGB profile (or the FOGRA39 profile when only CMYK is used) with `/S /GTS_PDFA1`,
+//! - adds the output intent. PDF/X gets a CMYK profile with `/S /GTS_PDFX`. PDF/A gets an sRGB
+//!   profile with `/S /GTS_PDFA1`, or a CMYK profile when only CMYK is used (see `OutputIntent`),
 //! - adds the XMP metadata stream,
 //! - and pushes a warning for everything the standard does not allow. Content is never changed.
 
@@ -24,16 +24,13 @@ use lopdf::{
 
 use super::icc_to_stream;
 use crate::{
-    color::IccProfile, IccProfileType, PdfConformance, PdfDocument, PdfWarnMsg,
+    color::IccProfile, IccProfileType, OutputIntent, PdfConformance, PdfDocument, PdfWarnMsg,
 };
 
 /// The sRGB profile of PDF/A-2 and PDF/A-3 files (ICC version 4.2). A copy of `sRGB-v4.icc` of
 /// svg2pdf 0.13.0, licensed CC0 (see `sRGB-v4.icc.LICENSE.txt` next to it). PDF/A-1 needs a
 /// version 2 profile, which [`srgb_v2_profile`] builds.
 const SRGB_PROFILE: &[u8] = include_bytes!("../res/sRGB-v4.icc");
-/// The CMYK profile "Coated FOGRA39".
-const FOGRA39_PROFILE: &[u8] = include_bytes!("../res/CoatedFOGRA39.icc");
-const FOGRA39_LICENSE: &str = include_str!("../res/CoatedFOGRA39.icc.LICENSE.txt");
 
 /// The most nesting that the scan follows in one object.
 const MAX_DEPTH: usize = 32;
@@ -223,8 +220,14 @@ fn scan_content(stream: &LoStream, usage: &mut Usage) {
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 enum PdfaProfile {
     Srgb,
-    Fogra39,
+    Cmyk,
 }
+
+/// The end of the error text for a file that needs a CMYK profile and has none.
+const NO_CMYK_PROFILE: &str = "printpdf contains no CMYK profile. Set \
+                               PdfDocumentInfo::output_intent to the profile of the print \
+                               condition. The printing company supplies it. eci.org offers the \
+                               ECI profiles.";
 
 /// The output intent and the XMP metadata of the catalog, the header version, and the warnings
 /// about content that the standard does not allow. See the module docs.
@@ -243,23 +246,48 @@ pub(super) fn apply(
     let usage = if needs_scan { scan(doc) } else { Usage::default() };
     doc.version = conformance.header_version().to_string();
 
+    let cmyk = pdf.metadata.info.output_intent.as_ref();
     let mut pdfa_profile = None;
     if conformance.must_have_icc_profile() {
+        let label = conformance.get_identifier_string();
         let profile = if conformance.is_pdfa() {
-            // One output intent can name one profile. RGB and gray are the common case; a
-            // document that only uses CMYK gets the CMYK profile.
-            let profile = if usage.cmyk && !usage.rgb {
-                PdfaProfile::Fogra39
+            // One output intent names one profile. RGB and gray are the common case.
+            // A document that only uses CMYK gets the CMYK profile.
+            let cmyk_only = usage.cmyk && !usage.rgb;
+            let profile = if cmyk_only && cmyk.is_some() {
+                PdfaProfile::Cmyk
             } else {
                 PdfaProfile::Srgb
             };
+            if cmyk_only && cmyk.is_none() {
+                warnings.push(PdfWarnMsg::error(
+                    0,
+                    0,
+                    format!(
+                        "{label}: the document uses only DeviceCMYK, which needs a CMYK output \
+                         intent. The output intent is the sRGB profile, which does not cover \
+                         DeviceCMYK. {NO_CMYK_PROFILE}"
+                    ),
+                ));
+            }
             pdfa_profile = Some(profile);
             Some(profile)
         } else {
             None
         };
-        let intent = output_intent(doc, profile, conformance.pdfa_part());
-        catalog.set("OutputIntents", Array(vec![Dictionary(intent)]));
+        match output_intent(doc, profile, conformance.pdfa_part(), cmyk) {
+            Some(intent) => {
+                catalog.set("OutputIntents", Array(vec![Dictionary(intent)]));
+            }
+            None => warnings.push(PdfWarnMsg::error(
+                0,
+                0,
+                format!(
+                    "{label}: the file has no output intent, which the standard requires. \
+                     {NO_CMYK_PROFILE}"
+                ),
+            )),
+        }
     }
 
     if conformance.must_have_xmp_metadata() {
@@ -276,7 +304,7 @@ pub(super) fn apply(
     if conformance.pdfa_part() == Some(1) {
         add_cid_sets(doc);
     }
-    if pdfa_profile == Some(PdfaProfile::Fogra39) && drop_rgb_annotation_colors(doc) {
+    if pdfa_profile == Some(PdfaProfile::Cmyk) && drop_rgb_annotation_colors(doc) {
         warnings.push(PdfWarnMsg::warning(
             0,
             0,
@@ -399,9 +427,19 @@ fn glyph_count(font: &[u8]) -> Option<usize> {
     })
 }
 
-/// The output intent dictionary: `/GTS_PDFA1` with sRGB or FOGRA39 for PDF/A, `/GTS_PDFX` with
-/// FOGRA39 for the rest. The profile is a new object of `doc`.
-fn output_intent(doc: &mut Document, pdfa: Option<PdfaProfile>, part: Option<u8>) -> LoDictionary {
+/// The output intent dictionary for the standard of `pdfa`. The profile is a new object of `doc`.
+///
+/// - PDF/A with the sRGB profile gets `/GTS_PDFA1` and the sRGB profile.
+/// - The other files get the CMYK profile of the document. PDF/A uses `/GTS_PDFA1` and the rest
+///   uses `/GTS_PDFX`.
+///
+/// The result is `None` when the CMYK profile is missing.
+fn output_intent(
+    doc: &mut Document,
+    pdfa: Option<PdfaProfile>,
+    part: Option<u8>,
+    cmyk: Option<&OutputIntent>,
+) -> Option<LoDictionary> {
     let registry = LoString("http://www.color.org".into(), Literal);
     if pdfa == Some(PdfaProfile::Srgb) {
         let (bytes, info) = if part == Some(1) {
@@ -413,7 +451,7 @@ fn output_intent(doc: &mut Document, pdfa: Option<PdfaProfile>, part: Option<u8>
             .with_alternate_profile(false)
             .with_range(false);
         let profile_id = doc.add_object(Stream(icc_to_stream(&profile)));
-        return LoDictionary::from_iter(vec![
+        return Some(LoDictionary::from_iter(vec![
             ("Type", Name("OutputIntent".into())),
             ("S", Name("GTS_PDFA1".into())),
             ("OutputConditionIdentifier", LoString("sRGB".into(), Literal)),
@@ -421,27 +459,31 @@ fn output_intent(doc: &mut Document, pdfa: Option<PdfaProfile>, part: Option<u8>
             ("RegistryName", registry),
             ("Info", LoString(info.into(), Literal)),
             ("DestOutputProfile", Reference(profile_id)),
-        ]);
+        ]));
     }
 
-    let description = "Commercial and special offset print acccording to ISO \
-                       12647-2:2004 / Amd 1, paper type 1 or 2 (matte or gloss-coated \
-                       offset paper, 115 g/m2), screen ruling 60/cm";
-    let profile = IccProfile::new(FOGRA39_PROFILE.to_vec(), IccProfileType::Cmyk)
-        .with_alternate_profile(false)
-        .with_range(true);
-    let profile_id = doc.add_object(Stream(icc_to_stream(&profile)));
+    let own = cmyk?;
     let subtype = if pdfa.is_some() { "GTS_PDFA1" } else { "GTS_PDFX" };
-    LoDictionary::from_iter(vec![
+    // The stream of an output intent profile has no `/Alternate`. The sRGB profile has none either.
+    let mut profile = own.profile.clone();
+    profile.has_alternate = false;
+    let profile_id = doc.add_object(Stream(icc_to_stream(&profile)));
+    Some(LoDictionary::from_iter(vec![
         ("S", Name(subtype.into())),
-        ("OutputCondition", LoString(description.into(), Literal)),
-        ("License", LoString(FOGRA39_LICENSE.into(), Literal)),
         ("Type", Name("OutputIntent".into())),
-        ("OutputConditionIdentifier", LoString("FOGRA39".into(), Literal)),
-        ("RegistryName", registry),
-        ("Info", LoString("Coated FOGRA39 (ISO 12647-2:2004)".into(), Literal)),
+        ("OutputConditionIdentifier", text_string(&own.identifier)),
+        ("Info", text_string(&own.info)),
         ("DestOutputProfile", Reference(profile_id)),
-    ])
+    ]))
+}
+
+/// A PDF text string: ASCII as it is, any other text as UTF-16BE with a byte order mark.
+fn text_string(text: &str) -> Object {
+    if text.is_ascii() {
+        LoString(text.as_bytes().to_vec(), Literal)
+    } else {
+        super::encode_text_to_utf16be(text)
+    }
 }
 
 /// An sRGB profile of ICC version 2.1 for PDF/A-1, which is based on ICC version 2: a matrix and
@@ -636,7 +678,7 @@ fn warn(
                 "the document has an embedded file, which only PDF/A-3 allows.".to_string(),
             );
         }
-        if usage.cmyk && pdfa_profile == Some(PdfaProfile::Srgb) {
+        if usage.cmyk && usage.rgb && pdfa_profile == Some(PdfaProfile::Srgb) {
             push(
                 "the document uses DeviceCMYK and DeviceRGB, but the file has one output intent, \
                  the sRGB profile, which does not cover DeviceCMYK. Use one of the two colour \

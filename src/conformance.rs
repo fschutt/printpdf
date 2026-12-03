@@ -12,14 +12,14 @@
 //!
 //! # What saving writes
 //!
-//! * PDF/X variants: the identifier of the standard (for example `"PDF/X-3:2002"`) in the
-//!   `/GTS_PDFXVersion` entry of the document info dictionary and in the XMP metadata, and an
-//!   output intent (`/S /GTS_PDFX`) with the embedded CMYK profile "Coated FOGRA39". PDF/X-1a:2001
-//!   gets the output intent too, because the standard requires one.
+//! * PDF/X variants write the identifier of the standard (for example `"PDF/X-3:2002"`) in the
+//!   `/GTS_PDFXVersion` entry of the document info dictionary and in the XMP metadata. They also
+//!   write an output intent (`/S /GTS_PDFX`) with a CMYK profile (see [`OutputIntent`]).
+//!   PDF/X-1a:2001 gets the output intent too.
 //! * PDF/A variants ([`is_pdfa`](PdfConformance::is_pdfa)): an XMP packet with the identification
 //!   (`pdfaid:part` and `pdfaid:conformance`) and the title, author, subject, keywords, creator,
 //!   producer and dates of the info dictionary, written as the same values; an output intent
-//!   (`/S /GTS_PDFA1`) with an embedded colour profile; the header version 1.4 (PDF/A-1) or 1.7
+//!   (`/S /GTS_PDFA1`) with an embedded color profile; the header version 1.4 (PDF/A-1) or 1.7
 //!   (PDF/A-2 and 3); the trailer `/ID`; the binary comment after the header; the XMP stream
 //!   without a filter; for PDF/A-1 a `/CIDSet` in the descriptor of every subset TrueType CID
 //!   font. No `/GTS_PDFXVersion`, and no `pdf:Trapped` in the XMP.
@@ -47,9 +47,10 @@
 //! * JavaScript, launch actions and embedded files (printpdf's own writer produces none of
 //!   them, so this applies to content that came from a parsed file);
 //! * device colour that the output intent does not cover: `DeviceRGB` needs an RGB profile and
-//!   `DeviceCMYK` a CMYK one. printpdf embeds the sRGB profile, or the FOGRA39 profile when the
-//!   document uses CMYK and no RGB. A document that uses both gets the sRGB profile and a
-//!   warning. `DeviceRGB` in PDF/X-1a is reported the same way;
+//!   `DeviceCMYK` a CMYK one. printpdf embeds the sRGB profile. A document that uses CMYK and no
+//!   RGB gets its CMYK profile (see [`OutputIntent`]). A document that uses both gets the sRGB
+//!   profile and a warning.
+//!   `DeviceRGB` in PDF/X-1a is reported the same way;
 //!   The bundled sRGB profile is ICC version 4. PDF/A-1 is based on ICC version 2, so a strict
 //!   PDF/A-1 validator can reject that profile; PDF/A-2 accepts it. Use the `A2B` variant when a
 //!   validator must pass. No external validator (veraPDF) was run on printpdf's output;
@@ -94,6 +95,8 @@
 //! identifier, no XMP metadata and no output intent, which gives the smallest files.
 
 use serde_derive::{Deserialize, Serialize};
+
+use crate::color::IccProfile;
 
 /// A PDF standard that a document claims to follow.
 ///
@@ -168,6 +171,65 @@ pub enum PdfConformance {
 impl Default for PdfConformance {
     fn default() -> Self {
         Self::Custom(CustomPdfConformance::default())
+    }
+}
+
+/// The print condition that the colors of a PDF/X file were prepared for.
+///
+/// It is an ICC profile and its name. printpdf writes it as the output intent of the file. A PDF/X
+/// document needs a CMYK output intent. So does a PDF/A document that uses only CMYK.
+///
+/// printpdf contains no CMYK profile. The printing company supplies the profile of its print
+/// condition. The ECI publishes profiles at eci.org. Set the profile in
+/// [`PdfDocumentInfo::output_intent`](crate::PdfDocumentInfo::output_intent). The save embeds it
+/// as it is. Without a profile the save reports an error.
+///
+/// Serialized to JSON with camelCase field names.
+///
+/// # Examples
+///
+/// ```
+/// use printpdf::*;
+///
+/// // A real document reads the ICC file of the print condition with `std::fs::read`.
+/// // This example uses a stand-in.
+/// let icc = vec![0u8; 128];
+/// let mut doc = PdfDocument::new("Print job");
+/// doc.metadata.info.conformance = PdfConformance::X3_2002_PDF_1_3;
+/// doc.metadata.info.output_intent = Some(
+///     OutputIntent::new(IccProfile::new(icc, IccProfileType::Cmyk), "FOGRA39L")
+///         .with_info("ISO Coated v2 (ECI)"),
+/// );
+/// ```
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OutputIntent {
+    /// The profile. Its `icc_type` sets the number of components (`/N`) of the profile stream.
+    pub profile: IccProfile,
+    /// `/OutputConditionIdentifier`: the name of the print condition, such as `FOGRA39L` or
+    /// `CGATS TR 001`.
+    pub identifier: String,
+    /// `/Info`: a description of the print condition for people. PDF/X requires it when the
+    /// identifier is not a registered name.
+    pub info: String,
+}
+
+impl OutputIntent {
+    /// An output intent with `profile`, named `identifier`. The description (`info`) is the
+    /// identifier. [`with_info`](Self::with_info) sets another one.
+    pub fn new(profile: IccProfile, identifier: &str) -> Self {
+        Self {
+            profile,
+            identifier: identifier.to_string(),
+            info: identifier.to_string(),
+        }
+    }
+
+    /// Sets the description of the print condition.
+    #[inline]
+    pub fn with_info(mut self, info: &str) -> Self {
+        self.info = info.to_string();
+        self
     }
 }
 
@@ -369,13 +431,14 @@ impl PdfConformance {
         }
     }
 
-    /// Whether saving writes an output intent with an embedded ICC profile: true for every
-    /// standard, and for a `Custom` profile with `requires_icc_profile`.
+    /// Whether saving writes an output intent with an embedded ICC profile. This is true for every
+    /// standard and for a `Custom` profile with `requires_icc_profile`.
     ///
-    /// PDF/X variants get `/S /GTS_PDFX` with the CMYK profile "Coated FOGRA39". PDF/A variants
-    /// get `/S /GTS_PDFA1` with an sRGB profile, or with the FOGRA39 profile when the document
-    /// uses DeviceCMYK and no DeviceRGB. Before this version PDF/X-1a:2001 returned false and
-    /// had no output intent, which the standard requires.
+    /// - PDF/X variants get `/S /GTS_PDFX` with a CMYK profile.
+    /// - PDF/A variants get `/S /GTS_PDFA1` with an sRGB profile. They get a CMYK profile when the
+    ///   document uses DeviceCMYK and no DeviceRGB.
+    ///
+    /// See [`OutputIntent`] for the CMYK profile.
     pub fn must_have_icc_profile(&self) -> bool {
         match *self {
             PdfConformance::Custom(ref c) => c.requires_icc_profile,

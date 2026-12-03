@@ -4481,6 +4481,8 @@ pub fn parse_document_info(dict: &LopdfDictionary) -> PdfDocumentInfo {
         keywords,
         subject,
         identifier,
+        // The output intent of a parsed file is not read.
+        output_intent: None,
     }
 }
 

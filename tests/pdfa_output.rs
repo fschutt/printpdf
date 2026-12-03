@@ -10,6 +10,27 @@ use printpdf::*;
 
 const FONT: &[u8] = include_bytes!("../examples/assets/fonts/RobotoMedium.ttf");
 
+/// A header-only CMYK ICC profile, as in `tests/output_intent.rs`.
+fn header_only_cmyk_profile() -> Vec<u8> {
+    let mut icc = vec![0u8; 132];
+    icc[0..4].copy_from_slice(&132u32.to_be_bytes()); // size
+    icc[8..12].copy_from_slice(&[2, 0x10, 0, 0]); // version 2.1.0
+    icc[12..16].copy_from_slice(b"prtr");
+    icc[16..20].copy_from_slice(b"CMYK");
+    icc[20..24].copy_from_slice(b"Lab ");
+    icc[36..40].copy_from_slice(b"acsp");
+    icc
+}
+
+/// `doc` with the CMYK profile that PDF/X files and CMYK-only PDF/A files need as output intent.
+fn with_a_cmyk_profile(mut doc: PdfDocument) -> PdfDocument {
+    doc.metadata.info.output_intent = Some(OutputIntent::new(
+        IccProfile::new(header_only_cmyk_profile(), IccProfileType::Cmyk),
+        "OWN39",
+    ));
+    doc
+}
+
 fn text_at(font: PdfFontHandle, y: f32, text: &str) -> Vec<Op> {
     vec![
         Op::StartTextSection,
@@ -115,7 +136,7 @@ fn document(conformance: PdfConformance, rgb: bool) -> PdfDocument {
         ),
     });
     doc.pages.push(PdfPage::new(Mm(210.0), Mm(297.0), ops));
-    doc
+    with_a_cmyk_profile(doc)
 }
 
 fn errors(findings: &[Finding]) -> Vec<(&'static str, &str)> {
@@ -705,7 +726,11 @@ fn the_bundled_fonts_replace_the_builtin_ones_where_fonts_must_be_embedded() {
         (PdfConformance::X3_2002_PDF_1_3, PreflightProfile::PdfX3_2002),
     ] {
         for font in BuiltinFont::all_ids() {
-            let doc = builtin_document(conformance.clone(), font, "Quick brown fox 0123");
+            let doc = with_a_cmyk_profile(builtin_document(
+                conformance.clone(),
+                font,
+                "Quick brown fox 0123",
+            ));
             let (bytes, warnings) = save(&doc);
             assert!(warnings.is_empty(), "{conformance:?} {font:?}: {warnings:#?}");
             let loaded = load(&bytes);

@@ -15,7 +15,8 @@
 //! An ICC profile is a data file that ties device numbers to real colors. An [`IccProfile`] is a
 //! profile plus the metadata needed to embed it. The `icc_profile` field of a color holds an id,
 //! but is ignored when the color is written: colors are always written in the device color spaces.
-//! An embedded profile is only used as the output intent that PDF/A conformance requires.
+//! printpdf uses an embedded profile as the output intent that PDF/A and PDF/X conformance
+//! require. See [`OutputIntent`](crate::OutputIntent).
 //!
 //! # Examples
 //!
@@ -330,7 +331,10 @@ impl SpotColor {
 }
 
 /// Color model of an ICC profile, which decides the number of components.
-#[derive(Debug, Copy, Clone, PartialEq)]
+///
+/// Serialized to JSON in kebab-case (`"cmyk"`, `"rgb"`, `"greyscale"`).
+#[derive(Debug, Copy, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum IccProfileType {
     /// Four components, alternate space DeviceCMYK.
     Cmyk,
@@ -341,7 +345,10 @@ pub enum IccProfileType {
 }
 
 /// An ICC color profile with the settings used to embed it as an `ICCBased` stream.
-#[derive(Debug, Clone, PartialEq)]
+///
+/// Serialized to JSON with camelCase field names.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct IccProfile {
     /// Binary Icc profile
     pub icc: Vec<u8>,

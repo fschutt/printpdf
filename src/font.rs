@@ -6,8 +6,7 @@
 //!
 //! - **Built-in fonts.** The 14 standard fonts (Times, Helvetica, Courier, Symbol, ZapfDingbats)
 //!   are expected to exist in every viewer, so nothing is embedded. They are written with
-//!   `/WinAnsiEncoding`, one byte per character, and cover Latin text only. printpdf has their
-//!   metrics (measured from PDFium's Foxit fonts), but no font files. See [`BuiltinFont`].
+//!   `/WinAnsiEncoding`, one byte per character, and cover Latin text only. See [`BuiltinFont`].
 //! - **Embedded fonts.** The font file (TrueType or OpenType) is copied into the PDF as a font
 //!   program, so the page looks the same everywhere and can use any script. printpdf writes
 //!   them as Type0 composite fonts with `/Encoding /Identity-H`: the content stream does not
@@ -690,12 +689,16 @@ pub enum Font {
 
 /// The 14 standard PDF fonts. Every viewer has them, so they are never embedded.
 ///
-/// printpdf has the metrics of these fonts (the widths and the font-wide values, measured from
-/// PDFium's Foxit fonts in `third_party/foxit-fonts`) to measure and lay out text, but no font files.
-/// The PDF names the font and the viewer draws the text with a font of its own.
-/// [`BuiltinFont::get_parsed_font`] gives a face with the metrics. PDF/A and PDF/X require
-/// embedded fonts: see [`PdfDocument::replace_builtin_font`](crate::PdfDocument::replace_builtin_font)
-/// and the feature `include_base_fonts`.
+/// The PDF names the font. The viewer draws the text with its own font.
+///
+/// printpdf has the metrics of these fonts and no font files.
+///
+/// - The metrics are the widths and the font-wide values. They are measured from the Foxit fonts
+///   of PDFium (BSD-3-Clause, in `third_party/foxit-fonts`).
+/// - [`BuiltinFont::get_parsed_font`] gives a face with the metrics.
+/// - PDF/A and PDF/X require embedded fonts. The feature `include_base_fonts` embeds the Foxit
+///   fonts. [`PdfDocument::replace_builtin_font`](crate::PdfDocument::replace_builtin_font)
+///   embeds a font of your own.
 ///
 /// Serialized with serde as kebab-case names, for example `"times-roman"`.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -753,16 +756,15 @@ impl BuiltinFont {
 
     /// A face with the metrics of this font, to measure text and lay it out with.
     ///
-    /// printpdf has no font file of the standard fonts: a PDF names them and the viewer draws
-    /// them with a font of its own. The face is built from the metrics of the font. It has the
-    /// advance width of every character the font encodes (the Windows-1252 characters for the
-    /// Latin fonts) and no glyph outlines, so it cannot be embedded or drawn. Text measured with
-    /// it is written with the standard font, as in [`PdfFontHandle::Builtin`](crate::PdfFontHandle).
+    /// The face is built from the metrics of the font. It has the advance width of every character
+    /// that the font encodes (the Windows-1252 characters for the Latin fonts). It has no glyph
+    /// outlines, so it cannot be embedded or drawn. Text measured with it is written with the
+    /// standard font, as in [`PdfFontHandle::Builtin`](crate::PdfFontHandle).
     ///
-    /// To embed fonts with the same metrics instead, for example for PDF/A, see
+    /// To embed fonts with the same metrics, for example for PDF/A, see
     /// [`PdfDocument::replace_builtin_font`](crate::PdfDocument::replace_builtin_font).
     ///
-    /// `None` if the face does not parse; the generated tables always parse.
+    /// `None` if the face does not parse. The generated tables always parse.
     pub fn get_parsed_font(&self) -> Option<ParsedFont> {
         ParsedFont::from_bytes(base14::metrics_face(*self), 0, &mut Vec::new())
     }
