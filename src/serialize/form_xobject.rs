@@ -15,7 +15,7 @@ use lopdf::{
 };
 
 use super::{
-    extgstate_dict,
+    extgstate_dict, fonts_to_save,
     pattern::{pattern_color_space_dict, write_patterns},
     prepare_fonts_for_streams, shading_dict, translate_operations, used_builtin_fonts,
     write_font_dict, PdfSaveOptions, RuntimeFontInfo,
@@ -34,8 +34,9 @@ pub(crate) struct SaveScope<'a> {
     pub xobjects: &'a BTreeMap<XObjectId, XObject>,
     /// How many forms enclose the content, so that a model nested too deeply is not written.
     pub depth: usize,
-    /// Whether the standard fonts of a scope are embedded (the standard requires it).
-    pub embed_builtin_fonts: bool,
+    /// Whether the standard requires every font to be embedded, so that a standard font that the
+    /// scope uses without a replacement is warned about.
+    pub must_embed_fonts: bool,
 }
 
 /// Writes every XObject of a scope as an object of `doc` and returns the `/XObject` dictionary.
@@ -126,7 +127,7 @@ fn write_form(
                 local,
                 &form.ops,
                 parent.depth.saturating_add(1),
-                parent.embed_builtin_fonts,
+                parent.must_embed_fonts,
                 opts,
                 warnings,
             );
@@ -176,19 +177,20 @@ pub(crate) fn write_local_scope(
     local: &PdfResources,
     ops: &[Op],
     depth: usize,
-    embed_builtin_fonts: bool,
+    must_embed_fonts: bool,
     opts: &PdfSaveOptions,
     warnings: &mut Vec<PdfWarnMsg>,
 ) -> LocalScope {
     let mut streams: Vec<&[Op]> = vec![ops];
     streams.extend(inheriting_streams(local));
+    let fonts = fonts_to_save(&local.fonts.map, &streams, must_embed_fonts);
     let (font_infos, subset_fonts) =
-        prepare_fonts_for_streams(&local.fonts.map, &streams, opts.subset_fonts, warnings);
+        prepare_fonts_for_streams(&fonts, &streams, opts.subset_fonts, warnings);
     let scope = SaveScope {
         font_infos: &font_infos,
         xobjects: &local.xobjects.map,
         depth,
-        embed_builtin_fonts,
+        must_embed_fonts,
     };
     let xobject_dict = write_xobjects(doc, &local.xobjects.map, &scope, opts, warnings);
     let pattern_dict = write_patterns(doc, &local.patterns.map, &scope, opts, warnings);
@@ -196,7 +198,7 @@ pub(crate) fn write_local_scope(
         doc,
         &subset_fonts,
         used_builtin_fonts(&streams),
-        embed_builtin_fonts,
+        must_embed_fonts,
         warnings,
     );
 

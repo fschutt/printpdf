@@ -6,7 +6,8 @@
 //!
 //! - **Built-in fonts.** The 14 standard fonts (Times, Helvetica, Courier, Symbol, ZapfDingbats)
 //!   are expected to exist in every viewer, so nothing is embedded. They are written with
-//!   `/WinAnsiEncoding`, one byte per character, and cover Latin text only. See [`BuiltinFont`].
+//!   `/WinAnsiEncoding`, one byte per character, and cover Latin text only. printpdf has their
+//!   metrics, from Adobe's AFM files, but no font files. See [`BuiltinFont`].
 //! - **Embedded fonts.** The font file (TrueType or OpenType) is copied into the PDF as a font
 //!   program, so the page looks the same everywhere and can use any script. printpdf writes
 //!   them as Type0 composite fonts with `/Encoding /Identity-H`: the content stream does not
@@ -689,6 +690,13 @@ pub enum Font {
 
 /// The 14 standard PDF fonts. Every viewer has them, so they are never embedded.
 ///
+/// printpdf has the metrics of these fonts (the widths and the font-wide values of Adobe's Core 14
+/// AFM files, in `third_party/adobe-core14-afm`) to measure and lay out text, but no font files.
+/// The PDF names the font and the viewer draws the text with a font of its own.
+/// [`BuiltinFont::get_parsed_font`] gives a face with the metrics. PDF/A and PDF/X require
+/// embedded fonts: see [`PdfDocument::replace_builtin_font`](crate::PdfDocument::replace_builtin_font)
+/// and the feature `include_base_fonts`.
+///
 /// Serialized with serde as kebab-case names, for example `"times-roman"`.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -725,26 +733,38 @@ pub enum BuiltinFont {
     ZapfDingbats,
 }
 
+mod base14;
 
-include!("../defaultfonts/mapping.rs");
+#[cfg(feature = "text_layout")]
+pub(crate) use base14::layout_font_handle;
+#[cfg(feature = "html")]
+pub(crate) use base14::{builtin_for_font_hash, metrics_face};
+#[cfg(feature = "include_base_fonts")]
+pub(crate) use base14::bundled_font;
 
 impl BuiltinFont {
-    /// The built-in font whose bundled subset font file is byte-identical to `bytes`, if any.
+    /// The standard font whose metrics face ([`BuiltinFont::get_parsed_font`]) is byte-identical
+    /// to `bytes`, if any.
     pub fn check_if_matches(bytes: &[u8]) -> Option<Self> {
-        let matching_based_on_len = match_len(bytes)?;
-        // if the length is equal, check for equality
-        if bytes == matching_based_on_len.get_subset_font().bytes.as_slice() {
-            Some(matching_based_on_len)
-        } else {
-            None
-        }
+        Self::all_ids()
+            .into_iter()
+            .find(|font| base14::metrics_face(*font) == bytes)
     }
 
-    /// Parses the bundled subset font file of this built-in font, so that its glyphs can be
-    /// measured and shaped. `None` if parsing fails.
+    /// A face with the metrics of this font, to measure text and lay it out with.
+    ///
+    /// printpdf has no font file of the standard fonts: a PDF names them and the viewer draws
+    /// them with a font of its own. The face is built from Adobe's AFM metrics. It has the
+    /// advance width of every character the font encodes (the Windows-1252 characters for the
+    /// Latin fonts) and no glyph outlines, so it cannot be embedded or drawn. Text measured with
+    /// it is written with the standard font, as in [`PdfFontHandle::Builtin`](crate::PdfFontHandle).
+    ///
+    /// To embed fonts with the same metrics instead, for example for PDF/A, see
+    /// [`PdfDocument::replace_builtin_font`](crate::PdfDocument::replace_builtin_font).
+    ///
+    /// `None` if the face does not parse; the generated tables always parse.
     pub fn get_parsed_font(&self) -> Option<ParsedFont> {
-        let subset = self.get_subset_font();
-        ParsedFont::from_bytes(&subset.bytes, 0, &mut Vec::new())
+        ParsedFont::from_bytes(base14::metrics_face(*self), 0, &mut Vec::new())
     }
 
     /// A CSS `font-family` list for this font, for example `"Times New Roman, Times, serif"`
@@ -798,69 +818,6 @@ impl BuiltinFont {
             | BuiltinFont::CourierOblique
             | BuiltinFont::CourierBoldOblique => "italic",
             _ => "normal",
-        }
-    }
-
-    /// The bundled font file of this font, already subset to the WinAnsi (Windows-1252)
-    /// characters, with the mapping from original to subset glyph ids.
-    pub fn get_subset_font(&self) -> SubsetFont {
-        use self::BuiltinFont::*;
-
-        SubsetFont {
-            bytes: match self {
-                TimesRoman => crate::utils::uncompress(include_bytes!(
-                    "../defaultfonts/Times-Roman.subset.ttf"
-                )),
-                TimesBold => crate::utils::uncompress(include_bytes!(
-                    "../defaultfonts/Times-Bold.subset.ttf"
-                )),
-                TimesItalic => crate::utils::uncompress(include_bytes!(
-                    "../defaultfonts/Times-Italic.subset.ttf"
-                )),
-                TimesBoldItalic => crate::utils::uncompress(include_bytes!(
-                    "../defaultfonts/Times-BoldItalic.subset.ttf"
-                )),
-                Helvetica => {
-                    crate::utils::uncompress(include_bytes!("../defaultfonts/Helvetica.subset.ttf"))
-                }
-                HelveticaBold => crate::utils::uncompress(include_bytes!(
-                    "../defaultfonts/Helvetica-Bold.subset.ttf"
-                )),
-                HelveticaOblique => crate::utils::uncompress(include_bytes!(
-                    "../defaultfonts/Helvetica-Oblique.subset.ttf"
-                )),
-                HelveticaBoldOblique => crate::utils::uncompress(include_bytes!(
-                    "../defaultfonts/Helvetica-BoldOblique.subset.ttf"
-                )),
-                Courier => {
-                    crate::utils::uncompress(include_bytes!("../defaultfonts/Courier.subset.ttf"))
-                }
-                CourierOblique => crate::utils::uncompress(include_bytes!(
-                    "../defaultfonts/Courier-Oblique.subset.ttf"
-                )),
-                CourierBold => crate::utils::uncompress(include_bytes!(
-                    "../defaultfonts/Courier-Bold.subset.ttf"
-                )),
-                CourierBoldOblique => crate::utils::uncompress(include_bytes!(
-                    "../defaultfonts/Courier-BoldOblique.subset.ttf"
-                )),
-                Symbol => {
-                    crate::utils::uncompress(include_bytes!("../defaultfonts/Symbol.subset.ttf"))
-                }
-                ZapfDingbats => crate::utils::uncompress(include_bytes!(
-                    "../defaultfonts/ZapfDingbats.subset.ttf"
-                )),
-            },
-            glyph_mapping: FONTS
-                .iter()
-                .filter_map(|(font_id, old_gid, new_gid, char)| {
-                    if *font_id == self.get_num() {
-                        Some((*old_gid, (*new_gid, char.to_string())))
-                    } else {
-                        None
-                    }
-                })
-                .collect(),
         }
     }
 
@@ -1808,7 +1765,7 @@ fn build_minimal_sfnt(
     cmap.extend_from_slice(&12u32.to_be_bytes()); // subtable offset
     cmap.extend_from_slice(&cmap_subtable);
 
-    build_sfnt(&[
+    build_sfnt(*b"OTTO", &[
         (*b"CFF ", cff_bytes),
         (*b"cmap", &cmap),
         (*b"head", &head),
@@ -1820,7 +1777,6 @@ fn build_minimal_sfnt(
 
 /// A `cmap` subtable of format 4 for the BMP characters in `map`, one segment for each run of
 /// consecutive characters with consecutive glyph ids.
-#[cfg(feature = "text_layout")]
 fn cmap_format4(map: &std::collections::BTreeMap<u16, u16>) -> Vec<u8> {
     // (start, end, delta) of each segment
     let mut segments: Vec<(u16, u16, u16)> = Vec::new();
@@ -1868,10 +1824,10 @@ fn cmap_format4(map: &std::collections::BTreeMap<u16, u16>) -> Vec<u8> {
     t
 }
 
-/// Assembles an `OTTO` font from `(tag, data)` tables given in ascending tag order, as the
-/// table directory requires, and computes each table's checksum.
-#[cfg(feature = "text_layout")]
-fn build_sfnt(tables: &[([u8; 4], &[u8])]) -> Vec<u8> {
+/// Assembles an sfnt from `(tag, data)` tables given in ascending tag order, as the table
+/// directory requires, and computes each table's checksum. `version` is `OTTO` for CFF outlines
+/// and `00 01 00 00` for TrueType.
+fn build_sfnt(version: [u8; 4], tables: &[([u8; 4], &[u8])]) -> Vec<u8> {
     fn checksum(data: &[u8]) -> u32 {
         let mut sum: u32 = 0;
         for chunk in data.chunks(4) {
@@ -1913,7 +1869,7 @@ fn build_sfnt(tables: &[([u8; 4], &[u8])]) -> Vec<u8> {
     }
 
     let mut out = Vec::with_capacity(offset);
-    out.extend_from_slice(b"OTTO");
+    out.extend_from_slice(&version);
     out.extend_from_slice(&num_tables.to_be_bytes());
     out.extend_from_slice(&search_range.to_be_bytes());
     out.extend_from_slice(&entry_selector.to_be_bytes());
@@ -2044,162 +2000,6 @@ pub fn get_normalized_widths_codes(
 
 /// Prefix of the `data:` URI a font is serialized as; the base64 of its source bytes follows.
 pub const FONT_B64_START: &str = "data:font/ttf;base64,";
-
-#[cfg(all(test, feature = "text_layout"))]
-mod test {
-    use std::collections::BTreeMap;
-
-    use crate::*;
-
-    pub const WIN_1252: &[char; 215] = &[
-        '!', '"', '#', '$', '%', '&', '\'', '(', ')', '*', '+', ',', '-', '.', '/', '0', '1', '2',
-        '3', '4', '5', '6', '7', '8', '9', ':', ';', '<', '=', '>', '?', '@', 'A', 'B', 'C', 'D',
-        'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V',
-        'W', 'X', 'Y', 'Z', '[', '\\', ']', '^', '_', '`', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h',
-        'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z',
-        '{', '|', '}', '~', '€', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', 'Ž', '‘',
-        '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', 'ž', 'Ÿ', '¡', '¢', '£', '¤', '¥', '¦',
-        '§', '¨', '©', 'ª', '«', '¬', '®', '¯', '°', '±', '²', '³', '´', 'µ', '¶', '·', '¸', '¹',
-        'º', '»', '¼', '½', '¾', '¿', 'À', 'Á', 'Â', 'Ã', 'Ä', 'Å', 'Æ', 'Ç', 'È', 'É', 'Ê', 'Ë',
-        'Ì', 'Í', 'Î', 'Ï', 'Ð', 'Ñ', 'Ò', 'Ó', 'Ô', 'Õ', 'Ö', '×', 'Ø', 'Ù', 'Ú', 'Û', 'Ü', 'Ý',
-        'Þ', 'ß', 'à', 'á', 'â', 'ã', 'ä', 'å', 'æ', 'ç', 'è', 'é', 'ê', 'ë', 'ì', 'í', 'î', 'ï',
-        'ð', 'ñ', 'ò', 'ó', 'ô', 'õ', 'ö', '÷', 'ø', 'ù', 'ú', 'û', 'ü', 'ý', 'þ', 'ÿ',
-    ];
-
-    const FONTS: &[(BuiltinFont, &[u8])] = &[
-        (
-            BuiltinFont::Courier,
-            include_bytes!("../examples/assets/fonts/Courier.ttf"),
-        ),
-        (
-            BuiltinFont::CourierOblique,
-            include_bytes!("../examples/assets/fonts/Courier-Oblique.ttf"),
-        ),
-        (
-            BuiltinFont::CourierBold,
-            include_bytes!("../examples/assets/fonts/Courier-Bold.ttf"),
-        ),
-        (
-            BuiltinFont::CourierBoldOblique,
-            include_bytes!("../examples/assets/fonts/Courier-BoldOblique.ttf"),
-        ),
-        (
-            BuiltinFont::Helvetica,
-            include_bytes!("../examples/assets/fonts/Helvetica.ttf"),
-        ),
-        (
-            BuiltinFont::HelveticaBold,
-            include_bytes!("../examples/assets/fonts/Helvetica-Bold.ttf"),
-        ),
-        (
-            BuiltinFont::HelveticaOblique,
-            include_bytes!("../examples/assets/fonts/Helvetica-Oblique.ttf"),
-        ),
-        (
-            BuiltinFont::HelveticaBoldOblique,
-            include_bytes!("../examples/assets/fonts/Helvetica-BoldOblique.ttf"),
-        ),
-        (
-            BuiltinFont::Symbol,
-            include_bytes!("../examples/assets/fonts/PDFASymbol.woff2"),
-        ),
-        (
-            BuiltinFont::TimesRoman,
-            include_bytes!("../examples/assets/fonts/Times.ttf"),
-        ),
-        (
-            BuiltinFont::TimesBold,
-            include_bytes!("../examples/assets/fonts/Times-Bold.ttf"),
-        ),
-        (
-            BuiltinFont::TimesItalic,
-            include_bytes!("../examples/assets/fonts/Times-Oblique.ttf"),
-        ),
-        (
-            BuiltinFont::TimesBoldItalic,
-            include_bytes!("../examples/assets/fonts/Times-BoldOblique.ttf"),
-        ),
-        (
-            BuiltinFont::ZapfDingbats,
-            include_bytes!("../examples/assets/fonts/ZapfDingbats.ttf"),
-        ),
-    ];
-
-    // Regenerates `defaultfonts/*.subset.ttf` and the `FONTS` table in `defaultfonts/mapping.rs`
-    // from the fonts in `examples/assets/fonts`. Not a unit test: run it manually with --ignored.
-    #[test]
-    #[ignore = "regenerates bundled subset fonts + FONTS table; run manually with --ignored"]
-    fn subset_test() {
-        use std::collections::BTreeSet;
-        
-        let charmap: BTreeSet<char> = WIN_1252.iter().copied().collect();
-        let mut target_map = vec![];
-
-        let mut tm2 = BTreeMap::new();
-        for (name, bytes) in FONTS {
-            let mut warnings = Vec::new();
-            let font = ParsedFont::from_bytes(bytes, 0, &mut warnings).unwrap();
-            // Convert charmap to Vec<(u16, char)> format for subset()
-            let glyph_ids: Vec<(u16, char)> = charmap.iter()
-                .filter_map(|&ch| font.lookup_glyph_index(ch as u32).map(|gid| (gid, ch)))
-                .collect();
-            let (subset_bytes, glyph_mapping) = font.subset(&glyph_ids, azul_layout::CmapTarget::Unicode).unwrap();
-            let glyph_mapping = glyph_mapping
-                .into_iter()
-                .map(|(k, (g, c))| (k, (g, c.to_string())))
-                .collect();
-            let subset = crate::font::SubsetFont { bytes: subset_bytes, glyph_mapping };
-            tm2.insert(*name, subset.bytes.len());
-            let _ = std::fs::write(
-                format!(
-                    "{}/defaultfonts/{}.subset.ttf",
-                    env!("CARGO_MANIFEST_DIR"),
-                    name.get_id()
-                ),
-                crate::utils::compress(&subset.bytes),
-            );
-            for (old_gid, (new_gid, char)) in subset.glyph_mapping.iter() {
-                // glyph_mapping values are Strings (ligatures carry several characters); the
-                // generated FONTS table holds one character per built-in glyph, which is always
-                // the case for the WIN_1252 charmap.
-                let ch = char.chars().next().unwrap_or('\u{FFFD}');
-                target_map.push(format!(
-                    "    ({}, {old_gid}, {new_gid}, '{c}'),",
-                    name.get_num(),
-                    c = if ch == '\'' {
-                        "\\'".to_string()
-                    } else if ch == '\\' {
-                        "\\\\".to_string()
-                    } else {
-                        ch.to_string()
-                    }
-                ));
-            }
-        }
-
-        let mut tm = vec![format!(
-            "const FONTS: &[(usize, u16, u16, char);{}] = &[",
-            target_map.len()
-        )];
-        tm.append(&mut target_map);
-        tm.push("];".to_string());
-
-        tm.push("fn match_len(bytes: &[u8]) -> Option<BuiltinFont> {".to_string());
-        tm.push("match bytes.len() {".to_string());
-        for (f, b) in tm2.iter() {
-            tm.push(format!("{b} => Some(BuiltinFont::{f:?}),"));
-        }
-        tm.push("_ => None,".to_string());
-        tm.push("}".to_string());
-        tm.push("}".to_string());
-
-        let _ = std::fs::write(
-            format!("{}/defaultfonts/mapping.rs", env!("CARGO_MANIFEST_DIR")),
-            tm.join("\r\n"),
-        );
-    }
-}
-
 
 #[cfg(all(test, feature = "text_layout"))]
 mod bare_cff_wrap_test {

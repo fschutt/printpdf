@@ -193,7 +193,7 @@ const EXAMPLES = {
 <head><style>
   body { font-family: Helvetica, sans-serif; color: #222; }
   .head { display: flex; justify-content: space-between; }
-  h1 { color: #b7410e; margin: 0 0 4px 0; }
+  h1 { font-family: 'Roboto Medium', Helvetica, sans-serif; color: #b7410e; margin: 0 0 4px 0; }
   .muted { color: #666; font-size: 10pt; }
   table { width: 100%; border-collapse: collapse; margin-top: 24px; }
   th { text-align: left; border-bottom: 2px solid #b7410e; padding: 6px 4px; }
@@ -218,7 +218,7 @@ const EXAMPLES = {
     recipe: `<html>
 <head><style>
   body { font-family: Helvetica, sans-serif; color: #2a2a2a; }
-  h1 { color: #7a3e0e; border-bottom: 3px solid #7a3e0e; padding-bottom: 6px; }
+  h1 { font-family: 'Roboto Medium', Helvetica, sans-serif; color: #7a3e0e; border-bottom: 3px solid #7a3e0e; padding-bottom: 6px; }
   .cols { display: flex; gap: 24px; }
   .ing { background: #faf3e8; padding: 12px 16px; border-radius: 8px; min-width: 40%; }
   li { margin-bottom: 6px; }
@@ -254,6 +254,7 @@ const EXAMPLES = {
     report: `<html>
 <head><style>
   body { font-family: Helvetica, sans-serif; color: #1c2128; }
+  h1, h2 { font-family: 'Roboto Medium', Helvetica, sans-serif; }
   h1 { font-size: 22pt; margin-bottom: 0; }
   .sub { color: #59636e; margin-top: 2px; }
   .kpis { display: flex; gap: 12px; margin: 18px 0; }
@@ -327,14 +328,21 @@ async function renderHtmlTab() {
 // The browser's own rendering of the input HTML, as a reference for what the
 // printpdf output should look like. Fonts are injected as @font-face so the
 // reference uses the same faces the PDF embeds. Sandboxed: no scripts run.
+//
+// The reference loads only Roboto Medium (160 KB) of the default fonts, under the family
+// name stored in the file: inlining NotoSansJP (4.4 MB) into the iframe srcdoc left the
+// frame blank. The standard PDF fonts (Helvetica, Times, Courier) have system equivalents.
+const REFERENCE_DEFAULT_FONTS = { 'RobotoMedium.ttf': 'Roboto Medium' };
 function fontFaceCss() {
-    // Only user-uploaded fonts: the standard defaults (Helvetica/Times/Courier)
-    // have system equivalents, and inlining the ~9 MB default set (incl. 4.4 MB
-    // NotoSansJP) into the iframe srcdoc stalled it to blank.
-    return Object.entries(state.userFonts).map(([name, b64]) => {
-        const fam = name.replace(/\.[a-z0-9]+$/i, '');
-        return `@font-face{font-family:"${fam}";src:url(data:font/ttf;base64,${b64});}`;
-    }).join('');
+    // Uploaded fonts come last, so they win over a default of the same family.
+    const faces = Object.entries(REFERENCE_DEFAULT_FONTS)
+        .filter(([file]) => defaultFonts[file])
+        .map(([file, fam]) => [fam, defaultFonts[file]]);
+    for (const [name, b64] of Object.entries(state.userFonts)) {
+        faces.push([name.replace(/\.[a-z0-9]+$/i, ''), b64]);
+    }
+    return faces.map(([fam, b64]) =>
+        `@font-face{font-family:"${fam}";src:url(data:font/ttf;base64,${b64});}`).join('');
 }
 function updateHtmlPreview() {
     let html = $('html-editor').value;

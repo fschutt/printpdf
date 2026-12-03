@@ -116,9 +116,11 @@ fn a_builtin_font_is_flagged_by_the_standards_and_not_by_general() {
 }
 
 #[test]
-fn a_standard_that_needs_embedded_fonts_embeds_the_builtin_ones() {
-    // Before, `PdfConformance::X3_2002_PDF_1_3` and the PDF/A variants wrote Helvetica as a name
-    // only, and the preflight reported `font-not-embedded`.
+fn a_standard_that_needs_embedded_fonts_embeds_a_replaced_builtin_font() {
+    // printpdf has no font program for the standard fonts. A standard that needs embedded
+    // fonts reports Helvetica, and the save says how to replace it, unless the feature
+    // `include_base_fonts` embeds the bundled font. With a replacement the font is embedded.
+    let bundled = cfg!(feature = "include_base_fonts");
     for (conformance, profile) in [
         (PdfConformance::X3_2002_PDF_1_3, PreflightProfile::PdfX3_2002),
         (PdfConformance::A1B_2005_PDF_1_4, PreflightProfile::PdfA1b),
@@ -132,8 +134,30 @@ fn a_standard_that_needs_embedded_fonts_embeds_the_builtin_ones() {
             text_ops(PdfFontHandle::Builtin(BuiltinFont::Helvetica)),
         ));
         let report = doc.preflight(profile);
+        assert_eq!(
+            errors(&report.findings)
+                .iter()
+                .any(|(rule, _)| *rule == "font-not-embedded"),
+            !bundled,
+            "{conformance:?}: {:#?}",
+            report.findings
+        );
+        assert_eq!(
+            report.findings.iter().any(|f| f.rule == "writer-warning"
+                && f.message.contains("replace_builtin_font")),
+            !bundled,
+            "{conformance:?}: {:#?}",
+            report.findings
+        );
+
+        let font = ParsedFont::from_bytes(FONT, 0, &mut Vec::new()).expect("font");
+        doc.replace_builtin_font(BuiltinFont::Helvetica, &font);
+        let report = doc.preflight(profile);
         assert!(
-            report.findings.iter().all(|f| f.rule != "font-not-embedded"),
+            report
+                .findings
+                .iter()
+                .all(|f| f.rule != "font-not-embedded" && f.rule != "writer-warning"),
             "{conformance:?}: {:#?}",
             report.findings
         );

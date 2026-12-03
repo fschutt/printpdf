@@ -49,6 +49,7 @@
 //! ```
 
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     io::Write,
 };
@@ -62,7 +63,6 @@ use lopdf::{
 };
 use serde_derive::{Deserialize, Serialize};
 
-mod builtin_font;
 mod form_xobject;
 mod pattern;
 mod standards;
@@ -141,12 +141,13 @@ pub fn init_doc_and_resources(
 ) -> (lopdf::Document, lopdf::Dictionary) {
     let mut warnings = Vec::new();
     let streams = document_streams(pdf);
-    let (font_infos, _) = prepare_fonts_for_streams(
+    let fonts = fonts_to_save(
         &pdf.resources.fonts.map,
         &streams,
-        opts.subset_fonts,
-        &mut warnings,
+        pdf.metadata.info.conformance.must_embed_fonts(),
     );
+    let (font_infos, _) =
+        prepare_fonts_for_streams(&fonts, &streams, opts.subset_fonts, &mut warnings);
     write_document_xobjects(pdf, opts, &font_infos, &mut warnings)
 }
 
@@ -173,7 +174,7 @@ fn write_document_xobjects(
         font_infos,
         xobjects: &pdf.resources.xobjects.map,
         depth: 0,
-        embed_builtin_fonts: pdf.metadata.info.conformance.must_embed_fonts(),
+        must_embed_fonts: pdf.metadata.info.conformance.must_embed_fonts(),
     };
     let global_xobject_dict =
         write_xobjects(&mut doc, &pdf.resources.xobjects.map, &scope, opts, warnings);
@@ -210,12 +211,13 @@ pub fn to_lopdf_doc(
 ) -> lopdf::Document {
     // The fonts are prepared first: a form without resources of its own is written with them.
     let streams = document_streams(pdf);
-    let (font_infos, subset_fonts) = prepare_fonts_for_streams(
+    let fonts = fonts_to_save(
         &pdf.resources.fonts.map,
         &streams,
-        opts.subset_fonts,
-        warnings,
+        pdf.metadata.info.conformance.must_embed_fonts(),
     );
+    let (font_infos, subset_fonts) =
+        prepare_fonts_for_streams(&fonts, &streams, opts.subset_fonts, warnings);
     #[cfg(feature = "text_layout")]
     for (font_id, font_info) in &font_infos {
         warnings.extend(crate::variable_font::unresolved_variation_warning(font_id, &font_info.parsed_font));
@@ -305,7 +307,7 @@ pub fn to_lopdf_doc(
             font_infos: &font_infos,
             xobjects: &pdf.resources.xobjects.map,
             depth: 0,
-            embed_builtin_fonts: pdf.metadata.info.conformance.must_embed_fonts(),
+            must_embed_fonts: pdf.metadata.info.conformance.must_embed_fonts(),
         },
         opts,
         warnings,
@@ -522,52 +524,47 @@ pub fn serialize_pdf_into_bytes(
     bytes
 }
 /// The standard fonts that the content streams (the ops of pages or of forms) select with
-/// `SetFont`, each with the WinAnsi codes that the text shown in it uses.
-///
-/// The font is tracked through `q` and `Q`, because the font is part of the graphics state.
-fn used_builtin_fonts(streams: &[&[Op]]) -> BTreeMap<BuiltinFont, BTreeSet<u8>> {
-    let mut fonts: BTreeMap<BuiltinFont, BTreeSet<u8>> = BTreeMap::new();
+/// `SetFont`.
+fn used_builtin_fonts(streams: &[&[Op]]) -> BTreeSet<BuiltinFont> {
+    streams
+        .iter()
+        .flat_map(|ops| ops.iter())
+        .filter_map(|op| match op {
+            Op::SetFont { font: crate::ops::PdfFontHandle::Builtin(font), .. } => Some(*font),
+            _ => None,
+        })
+        .collect()
+}
 
-    for ops in streams {
-        let mut current: Option<BuiltinFont> = None;
-        let mut saved: Vec<Option<BuiltinFont>> = Vec::new();
-        for op in ops.iter() {
-            match op {
-                Op::SaveGraphicsState => saved.push(current),
-                Op::RestoreGraphicsState => {
-                    if let Some(font) = saved.pop() {
-                        current = font;
-                    }
+/// The fonts of a resource scope as they are saved. When every font must be embedded and the
+/// feature `include_base_fonts` is on, each standard font that `streams` select and that has no
+/// replacement in `fonts` (see [`crate::PdfDocument::replace_builtin_font`]) is replaced by the
+/// font that printpdf bundles for it.
+fn fonts_to_save<'a>(
+    fonts: &'a BTreeMap<FontId, crate::font::PdfFont>,
+    streams: &[&[Op]],
+    must_embed_fonts: bool,
+) -> Cow<'a, BTreeMap<FontId, crate::font::PdfFont>> {
+    #[cfg(feature = "include_base_fonts")]
+    if must_embed_fonts {
+        let missing: Vec<(FontId, BuiltinFont)> = used_builtin_fonts(streams)
+            .into_iter()
+            .map(|font| (FontId(font.get_pdf_id().to_string()), font))
+            .filter(|(id, _)| !fonts.contains_key(id))
+            .collect();
+        if !missing.is_empty() {
+            let mut fonts = fonts.clone();
+            for (id, font) in missing {
+                if let Some(bundled) = crate::font::bundled_font(font) {
+                    fonts.insert(id, crate::font::PdfFont::new(bundled));
                 }
-                Op::SetFont { font, .. } => match font {
-                    crate::ops::PdfFontHandle::Builtin(builtin_font) => {
-                        fonts.entry(*builtin_font).or_default();
-                        current = Some(*builtin_font);
-                    }
-                    crate::ops::PdfFontHandle::External(_) => current = None,
-                },
-                Op::ShowText { items } => {
-                    if let Some(font) = current {
-                        let codes = fonts.entry(font).or_default();
-                        for item in items {
-                            if let TextItem::Text(text) = item {
-                                codes.extend(encode_win_ansi(text));
-                            }
-                        }
-                    }
-                }
-                Op::MoveToNextLineShowText { text }
-                | Op::SetSpacingMoveAndShowText { text, .. } => {
-                    if let Some(font) = current {
-                        fonts.entry(font).or_default().extend(encode_win_ansi(text));
-                    }
-                }
-                _ => {}
             }
+            return Cow::Owned(fonts);
         }
     }
-
-    fonts
+    #[cfg(not(feature = "include_base_fonts"))]
+    let _ = (streams, must_embed_fonts);
+    Cow::Borrowed(fonts)
 }
 
 /// `/Pattern cs /Name scn`, or for a pattern that needs an underlying color
@@ -624,8 +621,8 @@ fn shading_dict(resources: &PdfResources) -> LoDictionary {
 fn write_font_dict(
     doc: &mut lopdf::Document,
     subset_fonts: &BTreeMap<FontId, RuntimeSubsetInfo>,
-    builtin_fonts: BTreeMap<BuiltinFont, BTreeSet<u8>>,
-    embed_builtin_fonts: bool,
+    builtin_fonts: BTreeSet<BuiltinFont>,
+    must_embed_fonts: bool,
     warnings: &mut Vec<PdfWarnMsg>,
 ) -> LoDictionary {
     let mut font_dict = LoDictionary::new();
@@ -635,29 +632,28 @@ fn write_font_dict(
         font_dict.set(font_id.0.clone(), Reference(dict_id));
     }
 
-    for (internal_font, codes) in builtin_fonts {
-        // An embedded font that has the same resource name (F1..F14 is common in parsed PDFs)
-        // wins over the standard font, or the page ops would point at the wrong font.
+    for internal_font in builtin_fonts {
+        // A font of the document with the resource name of the standard font (F1..F14) replaces
+        // it: the text is written with that font (see `PdfDocument::replace_builtin_font`).
         // `resolve_current_font` applies the same rule per op.
         if font_dict.has(internal_font.get_pdf_id().as_bytes()) {
+            continue;
+        }
+        if must_embed_fonts {
             warnings.push(PdfWarnMsg::warning(
                 0,
                 0,
                 format!(
-                    "builtin font {} not emitted: an embedded font already uses that resource name",
-                    internal_font.get_pdf_id()
+                    "standard font {} is not embedded: printpdf has no font program for the 14 \
+                     standard fonts, only their metrics, and the conformance standard requires \
+                     every font to be embedded. Embed a font with \
+                     PdfDocument::replace_builtin_font, turn on the feature include_base_fonts, \
+                     or use a font of your own.",
+                    internal_font.get_id()
                 ),
             ));
-            continue;
         }
-        // The standard requires every font to be embedded: write the bundled font program.
-        let embedded = if embed_builtin_fonts {
-            builtin_font::embedded_font_dict(doc, &internal_font, &codes, warnings)
-        } else {
-            None
-        };
-        let dict = embedded.unwrap_or_else(|| builtin_font_to_dict(&internal_font));
-        let dict_id = doc.add_object(dict);
+        let dict_id = doc.add_object(builtin_font_to_dict(&internal_font));
         font_dict.set(internal_font.get_pdf_id(), Reference(dict_id));
     }
     font_dict
@@ -686,6 +682,15 @@ struct PendingGlyphRun {
     array: Vec<lopdf::Object>,
 }
 
+/// The font of a merged glyph run.
+#[derive(Clone, Copy)]
+enum RunFont<'a> {
+    /// An embedded font: two-byte codes, advanced by the `/W` widths.
+    Embedded(&'a RuntimeFontInfo),
+    /// A standard font: one-byte codes, advanced by the widths of its AFM file.
+    Standard(BuiltinFont),
+}
+
 fn flush_glyph_run(run: &mut Option<PendingGlyphRun>, content: &mut Vec<LoOp>) {
     if let Some(r) = run.take() {
         content.push(LoOp::new("Tm", r.matrix.iter().copied().map(Real).collect()));
@@ -709,6 +714,9 @@ pub(crate) fn translate_operations(
     let mut content = Vec::new();
 
     let mut current_font_resource: Option<String> = None;
+    // The standard font that the last `SetFont` selected. Its glyph ids are one-byte codes, also
+    // when a font of the document replaces it (see `glyph_in_font`).
+    let mut current_builtin: Option<BuiltinFont> = None;
     let mut current_font_size: f32 = 0.0;
     // Text state that changes the viewer's pen arithmetic — the glyph-run
     // merger below only runs at the PDF defaults (Tc 0, Tz 100).
@@ -767,16 +775,17 @@ pub(crate) fn translate_operations(
                 Op::ShowText { items }
                     if in_text_section && (pending_tm.is_some() || glyph_run.is_some()) =>
                 {
-                    let (builtin_font, font_info) =
-                        resolve_current_font(&current_font_resource, font_infos);
-                    let Some(fi) = font_info else { break 'merge false };
+                    let run_font = match resolve_current_font(&current_font_resource, font_infos) {
+                        (_, Some(fi)) => RunFont::Embedded(fi),
+                        (Some(builtin), None) => RunFont::Standard(builtin),
+                        (None, None) => break 'merge false,
+                    };
                     let fs = current_font_size;
                     let glyphs_only = !items.is_empty()
                         && items
                             .iter()
                             .all(|i| matches!(i, TextItem::GlyphIds(_) | TextItem::Offset(_)));
-                    if builtin_font.is_some()
-                        || !glyphs_only
+                    if !glyphs_only
                         || fs <= 0.0
                         || current_char_spacing != 0.0
                         || current_horiz_scaling != 100.0
@@ -844,14 +853,31 @@ pub(crate) fn translate_operations(
                             }
                             TextItem::GlyphIds(glyphs) => {
                                 for cp in glyphs {
-                                    let code = remap_gid(Some(fi), cp.gid).to_be_bytes();
+                                    // The code of the glyph and its width in 1/1000 em: the `/W`
+                                    // width of an embedded font, the AFM width of a standard
+                                    // font, which is what the viewer advances by.
+                                    let (code, width) = match run_font {
+                                        RunFont::Embedded(fi) => {
+                                            let gid = glyph_in_font(cp.gid, current_builtin, fi);
+                                            (
+                                                remap_gid(Some(fi), gid).to_be_bytes().to_vec(),
+                                                get_scaled_glyph_width(&fi.parsed_font, gid),
+                                            )
+                                        }
+                                        RunFont::Standard(builtin) => {
+                                            let code = builtin.code_of_glyph(cp.gid);
+                                            (
+                                                vec![code],
+                                                i64::from(builtin.code_width(code).unwrap_or(0)),
+                                            )
+                                        }
+                                    };
                                     // glyphs with no kern between them share one string
                                     match r.array.last_mut() {
                                         Some(LoString(bytes, Hexadecimal)) => bytes.extend_from_slice(&code),
-                                        _ => r.array.push(LoString(code.to_vec(), Hexadecimal)),
+                                        _ => r.array.push(LoString(code, Hexadecimal)),
                                     }
-                                    r.pen +=
-                                        get_scaled_glyph_width(&fi.parsed_font, cp.gid) as f64;
+                                    r.pen += width as f64;
                                     if cp.offset != 0.0 {
                                         r.array.push(Real(cp.offset));
                                         r.pen -= cp.offset as f64;
@@ -934,6 +960,10 @@ pub(crate) fn translate_operations(
             Op::SetFont { font, size } => {
                 let font_resource_name = font.get_resource_name();
                 current_font_resource = Some(font_resource_name.clone());
+                current_builtin = match font {
+                    crate::ops::PdfFontHandle::Builtin(builtin) => Some(*builtin),
+                    crate::ops::PdfFontHandle::External(_) => None,
+                };
                 current_font_size = size.0;
                 content.push(LoOp::new(
                     "Tf",
@@ -948,7 +978,13 @@ pub(crate) fn translate_operations(
                 let (builtin_font, font_info) =
                     resolve_current_font(&current_font_resource, font_infos);
 
-                encode_text_items_to_pdf(items, font_info, builtin_font.as_ref(), &mut content);
+                encode_text_items_to_pdf(
+                    items,
+                    font_info,
+                    builtin_font.as_ref(),
+                    current_builtin,
+                    &mut content,
+                );
             }
             Op::SetLineHeight { lh } => {
                 content.push(LoOp::new("TL", vec![Real(lh.0)]));
@@ -1202,6 +1238,26 @@ fn resolve_current_font<'a>(
     (builtin, info)
 }
 
+/// The glyph of the embedded font `font_info` that a text op shows for glyph id `gid`.
+///
+/// Glyph ids of text set in a standard font (`builtin`, the font of the `SetFont`) are the
+/// one-byte codes of its metrics face ([`BuiltinFont::get_parsed_font`]). When a font of the
+/// document replaces the standard font ([`crate::PdfDocument::replace_builtin_font`]), the glyph
+/// is looked up in that font by the character of the code. Other glyph ids are the font's own.
+fn glyph_in_font(gid: u16, builtin: Option<BuiltinFont>, font_info: &RuntimeFontInfo) -> u16 {
+    replacement_glyph(gid, builtin, &font_info.parsed_font)
+}
+
+/// [`glyph_in_font`] for the face itself.
+fn replacement_glyph(gid: u16, builtin: Option<BuiltinFont>, font: &ParsedFont) -> u16 {
+    match builtin {
+        Some(builtin) => font
+            .lookup_glyph_index(u32::from(builtin.char_of_glyph(gid)))
+            .unwrap_or(0),
+        None => gid,
+    }
+}
+
 /// Map an original glyph id to the subset's renumbered id when the font was
 /// subset; otherwise return it unchanged. Unmapped gids fall back to 0 (.notdef).
 fn remap_gid(font_info: Option<&RuntimeFontInfo>, gid: u16) -> u16 {
@@ -1212,10 +1268,15 @@ fn remap_gid(font_info: Option<&RuntimeFontInfo>, gid: u16) -> u16 {
 }
 
 /// Writes `items` as one `Tj` (a single plain string) or `TJ` (anything else) operator.
+///
+/// `font_info` is the embedded font the text is written with, `builtin_font` the standard font
+/// when there is none, and `selected_builtin` the standard font that `SetFont` selected (also when
+/// an embedded font replaces it).
 fn encode_text_items_to_pdf(
     items: &[TextItem],
     font_info: Option<&RuntimeFontInfo>,
     builtin_font: Option<&BuiltinFont>,
+    selected_builtin: Option<BuiltinFont>,
     content: &mut Vec<LoOp>,
 ) {
     if items.is_empty() {
@@ -1233,10 +1294,17 @@ fn encode_text_items_to_pdf(
                 tj_array.push(Real(*offset));
             }
             TextItem::GlyphIds(glyphs) => {
-                // Glyph ids go through `gid_remap` when the font is subset.
+                // Glyph ids go through `gid_remap` when the font is subset. A standard font shows
+                // one-byte codes, which are the glyph ids of its metrics face.
                 for codepoint in glyphs {
-                    let gid = remap_gid(font_info, codepoint.gid);
-                    let bytes = gid.to_be_bytes().to_vec();
+                    let bytes = match (font_info, builtin_font) {
+                        (Some(fi), _) => {
+                            let gid = glyph_in_font(codepoint.gid, selected_builtin, fi);
+                            remap_gid(Some(fi), gid).to_be_bytes().to_vec()
+                        }
+                        (None, Some(builtin)) => vec![builtin.code_of_glyph(codepoint.gid)],
+                        (None, None) => codepoint.gid.to_be_bytes().to_vec(),
+                    };
                     tj_array.push(LoString(bytes, Hexadecimal));
                     if codepoint.offset != 0.0 {
                         tj_array.push(Real(codepoint.offset));
@@ -1318,42 +1386,6 @@ fn win_ansi_byte(c: char) -> Option<u8> {
         '\u{0153}' => 0x9C, // œ oe ligature
         '\u{017E}' => 0x9E, // ž z caron
         '\u{0178}' => 0x9F, // Ÿ Y diaeresis
-        _ => return None,
-    })
-}
-
-/// The character of a `WinAnsiEncoding` code: the inverse of [`win_ansi_byte`]. `None` for the
-/// codes that the encoding leaves undefined (below 0x20, 0x7F, 0x81, 0x8D, 0x8F, 0x90, 0x9D).
-fn win_ansi_char(code: u8) -> Option<char> {
-    Some(match code {
-        0x20..=0x7E | 0xA0..=0xFF => char::from(code),
-        0x80 => '\u{20AC}',
-        0x82 => '\u{201A}',
-        0x83 => '\u{0192}',
-        0x84 => '\u{201E}',
-        0x85 => '\u{2026}',
-        0x86 => '\u{2020}',
-        0x87 => '\u{2021}',
-        0x88 => '\u{02C6}',
-        0x89 => '\u{2030}',
-        0x8A => '\u{0160}',
-        0x8B => '\u{2039}',
-        0x8C => '\u{0152}',
-        0x8E => '\u{017D}',
-        0x91 => '\u{2018}',
-        0x92 => '\u{2019}',
-        0x93 => '\u{201C}',
-        0x94 => '\u{201D}',
-        0x95 => '\u{2022}',
-        0x96 => '\u{2013}',
-        0x97 => '\u{2014}',
-        0x98 => '\u{02DC}',
-        0x99 => '\u{2122}',
-        0x9A => '\u{0161}',
-        0x9B => '\u{203A}',
-        0x9C => '\u{0153}',
-        0x9E => '\u{017E}',
-        0x9F => '\u{0178}',
         _ => return None,
     })
 }
@@ -1440,6 +1472,8 @@ fn collect_used_glyphs(
     
     for ops in streams {
         let mut current_font_id: Option<FontId> = None;
+        // The standard font that `SetFont` selected: its glyph ids are one-byte codes.
+        let mut current_builtin: Option<BuiltinFont> = None;
         
         for op in ops.iter() {
             match op {
@@ -1448,9 +1482,14 @@ fn collect_used_glyphs(
                     match font {
                         crate::ops::PdfFontHandle::External(font_id) => {
                             current_font_id = Some(font_id.clone());
+                            current_builtin = None;
                         }
-                        crate::ops::PdfFontHandle::Builtin(_) => {
-                            current_font_id = None; // Builtin fonts don't need subsetting
+                        // A standard font is not embedded. A font of the document with its
+                        // resource name replaces it (`PdfDocument::replace_builtin_font`) and
+                        // is subset to the glyphs of the text set in the standard font.
+                        crate::ops::PdfFontHandle::Builtin(builtin) => {
+                            current_font_id = Some(FontId(builtin.get_pdf_id().to_string()));
+                            current_builtin = Some(*builtin);
                         }
                     }
                 }
@@ -1472,6 +1511,11 @@ fn collect_used_glyphs(
                                     TextItem::GlyphIds(glyphs) => {
                                         // Direct glyph IDs - get the unicode codepoint from CID
                                         for codepoint in glyphs {
+                                            let gid = replacement_glyph(
+                                                codepoint.gid,
+                                                current_builtin,
+                                                &pdf_font.parsed_font,
+                                            );
                                             let character = if let Some(ref cid) = codepoint.cid {
                                                 // The full text of the glyph (several chars for a
                                                 // ligature such as "fi") keeps copy-paste working in
@@ -1479,7 +1523,7 @@ fn collect_used_glyphs(
                                                 cid.clone()
                                             } else {
                                                 // Try reverse lookup from the font's cache
-                                                pdf_font.parsed_font.get_glyph_primary_char(codepoint.gid)
+                                                pdf_font.parsed_font.get_glyph_primary_char(gid)
                                                     .map(|c| c.to_string())
                                                     .unwrap_or_else(|| "\u{FFFD}".to_string())
                                             };
@@ -1490,8 +1534,8 @@ fn collect_used_glyphs(
                                             // empty text (a glyph in a cluster whose text another
                                             // glyph carries) never replaces the text a glyph was
                                             // shown with.
-                                            if !character.is_empty() || !font_glyphs.contains_key(&codepoint.gid) {
-                                                font_glyphs.insert(codepoint.gid, character);
+                                            if !character.is_empty() || !font_glyphs.contains_key(&gid) {
+                                                font_glyphs.insert(gid, character);
                                             }
                                         }
                                     }
@@ -2079,6 +2123,29 @@ fn font_program_stream(
     LoStream::new(dictionary, program).with_compression(true)
 }
 
+/// The subset tag of the font with the id `id` (ISO 32000-1, 9.6.4): six uppercase letters. The
+/// first six characters of an id from [`FontId::new`] are such letters. Other ids (`F5` of a
+/// replaced standard font, `F<hash>` of a font of an HTML layout) get letters made from a hash of
+/// the id, the same in every run.
+fn subset_tag(id: &str) -> String {
+    if let Some(head) = id.get(0..6).filter(|head| head.bytes().all(|b| b.is_ascii_uppercase())) {
+        return head.to_string();
+    }
+    // FNV-1a
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in id.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    (0..6)
+        .map(|_| {
+            let letter = char::from(b'A' + (hash % 26) as u8);
+            hash /= 26;
+            letter
+        })
+        .collect()
+}
+
 fn add_subset_font_to_pdf(
     doc: &mut lopdf::Document,
     font_id: &FontId,
@@ -2094,7 +2161,7 @@ fn add_subset_font_to_pdf(
     // identically on /BaseFont (both levels) and the descriptor's /FontName, which are
     // required to match.
     let face_name = if subset_info.was_subset {
-        format!("{}+{}", font_id.0.clone().get(0..6).unwrap_or(&font_id.0), font_name)
+        format!("{}+{}", subset_tag(&font_id.0), font_name)
     } else {
         font_name.clone()
     };
@@ -2452,6 +2519,19 @@ mod tests {
     use crate::graphics::{PaintMode, WindingOrder};
     use crate::units::Pt;
 
+    #[test]
+    fn subset_tags_are_six_uppercase_letters() {
+        let random = FontId::new();
+        assert_eq!(super::subset_tag(&random.0), random.0[..6]);
+        for id in ["F5", "F13", "F12345678901234567890", "", "abcdefgh"] {
+            let tag = super::subset_tag(id);
+            assert_eq!(tag.len(), 6, "{id}");
+            assert!(tag.bytes().all(|b| b.is_ascii_uppercase()), "{id}: {tag}");
+            assert_eq!(tag, super::subset_tag(id), "{id}");
+        }
+        assert_ne!(super::subset_tag("F5"), super::subset_tag("F6"));
+    }
+
     fn rect_with(mode: Option<PaintMode>, winding: Option<WindingOrder>) -> crate::Rect {
         crate::Rect {
             x: Pt(0.0),
@@ -2510,13 +2590,14 @@ mod win_ansi_tests {
     #[test]
     fn win_ansi_char_is_the_inverse_of_win_ansi_byte() {
         for code in 0u8..=255 {
-            if let Some(c) = super::win_ansi_char(code) {
+            let c = crate::text::win_ansi_char(code);
+            if c != '\u{FFFD}' && !c.is_control() {
                 assert_eq!(super::win_ansi_byte(c), Some(code), "code {code:#04x}");
             }
         }
         // the six undefined codes of the 0x80..=0x9F block, and the control codes
         for code in [0x7F, 0x81, 0x8D, 0x8F, 0x90, 0x9D, 0x00, 0x1F] {
-            assert_eq!(super::win_ansi_char(code), None);
+            assert_eq!(crate::text::win_ansi_char(code), '\u{FFFD}');
         }
     }
 

@@ -23,12 +23,16 @@
 //!   (PDF/A-2 and 3); the trailer `/ID`; the binary comment after the header; the XMP stream
 //!   without a filter; for PDF/A-1 a `/CIDSet` in the descriptor of every subset TrueType CID
 //!   font. No `/GTS_PDFXVersion`, and no `pdf:Trapped` in the XMP.
-//! * The 14 built-in fonts are embedded for every variant that requires embedded fonts (all
-//!   PDF/A and PDF/X variants, see [`must_embed_fonts`](PdfConformance::must_embed_fonts)), as
-//!   TrueType subsets with the same names, the same encoding (`WinAnsiEncoding`) and the same
-//!   text in the content stream, so text extraction does not change. `Symbol` and `ZapfDingbats`
-//!   are the exception: the font files that printpdf bundles for them do not have the standard
-//!   glyph set, so they stay unembedded and the save warns.
+//! * Every variant that requires embedded fonts (all PDF/A and PDF/X variants, see
+//!   [`must_embed_fonts`](PdfConformance::must_embed_fonts)) needs a font file for each of the 14
+//!   built-in fonts that the document uses. printpdf has their metrics but no glyphs.
+//!   Register a font for each of them with
+//!   [`PdfDocument::replace_builtin_font`](crate::PdfDocument::replace_builtin_font) and ship the
+//!   font files with your program: the text set in a built-in font is then written with the
+//!   replacement, which is embedded (subset) like any other font. With the feature
+//!   `include_base_fonts`, printpdf embeds subsets of PDFium's Foxit fonts (BSD-3-Clause) for the
+//!   built-in fonts without a replacement. Otherwise a built-in font without a replacement is
+//!   written unembedded, and the save warns that the file does not conform.
 //!
 //! # What is not guaranteed
 //!
@@ -49,7 +53,8 @@
 //!   The bundled sRGB profile is ICC version 4. PDF/A-1 is based on ICC version 2, so a strict
 //!   PDF/A-1 validator can reject that profile; PDF/A-2 accepts it. Use the `A2B` variant when a
 //!   validator must pass. No external validator (veraPDF) was run on printpdf's output;
-//! * symbols that the bundled font of a built-in font has no glyph for.
+//! * a built-in font without a replacement (see above), and characters that a font has no glyph
+//!   for.
 //!
 //! Printpdf does not write tagged document structure (`/StructTreeRoot`, `/MarkInfo`), which
 //! level a of PDF/A (1a, 2a) and PDF/UA need. For the `a` variants it writes
@@ -63,15 +68,15 @@
 //! # Validation
 //!
 //! `tests/pdfa_output.rs` runs veraPDF 1.30 (`--flavour 1b` and `2b`) when it is installed, on
-//! documents with built-in fonts only, an embedded TrueType font (subset and complete, with and
-//! without compression of the streams), grey, RGB and CMYK-only colour, and, for PDF/A-2b,
-//! transparency and an image with an alpha channel. All of them pass. What this does not cover:
+//! documents with built-in fonts that a TrueType font replaces, an embedded TrueType font (subset
+//! and complete, with and without compression of the streams), gray, RGB and CMYK-only color,
+//! and, for PDF/A-2b, transparency and an image with an alpha channel. All of them pass. The
+//! validation does not cover:
 //!
 //! * Link annotations in a CMYK-only PDF/A document lose their RGB `/C` colour (with a warning),
 //!   because PDF/A allows it only with an RGB output intent.
 //! * The PDF/X variants. veraPDF does not check them; only the preflight and `qpdf --check` did.
-//! * Documents that use `Symbol` or `ZapfDingbats` (not embedded), and the characters that the
-//!   bundled fonts lack (the save warns).
+//! * Built-in fonts without a replacement (not embedded; the save warns).
 //! * PDF/A-1 with an OpenType font that has CFF outlines: the `/CIDSet` is written for TrueType
 //!   (`CIDFontType2`) subsets only.
 //! * Content that the standard forbids: it is written as it is, and veraPDF will report it.
@@ -414,9 +419,11 @@ impl PdfConformance {
         }
     }
 
-    /// Whether saving embeds the 14 built-in fonts: true for the PDF/A and PDF/X variants (their
-    /// standards require every font to be embedded), false for the other variants and for
-    /// `Custom`.
+    /// Whether the standard requires every font to be embedded: true for the PDF/A and PDF/X
+    /// variants, false for the other variants and for `Custom`. Saving warns about every
+    /// built-in font that such a document uses without a replacement
+    /// ([`PdfDocument::replace_builtin_font`](crate::PdfDocument::replace_builtin_font)), unless
+    /// the feature `include_base_fonts` embeds a font for it.
     pub fn must_embed_fonts(&self) -> bool {
         self.is_pdfa()
             || matches!(

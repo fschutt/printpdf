@@ -203,7 +203,9 @@ struct FontText {
 }
 
 impl FontText {
-    /// None for other encodings and for fonts without a `/ToUnicode`: their text is not checked
+    /// `None` for other encodings and for fonts without a `/ToUnicode` (their text is not checked).
+    /// A Latin standard font with `/WinAnsiEncoding` and no `/ToUnicode`, as printpdf writes the
+    /// standard fonts, is the exception: readers decode its codes through the encoding.
     fn of(doc: &Document, font: &Dictionary) -> Option<FontText> {
         let name = |key: &[u8]| font.get(key).and_then(Object::as_name).ok();
         let code_bytes = match name(b"Subtype")? {
@@ -211,6 +213,31 @@ impl FontText {
             b"Type1" | b"MMType1" | b"TrueType" | b"Type3" => 1,
             _ => return None,
         };
+        let latin_standard_font = name(b"Subtype") == Some(b"Type1")
+            && name(b"Encoding") == Some(b"WinAnsiEncoding")
+            && !font.has(b"FontDescriptor")
+            && name(b"BaseFont")
+                .and_then(|base| std::str::from_utf8(base).ok())
+                .and_then(crate::BuiltinFont::from_id)
+                .is_some_and(|font| {
+                    !matches!(font, crate::BuiltinFont::Symbol | crate::BuiltinFont::ZapfDingbats)
+                });
+        if latin_standard_font && !font.has(b"ToUnicode") {
+            // 0xA0 and 0xAD are the glyphs `space` and `hyphen`, which readers may give as
+            // U+0020 and U+002D: a span with them keeps its `/ActualText`.
+            let mappings = (0..=255u8)
+                .filter(|code| !matches!(code, 0xA0 | 0xAD))
+                .filter_map(|code| {
+                    let c = crate::text::win_ansi_char(code);
+                    (c != '\u{FFFD}' && !c.is_control())
+                        .then(|| (u32::from(code), vec![u32::from(c)]))
+                })
+                .collect();
+            return Some(FontText {
+                code_bytes,
+                to_unicode: ToUnicodeCMap { mappings },
+            });
+        }
         let (_, cmap) = doc.dereference(font.get(b"ToUnicode").ok()?).ok()?;
         let cmap = cmap.as_stream().ok()?;
         let bytes = match cmap.decompressed_content_with_limit(MAX_CMAP_STREAM_BYTES) {

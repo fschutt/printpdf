@@ -1286,9 +1286,8 @@ fn render_unified_layout_impl<T: ParsedFontTrait + 'static>(
 
         // Set font if it changed OR if we're starting a new text section (BEFORE text section)
         // Note: Font must be set inside each text section (BT...ET), so we set it every time
-        let font_id = FontId(format!("F{}", run.font_hash));
         ops.push(Op::SetFont {
-            font: crate::ops::PdfFontHandle::External(font_id.clone()),
+            font: crate::font::layout_font_handle(run.font_hash),
             size: Pt(run.font_size_px * CSS_PX_TO_PT),
         });
 
@@ -1429,9 +1428,8 @@ fn render_unified_layout_with_margins<T: ParsedFontTrait + 'static>(
             current_color = Some(run.color);
         }
 
-        let font_id = FontId(format!("F{}", run.font_hash));
         ops.push(Op::SetFont {
-            font: crate::ops::PdfFontHandle::External(font_id.clone()),
+            font: crate::font::layout_font_handle(run.font_hash),
             size: Pt(transform.dim(run.font_size_px)),
         });
 

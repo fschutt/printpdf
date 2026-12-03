@@ -610,11 +610,15 @@ fn font_descriptor_metrics_are_normalised_to_1000_em() {
 
 /// An italic face must be *described* as italic: readers synthesise a slant from
 /// `/ItalicAngle` and `/Flags` when they have to substitute the font.
+///
+/// The face is the metrics face of Times-Italic: it has no outlines, but the caret slope of the
+/// italic angle of the AFM file (-15.5 degrees).
 #[test]
 fn italic_font_descriptor_reports_the_slant() {
-    const TIMES_ITALIC: &[u8] = include_bytes!("../examples/assets/fonts/Times-Oblique.ttf");
+    let times_italic = BuiltinFont::TimesItalic.get_parsed_font().expect("metrics face");
+    let bytes = times_italic.source_bytes().expect("source bytes").to_vec();
 
-    let (pdf, _) = pdf_with_font(TIMES_ITALIC, "Slanted", true);
+    let (pdf, _) = pdf_with_font(&bytes, "Slanted", true);
     let d = &fonts_in(&pdf)[0].descriptor;
 
     let int = |k: &str| -> i64 { d.get(k.as_bytes()).unwrap().as_i64().unwrap() };

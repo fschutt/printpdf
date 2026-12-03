@@ -169,7 +169,8 @@ fn font_is_set_again_after_restoring_graphics_state() {
 #[cfg(feature = "html")]
 #[test]
 fn html_line_in_a_builtin_family_is_one_glyph_run() {
-    // the bundled subsets had no space glyph, so every space came from a system font (#288)
+    // every character, the space too, is measured with the standard font's metrics and written
+    // in it (#288: a missing space glyph sent every space to a system font)
     let html = r#"<html><body><p style="font-family: Helvetica; font-size: 12pt">Hello world and more words here</p></body></html>"#;
     let doc = PdfDocument::from_html(html, &Default::default(), &Default::default(), &Default::default(), &mut Vec::new())
         .expect("HTML renders");
@@ -216,27 +217,39 @@ fn optimizing_html_keeps_the_extracted_text() {
     assert_eq!(merged_text, plain_text);
 }
 
-/// The text a reader gets from the glyphs: each code of a TJ through its font's /ToUnicode.
+/// The text a reader gets from the glyphs: each code of a TJ through its font's /ToUnicode, or
+/// through /WinAnsiEncoding for a standard font, which has one-byte codes and no /ToUnicode.
 #[cfg(feature = "html")]
 fn glyph_text(pdf: &lopdf::Document, page_id: lopdf::ObjectId, ops: &[Operation]) -> String {
     let fonts = pdf.get_page_fonts(page_id).expect("page fonts");
+    // None: the standard font, with WinAnsi codes
     let mut to_unicode = None;
     let mut text = String::new();
     for op in ops {
         match op.operator.as_str() {
             "Tf" => {
                 let font = fonts[op.operands[0].as_name().unwrap()];
-                let id = font.get(b"ToUnicode").and_then(Object::as_reference).expect("/ToUnicode");
-                let stream = pdf.get_object(id).and_then(Object::as_stream).unwrap();
-                let cmap = stream.decompressed_content().unwrap_or_else(|_| stream.content.clone());
-                to_unicode = Some(ToUnicodeCMap::parse(&String::from_utf8_lossy(&cmap)).unwrap());
+                to_unicode = font.get(b"ToUnicode").and_then(Object::as_reference).ok().map(|id| {
+                    let stream = pdf.get_object(id).and_then(Object::as_stream).unwrap();
+                    let cmap =
+                        stream.decompressed_content().unwrap_or_else(|_| stream.content.clone());
+                    ToUnicodeCMap::parse(&String::from_utf8_lossy(&cmap)).unwrap()
+                });
+                if to_unicode.is_none() {
+                    assert_eq!(font.get(b"Encoding").unwrap().as_name().unwrap(), b"WinAnsiEncoding");
+                }
             }
             "TJ" => {
                 for item in op.operands[0].as_array().unwrap() {
                     if let Object::String(codes, _) = item {
-                        for code in codes.chunks(2) {
-                            let code = u16::from_be_bytes([code[0], code[1]]) as u32;
-                            text += &to_unicode.as_ref().unwrap().lookup_string(code).unwrap();
+                        match &to_unicode {
+                            Some(to_unicode) => {
+                                for code in codes.chunks(2) {
+                                    let code = u16::from_be_bytes([code[0], code[1]]) as u32;
+                                    text += &to_unicode.lookup_string(code).unwrap();
+                                }
+                            }
+                            None => text.extend(codes.iter().map(|code| win_ansi_char(*code))),
                         }
                     }
                 }

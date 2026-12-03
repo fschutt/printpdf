@@ -1,7 +1,7 @@
 // tests/parsing_tests.rs
 
 use printpdf::{
-    BlendMode, BuiltinFont, BuiltinOrExternalFontId, Color, ExtendedGraphicsState, Layer,
+    BlendMode, BuiltinOrExternalFontId, Color, ExtendedGraphicsState, Layer,
     LayerIntent, LayerSubtype, LineCapStyle, LineDashPattern, LineJoinStyle, Mm, Op, OverprintMode,
     PageAnnotId, PdfDocument, PdfPage, PdfParseOptions, PdfSaveOptions, Polygon, PolygonRing, Pt,
     RenderingIntent, Rgb, SeperableBlendMode, TextItem,
@@ -539,9 +539,9 @@ fn test_extgstate_font_parsing() {
     // Create a document
     let mut doc = PdfDocument::new("ExtGState Font Parsing Test");
 
-    // Create a parsed font (using builtin font as a shortcut)
-    let font = BuiltinFont::Helvetica.get_subset_font();
-    let parsed_font = printpdf::ParsedFont::from_bytes(&font.bytes, 0, &mut Vec::new()).unwrap();
+    // Create a parsed font
+    let bytes = include_bytes!("../examples/assets/fonts/RobotoMedium.ttf");
+    let parsed_font = printpdf::ParsedFont::from_bytes(bytes, 0, &mut Vec::new()).unwrap();
 
     // Add the font to the document
     let font_id = doc.add_font(&parsed_font);

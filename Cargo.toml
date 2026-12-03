@@ -7,17 +7,19 @@ authors = [
 ]
 repository = "https://github.com/fschutt/printpdf"
 homepage = "https://github.com/fschutt/printpdf"
-license = "MIT"
+# APAFML: the metrics of the 14 standard fonts, from Adobe's AFM files (third_party/adobe-core14-afm).
+# BSD-3-Clause: the fonts of the feature `include_base_fonts` (third_party/foxit-fonts).
+license = "MIT AND APAFML AND BSD-3-Clause"
 readme = "README.md"
 description = "Rust library for reading and writing PDF files"
 keywords = ["pdf", "gui", "graphics", "wkhtmltopdf"]
 categories = ["gui"]
 # Only the web demo (web/), the docs (docs/) and the separate ppdf CLI crate (ppdf/) are
 # excluded (leading "/" = repo-root-anchored, gitignore syntax). Everything under
-# examples/assets and tests/ SHIPS ON PURPOSE despite being ~9 MB of the package:
+# examples/assets and tests/ ship on purpose despite being ~8 MB of the package:
 # lib tests and examples include_bytes!/include_str! those files, so excluding them
 # breaks `cargo test` of the published crate (distro packagers run it). The package is
-# at ~87% of crates.io's 10 MiB cap — publish-safety in ci.yaml watches the size; do
+# at ~67% of crates.io's 10 MiB cap -- publish-safety in ci.yaml watches the size; do
 # not add large assets.
 exclude = [
   "/web",
@@ -70,7 +72,7 @@ encoding_rs = "0.8"
 weezl = "0.2"
 serde = { version = "1" }
 serde_derive = { version = "1" }
-flate2 = "1.0.35"                                       # for decompression of builtin fonts
+flate2 = "1.0.35"                                       # Flate streams of images and PDF/A checks
 serde_json = { version = "1" }
 smallvec = { version = "1.15.1", features = ["serde"] }
 # Feature-gated dependencies
@@ -190,6 +192,10 @@ html_multithreaded = [
 # NOTE: azul-layout's `svg` feature references `crate::cpurender` (in xml/svg.rs) without
 # enabling it, so we must pull in `azul-layout/cpurender` as well.
 svg = ["html", "dep:svg2pdf", "azul-layout/svg", "azul-layout/cpurender"]
+# Fonts for the 14 standard fonts, embedded where the conformance needs every font embedded
+# (PDF/A, PDF/X): TrueType subsets of PDFium's Foxit fonts (BSD-3-Clause, third_party/foxit-fonts),
+# 435 KB in the binary. Without it the standard fonts are not embedded there.
+include_base_fonts = []
 # Image decoding support
 images = ["dep:image"]
 # Browser/WASM support
