@@ -63,8 +63,8 @@ fn rect(x: f32, color: Color) -> Vec<Op> {
 }
 
 /// Text in a built-in font (replaced by an embedded font, as PDF/A requires) and in an embedded
-/// font, a grey rectangle, an image and a link. With `rgb`, the image is RGB and there is also an
-/// RGB rectangle; without it nothing uses RGB.
+/// font, a gray rectangle, an image and a link. With `rgb`, the image is RGB and there is also an
+/// RGB rectangle; without it no content uses RGB.
 fn document(conformance: PdfConformance, rgb: bool) -> PdfDocument {
     let mut doc = PdfDocument::new("PDF/A test");
     doc.metadata.info.conformance = conformance;
@@ -733,7 +733,8 @@ fn the_bundled_fonts_replace_the_builtin_ones_where_fonts_must_be_embedded() {
             );
         }
     }
-    // Where fonts need not be embedded, the standard font is named as without the feature.
+    // With a conformance that does not require embedded fonts, the standard font is named as
+    // without the feature.
     let (bytes, warnings) = save(&builtin_document(
         PdfConformance::default(),
         BuiltinFont::TimesRoman,

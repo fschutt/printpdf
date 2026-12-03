@@ -25,7 +25,7 @@
 //!   font. No `/GTS_PDFXVersion`, and no `pdf:Trapped` in the XMP.
 //! * Every variant that requires embedded fonts (all PDF/A and PDF/X variants, see
 //!   [`must_embed_fonts`](PdfConformance::must_embed_fonts)) needs a font file for each of the 14
-//!   built-in fonts that the document uses. printpdf has their metrics only, not their glyphs.
+//!   built-in fonts that the document uses. printpdf has their metrics but no glyphs.
 //!   Register a font for each of them with
 //!   [`PdfDocument::replace_builtin_font`](crate::PdfDocument::replace_builtin_font) and ship the
 //!   font files with your program: the text set in a built-in font is then written with the
@@ -69,9 +69,9 @@
 //!
 //! `tests/pdfa_output.rs` runs veraPDF 1.30 (`--flavour 1b` and `2b`) when it is installed, on
 //! documents with built-in fonts that a TrueType font replaces, an embedded TrueType font (subset
-//! and complete, with and without compression of the streams), grey, RGB and CMYK-only colour,
-//! and, for PDF/A-2b, transparency and an image with an alpha channel. All of them pass. What this
-//! does not cover:
+//! and complete, with and without compression of the streams), gray, RGB and CMYK-only color,
+//! and, for PDF/A-2b, transparency and an image with an alpha channel. All of them pass. The
+//! validation does not cover:
 //!
 //! * Link annotations in a CMYK-only PDF/A document lose their RGB `/C` colour (with a warning),
 //!   because PDF/A allows it only with an RGB output intent.

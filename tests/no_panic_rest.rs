@@ -1349,8 +1349,8 @@ fn api_font_registry_rejects_what_is_not_base64_and_keeps_the_rest() {
 fn api_html_documents_and_options_that_are_odd_give_a_result_or_an_error() {
     // The limit is on the resident set of the whole child, which runs every odd document one after the other.
     // macOS keeps freed pages resident: the run peaks at 2039 MB there on master (2 Dec 2026) and 2055 MB on
-    // the standard-font metrics, against 2000 MB, while Linux stays far below. The limit is there to catch growth
-    // by a factor (a document that allocates what its numbers say), not a few percent of retained pages.
+    // the standard-font metrics, against 2000 MB, while Linux stays far below. The limit catches growth by a
+    // factor (a document that allocates what its numbers say) and tolerates a few percent of retained pages.
     if in_child_process("api_html_documents_and_options_that_are_odd_give_a_result_or_an_error", 180, 3000) {
         return;
     }
