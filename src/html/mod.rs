@@ -354,8 +354,8 @@ fn builtin_generic_family(font: BuiltinFont) -> Option<&'static str> {
 }
 
 // Registers the 14 standard PDF fonts so `font-family: Helvetica` (and Times, Courier, Symbol,
-// ZapfDingbats) resolves to them. The faces are their metrics faces (`BuiltinFont::get_parsed_font`):
-// text is measured with them and written with the standard font, nothing is embedded.
+// ZapfDingbats) resolves to them. The faces are their metrics faces (`BuiltinFont::get_parsed_font`).
+// Text is measured with them and written with the standard font; no font is embedded.
 //
 // Must run after `register_input_fonts`: registration keeps the first face of a family, weight
 // and style, so a caller-supplied Helvetica wins over the built-in one, and is embedded. Weight
@@ -366,9 +366,8 @@ fn register_builtin_fonts<T: azul_layout::font_traits::ParsedFontTrait>(
     for font in BuiltinFont::all_ids() {
         let bytes = crate::font::metrics_face(font);
 
-        // Real coverage matters: a standard font has the characters of its one-byte codes only
-        // (Windows-1252 for the Latin fonts), and a codepoint outside them has to fall through
-        // to another font.
+        // The coverage is the set of characters of the font's one-byte codes (Windows-1252 for
+        // the Latin fonts), so a codepoint outside it falls through to another font.
         let coverage: Vec<rust_fontconfig::UnicodeRange> =
             rust_fontconfig::FcParseFontBytes(bytes, font.get_id())
                 .and_then(|faces| faces.into_iter().next())
@@ -1737,8 +1736,9 @@ mod builtin_font_tests {
         );
     }
 
-    /// Concrete names outrank installed fonts. The generic families do not: a face with the
-    /// Windows-1252 characters only must not displace the system's Unicode faces for `sans-serif`.
+    /// Concrete names outrank installed fonts. The generic families rank below them, so a face
+    /// with the Windows-1252 characters only does not displace the system's Unicode faces for
+    /// `sans-serif`.
     #[test]
     fn concrete_names_are_primary_and_generics_are_fallback_only() {
         let fm = registered();

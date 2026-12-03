@@ -298,9 +298,9 @@ fn build_metrics_face(font: BuiltinFont) -> Vec<u8> {
         maxp.extend_from_slice(&value.to_be_bytes());
     }
 
-    // The family name is not the name of the font itself: azul-layout gives faces whose family is
-    // exactly `Times`, `Helvetica` or `Courier` a taller ascent on macOS (as browsers do there),
-    // which would make the layout depend on the operating system.
+    // The family name gets the prefix `PDF `: azul-layout gives faces whose family is exactly
+    // `Times`, `Helvetica` or `Courier` a taller ascent on macOS (as browsers do there), which
+    // would make the layout depend on the operating system.
     let subfamily = match (bold, italic) {
         (false, false) => "Regular",
         (true, false) => "Bold",

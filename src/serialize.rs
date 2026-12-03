@@ -536,7 +536,7 @@ fn used_builtin_fonts(streams: &[&[Op]]) -> BTreeSet<BuiltinFont> {
         .collect()
 }
 
-/// The fonts of a resource scope as they are saved. Where every font must be embedded and the
+/// The fonts of a resource scope as they are saved. When every font must be embedded and the
 /// feature `include_base_fonts` is on, each standard font that `streams` select and that has no
 /// replacement in `fonts` (see [`crate::PdfDocument::replace_builtin_font`]) is replaced by the
 /// font that printpdf bundles for it.

@@ -125,7 +125,8 @@ fn mac_roman_char(code: u8) -> Option<char> {
 
 /// Glyph names the Adobe Glyph List for new fonts does not list, with their characters.
 const EXTRA_NAMES: &[(&str, char)] = &[
-    // In the full Adobe Glyph List and in the Latin-1 part of WinAnsiEncoding (0xB9, 0xB2, 0xB3).
+    // These three names are in the full Adobe Glyph List, and their characters in the Latin-1 part
+    // of WinAnsiEncoding (0xB9, 0xB2, 0xB3).
     ("onesuperior", '\u{00B9}'),
     ("twosuperior", '\u{00B2}'),
     ("threesuperior", '\u{00B3}'),

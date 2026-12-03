@@ -718,7 +718,7 @@ impl PdfDocument {
     /// looked up in `replacement` by its characters. Glyph ids of text set in a standard font are
     /// the one-byte codes of its metrics face ([`BuiltinFont::get_parsed_font`]), and are looked
     /// up by the character of the code. For `Symbol` and `ZapfDingbats` that character is the
-    /// one of the code in `WinAnsiEncoding` (`a` for the code of α in `Symbol`). The fonts of
+    /// one of the code in `WinAnsiEncoding` (`a` for the code of alpha in `Symbol`). The fonts of
     /// `include_base_fonts` map these characters to the symbols; other symbol fonts do not.
     ///
     /// The replacement gets the resource name of the standard font (`F5` for Helvetica) as its

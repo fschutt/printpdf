@@ -203,9 +203,9 @@ struct FontText {
 }
 
 impl FontText {
-    /// None for other encodings and for fonts without a `/ToUnicode`: their text is not checked.
-    /// The exception is a Latin standard font with `/WinAnsiEncoding` and no `/ToUnicode`, as
-    /// printpdf writes the standard fonts: readers decode its codes through the encoding.
+    /// `None` for other encodings and for fonts without a `/ToUnicode` (their text is not checked).
+    /// A Latin standard font with `/WinAnsiEncoding` and no `/ToUnicode`, as printpdf writes the
+    /// standard fonts, is the exception: readers decode its codes through the encoding.
     fn of(doc: &Document, font: &Dictionary) -> Option<FontText> {
         let name = |key: &[u8]| font.get(key).and_then(Object::as_name).ok();
         let code_bytes = match name(b"Subtype")? {

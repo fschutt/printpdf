@@ -762,7 +762,7 @@ impl BuiltinFont {
     /// To embed fonts with the same metrics instead, for example for PDF/A, see
     /// [`PdfDocument::replace_builtin_font`](crate::PdfDocument::replace_builtin_font).
     ///
-    /// `None` if the face does not parse, which does not happen.
+    /// `None` if the face does not parse; the generated tables always parse.
     pub fn get_parsed_font(&self) -> Option<ParsedFont> {
         ParsedFont::from_bytes(base14::metrics_face(*self), 0, &mut Vec::new())
     }
