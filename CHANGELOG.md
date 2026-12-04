@@ -3,6 +3,12 @@
 All notable changes to printpdf are documented in this file. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Fixed
+
+- `RawImage::optimize`, `apply_dithering` and `resize_to_fit_size` refuse an image above 2^28 pixels or 2^20 pixels per side, and `Svg::parse` refuses a filter region above 2^26 pixels or 16,384 pixels per side, with an error instead of exhausting memory or looping (#292).
+
 ## 0.13.1 - 2026-12-03
 
 0.13.0 is yanked. It linked proprietary and GPL font files (#308, #309).

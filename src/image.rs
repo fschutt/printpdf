@@ -25,6 +25,12 @@ pub use crate::image_types::{
 const MAX_DECODED_IMAGE_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_IMAGE_SIDE: u32 = 1 << 20;
 
+// `RawImage::empty` accepts any width and height, and the pixel operations loop over the claimed
+// size. These limits stop a crafted image from asking for a huge buffer or a loop that runs for
+// years. A side of 2^20 and 2^28 pixels are far above a printable page.
+const MAX_OPERATION_IMAGE_SIDE: usize = 1 << 20;
+const MAX_OPERATION_IMAGE_PIXELS: usize = 1 << 28;
+
 struct RawImageU8 {
     pub pixels: Vec<u8>,
     pub width: usize,
@@ -177,6 +183,28 @@ impl RawImage {
         self.width
             .checked_mul(self.height)?
             .checked_mul(self.data_format.channels())
+    }
+
+    // Rejects a claimed size that is too large to walk or copy. Without it, an image with a
+    // width of 0 still runs through `height` rows, and a huge buffer would be allocated first.
+    fn check_operation_size(&self) -> Result<(), String> {
+        if self.width > MAX_OPERATION_IMAGE_SIDE || self.height > MAX_OPERATION_IMAGE_SIDE {
+            return Err(format!(
+                "Cannot process a {} x {} image: the maximum side is {} pixels",
+                self.width, self.height, MAX_OPERATION_IMAGE_SIDE
+            ));
+        }
+        if self
+            .width
+            .checked_mul(self.height)
+            .map_or(true, |pixels| pixels > MAX_OPERATION_IMAGE_PIXELS)
+        {
+            return Err(format!(
+                "Cannot process a {} x {} image: the maximum is {} pixels",
+                self.width, self.height, MAX_OPERATION_IMAGE_PIXELS
+            ));
+        }
+        Ok(())
     }
 
     /// Like [`RawImage::decode_from_bytes`]. In a browser (`wasm32` with the `js-sys` feature) it
@@ -718,6 +746,8 @@ impl RawImage {
     /// Returns the message of the step that failed, for instance when the image is too large
     /// but its format cannot be scaled (see [`RawImage::resize_to_fit_size`]).
     pub fn optimize(&mut self, options: &ImageOptimizationOptions) -> Result<(), String> {
+        self.check_operation_size()?;
+
         if options.auto_optimize.unwrap_or_default()
             && self.data_format.has_alpha()
             && self.is_fully_opaque()
@@ -990,6 +1020,8 @@ impl RawImage {
     /// Returns a message for `RG16` and for every non-greyscale format, and when the pixel buffer
     /// does not hold `width * height * channels` samples.
     pub fn apply_dithering(&mut self) -> Result<(), String> {
+        self.check_operation_size()?;
+
         if !self.is_greyscale_format() {
             return Err("Dithering can only be applied to greyscale images".to_string());
         }
@@ -1134,6 +1166,8 @@ impl RawImage {
     /// `RGB8`, `RGBA8`, `BGR8`, `BGRA8`), or the pixel buffer does not hold
     /// `width * height * channels` samples.
     pub fn resize_to_fit_size(&mut self, max_size_bytes: usize) -> Result<(), String> {
+        self.check_operation_size()?;
+
         let current_size = self.estimate_size_bytes();
         if current_size <= max_size_bytes {
             return Ok(());
