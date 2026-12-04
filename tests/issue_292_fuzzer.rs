@@ -39,12 +39,42 @@ fn widths_of_glyph_ids_at_the_end_of_the_range() {
 #[test]
 fn images_with_an_impossible_size_do_not_overflow() {
     let mut huge = RawImage::empty(1_000_000_000_000_000_000, 10_000, RawImageFormat::R8);
-    let _ = huge.optimize(&ImageOptimizationOptions::default());
+    let err = huge
+        .optimize(&ImageOptimizationOptions::default())
+        .expect_err("an image with 10^22 pixels is refused");
+    assert!(err.contains("maximum side"), "{err}");
 
     let mut tall = RawImage::empty(0, 1_000_000_000_000_000_000, RawImageFormat::R16);
     let options = ImageOptimizationOptions {
         dither_greyscale: Some(true),
         ..Default::default()
     };
-    let _ = tall.optimize(&options);
+    let err = tall
+        .optimize(&options)
+        .expect_err("an image with 10^18 rows is refused");
+    assert!(err.contains("maximum side"), "{err}");
+
+    // A width of 0 used to skip the buffer-length check and loop over every row.
+    let mut zero_width = RawImage::empty(0, 1_000_000_000_000_000_000, RawImageFormat::R8);
+    let err = zero_width
+        .apply_dithering()
+        .expect_err("dithering a 0 x 10^18 image is refused");
+    assert!(err.contains("maximum side"), "{err}");
+}
+
+#[cfg(feature = "svg")]
+#[test]
+fn svg_filters_with_a_huge_region_are_an_error() {
+    // From issue #292. svg2pdf rasterizes a filtered group into a pixmap of its layer bounding
+    // box, so these asked for 73 GB, 2.3 TB and 1.7 TB respectively.
+    let svgs = [
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" wiht=\" 41\"><defs><linearGradient id=\"g\"></linearGradient><filter id=\"f\"><feGaussianBlur stdDon=\"2\"/></filter></defs><text x=\"0\">Hew 😀</text><g ma=\"my\" filter=\"url(#f)\"><g transform=\"rotate(155) scale(151) translate(0 -1)\" h=\"url(#c)\"><circle cx=\"NaN1\" r=\"187\" fil=\"0.0\"/>#c)\"></g></g></svg>",
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" h=\"1\"><defs><filter id=\"f\"><feGaussianBlur sion=\"2\"/></filter></defs><g mask=\"urply\" filter=\"url(#f)\"><text > 😀</text><polyline points=\"181,108 31,1e9\" s=\"0)\"/>\">></g></svg>",
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" x=\"0\"><defs>><filter id=\"f\"><feGaussianBlur /></filter></defs><g mask=\"ly\" filter=\"url(#f)\"><g mask=\"urlf)\"><path d=\"M82 1e9 L131 2 d\"/><text>He😀</text></g></g></svg>",
+    ];
+    for svg in svgs {
+        let mut warnings = Vec::new();
+        let err = Svg::parse(svg, &mut warnings).expect_err("a huge filter region is refused");
+        assert!(err.contains("filter region"), "{err}");
+    }
 }

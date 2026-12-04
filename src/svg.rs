@@ -48,6 +48,14 @@ use crate::{units::Pt, xobject::ExternalXObject, DictItem, ExternalStream, PdfWa
 /// the limit only guards against cyclic input.
 const MAX_INLINE_DEPTH: usize = 64;
 
+/// svg2pdf draws a group with a filter into a pixmap of the group's layer bounding box times
+/// `raster_scale`. Its source notes that a huge region crashes svg2pdf. A crafted SVG can put
+/// `1e9` into a coordinate or a transform, which asks for terabytes of pixels, so refuse it.
+/// A side of 16,384 px and 2^26 pixels are far above a printable page.
+const SVG_RASTER_SCALE: f32 = 1.5;
+const MAX_SVG_RASTER_SIDE: f64 = 16_384.0;
+const MAX_SVG_RASTER_PIXELS: f64 = (1u64 << 26) as f64;
+
 /// Entry point for SVG conversion: it has no fields, only [`Svg::parse`] and
 /// [`Svg::parse_with_fonts`].
 ///
@@ -110,6 +118,7 @@ impl Svg {
         options.dpi = dpi;
         let tree = usvg::Tree::from_str(svg_string, &options)
             .map_err(|err| format!("usvg parse: {err}"))?;
+        check_svg_filter_sizes(tree.root())?;
 
         // usvg silently drops `<text>` whose font cannot be resolved; warn about it.
         let text_in_svg = count_svg_text_elements(svg_string);
@@ -136,6 +145,7 @@ impl Svg {
         let mut co = ConversionOptions::default();
         co.compress = false;
         co.embed_text = false; // text is converted to outlines
+        co.raster_scale = SVG_RASTER_SCALE;
 
         let po = PageOptions { dpi };
         let pdf_bytes = svg2pdf::to_pdf(&tree, co, po)
@@ -259,6 +269,39 @@ impl Svg {
             dpi: Some(dpi),
         })
     }
+}
+
+/// Rejects a filter region that svg2pdf would rasterize into an enormous pixmap. The check
+/// mirrors its `render::filter`: the group's `layer_bounding_box` times its transform, scaled by
+/// `raster_scale`. Without it, a crafted SVG with a coordinate or transform of `1e9` asks for
+/// terabytes of pixels before the conversion can fail.
+fn check_svg_filter_sizes(group: &usvg::Group) -> Result<(), String> {
+    if !group.filters().is_empty() {
+        if let Some(bbox) = group.layer_bounding_box().transform(group.transform()) {
+            let width = f64::from(bbox.width()) * f64::from(SVG_RASTER_SCALE);
+            let height = f64::from(bbox.height()) * f64::from(SVG_RASTER_SCALE);
+            if !width.is_finite()
+                || !height.is_finite()
+                || width > MAX_SVG_RASTER_SIDE
+                || height > MAX_SVG_RASTER_SIDE
+                || width * height > MAX_SVG_RASTER_PIXELS
+            {
+                return Err(format!(
+                    "svg: the filter region of {:?} is {width:.0} x {height:.0} px, above the \
+                     limit of {MAX_SVG_RASTER_SIDE:.0} px per side and {MAX_SVG_RASTER_PIXELS:.0} \
+                     pixels",
+                    group.id()
+                ));
+            }
+        }
+    }
+
+    for child in group.children() {
+        if let usvg::Node::Group(child) = child {
+            check_svg_filter_sizes(child)?;
+        }
+    }
+    Ok(())
 }
 
 /// Loads the supplied fonts into the font database of `options`. Returns the family names they
