@@ -12,7 +12,8 @@
 //! # Example
 //!
 //! HTML to a PDF download, with the two functions most pages need. The `Pdf_*` functions are
-//! imported from the package that `wasm-pack build --target web` writes. A complete page is
+//! imported from the package that `wasm-pack build printpdf-wasm --target web --out-name printpdf`
+//! writes. A complete page is
 //! [`web/minimal.html`](https://github.com/fschutt/printpdf/blob/master/web/minimal.html).
 //!
 //! ```js
