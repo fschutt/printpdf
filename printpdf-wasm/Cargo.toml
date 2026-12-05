@@ -1,0 +1,51 @@
+[package]
+name = "printpdf-wasm"
+version = "0.0.0"
+authors = [
+  "Felix Schütt <felix.schuett@maps4print.com>",
+  "Julien Schminke <julien.schminke@web.de",
+]
+edition = "2021"
+rust-version = "1.88"
+license = "MIT AND BSD-3-Clause"
+description = "The browser build of printpdf: the Pdf_* functions as a WebAssembly module, built with wasm-pack"
+repository = "https://github.com/fschutt/printpdf"
+readme = "README.md"
+publish = false
+
+# The shared library is built here and not in printpdf. Cargo builds every crate type
+# that a dependency lists, so a cdylib in printpdf was linked for every crate that depends on it.
+[lib]
+name = "printpdf_wasm"
+crate-type = ["cdylib"]
+
+[dependencies]
+printpdf = { path = "..", default-features = false }
+
+# The features of printpdf that make sense in a browser, under the same names.
+# The ones that need threads (`html_multithreaded`, `rayon`) are not here.
+[features]
+default = ["html"]
+text_layout = ["printpdf/text_layout"]
+text_layout_hyphenation = ["printpdf/text_layout_hyphenation"]
+text_layout_hyphenation_all = ["printpdf/text_layout_hyphenation_all"]
+html = ["printpdf/html"]
+html_hyphenation_all = ["printpdf/html_hyphenation_all"]
+svg = ["printpdf/svg"]
+include_base_fonts = ["printpdf/include_base_fonts"]
+images = ["printpdf/images"]
+js-sys = ["printpdf/js-sys"]
+gif = ["printpdf/gif"]
+jpeg = ["printpdf/jpeg"]
+png = ["printpdf/png"]
+pnm = ["printpdf/pnm"]
+tiff = ["printpdf/tiff"]
+bmp = ["printpdf/bmp"]
+ico = ["printpdf/ico"]
+tga = ["printpdf/tga"]
+hdr = ["printpdf/hdr"]
+dds = ["printpdf/dds"]
+webp = ["printpdf/webp"]
+
+# printpdf-wasm is its own workspace root, like ppdf. The repo root is not a workspace.
+[workspace]

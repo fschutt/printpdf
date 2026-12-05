@@ -13,8 +13,8 @@ readme = "README.md"
 description = "Rust library for reading and writing PDF files"
 keywords = ["pdf", "gui", "graphics", "wkhtmltopdf"]
 categories = ["gui"]
-# Only the web demo (web/), the docs (docs/) and the separate ppdf CLI crate (ppdf/) are
-# excluded (leading "/" = repo-root-anchored, gitignore syntax). Everything under
+# Only the web demo (web/), the docs (docs/), the separate ppdf CLI crate (ppdf/) and the
+# browser build (printpdf-wasm/) are excluded (leading "/" = repo-root-anchored, gitignore syntax). Everything under
 # examples/assets and tests/ ship on purpose despite being ~8 MB of the package:
 # lib tests and examples include_bytes!/include_str! those files, so excluding them
 # breaks `cargo test` of the published crate (distro packagers run it). The package is
@@ -24,6 +24,7 @@ exclude = [
   "/web",
   "/docs",
   "/ppdf",
+  "/printpdf-wasm",
 ]
 autoexamples = false
 edition = "2021"
@@ -32,8 +33,10 @@ edition = "2021"
 # inside the dependency tree on older toolchains.
 rust-version = "1.88"
 
+# An rlib only. Cargo builds every crate type that a dependency lists, so a cdylib here was linked for every
+# crate that depends on printpdf, and it delayed all of them. The browser build is printpdf-wasm/.
 [lib]
-crate-type = ["cdylib", "rlib"]
+crate-type = ["rlib"]
 
 [dependencies]
 # No lopdf `time` feature: it only gates lopdf's `Object <-> time` From-impls, which

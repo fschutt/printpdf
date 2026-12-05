@@ -13,8 +13,10 @@ SITE=_site
 rm -rf "$SITE"
 mkdir -p "$SITE"
 
-wasm-pack build --target web --no-pack --no-typescript --release \
-  --out-dir "$SITE/pkg" \
+# printpdf-wasm links the Pdf_* functions of printpdf into the module. --out-dir is relative to that
+# crate, so it is absolute here. --out-name keeps the file names printpdf.js and printpdf_bg.wasm.
+wasm-pack build printpdf-wasm --target web --no-pack --no-typescript --release \
+  --out-dir "$PWD/$SITE/pkg" --out-name printpdf \
   --no-default-features --features "html,js-sys,gif,jpeg,png,pnm,tiff,bmp,webp"
 
 cp web/index.html web/minimal.html web/script.js web/style.css "$SITE/"
