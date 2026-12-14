@@ -1,5 +1,7 @@
 target/*
 /ppdf/target
+/printpdf-wasm/target
+/printpdf-wasm/pkg
 .vscode/*
 .idea/
 *.pdf

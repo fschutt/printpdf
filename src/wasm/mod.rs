@@ -1,9 +1,12 @@
 //! A JSON API for calling printpdf from JavaScript.
 //!
 //! JS code cannot share Rust structs, so every function takes one JSON string and returns one
-//! JSON string. [`api`] holds those functions (the `Pdf_*` family, exported with `wasm-bindgen`
-//! on wasm targets); [`structs`] holds the input and output types and the Rust function each
-//! one calls, which work on every target without any JSON.
+//! JSON string. [`api`] holds those functions, the `Pdf_*` family. [`structs`] holds the input
+//! and output types and the Rust function each one calls. They work on every target without
+//! any JSON.
+//!
+//! The `Pdf_*` functions are marked for `wasm-bindgen` on wasm targets. The crate
+//! `printpdf-wasm` in the repository re-exports them, and `wasm-pack` builds the module from it.
 //!
 //! The functions cover the common round trips: HTML to a document, PDF bytes to a document, a
 //! document to PDF bytes, a page to SVG, the resources of a page, registering fonts once, and
@@ -11,8 +14,10 @@
 //!
 //! # Example
 //!
-//! HTML to a PDF download, with the two functions most pages need. The `Pdf_*` functions are
-//! imported from the package that `wasm-pack build --target web` writes. A complete page is
+//! HTML to a PDF download, with the two functions most pages need. The `Pdf_*` functions come
+//! from the package that this command writes to `printpdf-wasm/pkg`:
+//! `wasm-pack build printpdf-wasm --target web --out-name printpdf`.
+//! A complete page is
 //! [`web/minimal.html`](https://github.com/fschutt/printpdf/blob/master/web/minimal.html).
 //!
 //! ```js
