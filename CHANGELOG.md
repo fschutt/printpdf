@@ -7,8 +7,8 @@ All notable changes to printpdf are documented in this file. The format follows
 
 ### Changed
 
-- printpdf lists only the crate type `rlib`. It listed `cdylib` too, and cargo linked that shared library for every crate that depends on printpdf.
-- The browser package comes from the new crate `printpdf-wasm`. Build it with `wasm-pack build printpdf-wasm --target web --out-name printpdf`. The files keep their names, `printpdf.js` and `printpdf_bg.wasm`, and the `Pdf_*` functions are the same.
+- printpdf lists only the crate type `rlib`. It listed `cdylib` too, and cargo linked that shared library for every crate that depends on printpdf. A build of printpdf no longer writes a `libprintpdf` shared library or a `printpdf.wasm`.
+- The browser package comes from the new crate `printpdf-wasm`. Build it with `wasm-pack build printpdf-wasm --target web --out-name printpdf`. The package is written to `printpdf-wasm/pkg`. The files keep their names, `printpdf.js` and `printpdf_bg.wasm`, and the `Pdf_*` functions are the same.
 
 ### Fixed
 

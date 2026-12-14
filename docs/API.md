@@ -47,8 +47,10 @@ package of the latest release from the demo site, which allows cross-origin load
 works when opened from disk. The file is `web/minimal.html` in the repository, and it is served at
 <https://fschutt.github.io/printpdf/minimal.html>.
 
-To pin a version or to work offline, build your own package with `wasm-pack build printpdf-wasm --target web --out-name printpdf`
-and import `./pkg/printpdf.js` instead. The wasm file is about 14 MB, so the first load takes a moment.
+To pin a version or to work offline, build your own package with
+`wasm-pack build printpdf-wasm --target web --out-name printpdf`. It is written to
+`printpdf-wasm/pkg`. Copy it next to your page as `pkg` and import `./pkg/printpdf.js` instead.
+The wasm file is about 14 MB, so the first load takes a moment.
 
 ```html
 <!doctype html>
@@ -64,7 +66,8 @@ and import `./pkg/printpdf.js` instead. The wasm file is about 14 MB, so the fir
 <script type="module">
   // The package of the latest release, served by the demo site (it allows cross-origin loading),
   // so this file works on its own, even opened from disk. To pin a version or work offline, build
-  // your own with `wasm-pack build printpdf-wasm --target web --out-name printpdf` and import './pkg/printpdf.js' instead.
+  // your own and import './pkg/printpdf.js' instead. The command is
+  // `wasm-pack build printpdf-wasm --target web --out-name printpdf`. It writes printpdf-wasm/pkg.
   import init, { Pdf_HtmlToDocument, Pdf_DocumentToBytes } from 'https://fschutt.github.io/printpdf/pkg/printpdf.js';
 
   // Every function takes one JSON string and returns one: { status, data }.

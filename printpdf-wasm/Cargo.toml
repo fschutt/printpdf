@@ -3,18 +3,18 @@ name = "printpdf-wasm"
 version = "0.0.0"
 authors = [
   "Felix Schütt <felix.schuett@maps4print.com>",
-  "Julien Schminke <julien.schminke@web.de",
+  "Julien Schminke <julien.schminke@web.de>",
 ]
 edition = "2021"
 rust-version = "1.88"
 license = "MIT AND BSD-3-Clause"
-description = "The browser build of printpdf: the Pdf_* functions as a WebAssembly module, built with wasm-pack"
+description = "The browser build of printpdf, the Pdf_* functions as a WebAssembly module"
 repository = "https://github.com/fschutt/printpdf"
 readme = "README.md"
 publish = false
 
-# The shared library is built here and not in printpdf. Cargo builds every crate type
-# that a dependency lists, so a cdylib in printpdf was linked for every crate that depends on it.
+# The cdylib is built here and not in printpdf. Cargo builds every crate type that a
+# dependency lists, so a cdylib in printpdf was linked for every crate that depends on it.
 [lib]
 name = "printpdf_wasm"
 crate-type = ["cdylib"]
@@ -22,8 +22,9 @@ crate-type = ["cdylib"]
 [dependencies]
 printpdf = { path = "..", default-features = false }
 
-# The features of printpdf that make sense in a browser, under the same names.
-# The ones that need threads (`html_multithreaded`, `rayon`) are not here.
+# The features of printpdf that work in a browser, under the same names. `html_multithreaded`
+# and `rayon` need threads and are left out. The CI job "Cargo check on wasm32" fails when
+# printpdf gets a feature that is not listed here.
 [features]
 default = ["html"]
 text_layout = ["printpdf/text_layout"]
@@ -47,5 +48,5 @@ hdr = ["printpdf/hdr"]
 dds = ["printpdf/dds"]
 webp = ["printpdf/webp"]
 
-# printpdf-wasm is its own workspace root, like ppdf. The repo root is not a workspace.
+# Its own workspace root, like ppdf. The repository root is not a workspace.
 [workspace]
