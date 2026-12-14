@@ -108,6 +108,33 @@ Two calls are enough: `Pdf_HtmlToDocument` turns HTML into a document, `Pdf_Docu
 the document into a PDF. The other functions below are for reading existing PDFs, rendering
 pages to SVG, and adding fonts and images.
 
+## Build the package from the crates.io package
+
+The folder `printpdf-wasm` is in the repository only. The package of printpdf on crates.io does
+not have it. There, make a crate of your own with these two files:
+
+```toml
+# Cargo.toml
+[package]
+name = "my-printpdf-wasm"
+version = "0.0.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+printpdf = { version = "0.13", default-features = false, features = ["html", "js-sys"] }
+```
+
+```rust
+// src/lib.rs
+pub use printpdf::wasm::api::*;
+```
+
+Then run `wasm-pack build --target web --out-name printpdf` in that folder. The package is written
+to `pkg`. The features are the ones of printpdf. Without `js-sys` there are no `async` functions.
+
 ## Initialization
 
 `printpdf_bg.wasm` has to be next to `printpdf.js`. Initialize the module once:
