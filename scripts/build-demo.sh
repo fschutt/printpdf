@@ -13,11 +13,18 @@ SITE=_site
 rm -rf "$SITE"
 mkdir -p "$SITE"
 
-# printpdf-wasm links the Pdf_* functions of printpdf into the module. --out-dir is relative to that
-# crate, so it is absolute here. --out-name keeps the file names printpdf.js and printpdf_bg.wasm.
+# --out-dir is relative to printpdf-wasm, so it is absolute here.
+# --out-name keeps the file names printpdf.js and printpdf_bg.wasm.
 wasm-pack build printpdf-wasm --target web --no-pack --no-typescript --release \
   --out-dir "$PWD/$SITE/pkg" --out-name printpdf \
   --no-default-features --features "html,js-sys,gif,jpeg,png,pnm,tiff,bmp,webp"
+
+# printpdf-wasm only re-exports the functions. A function that is missing from the module
+# would show up in the browser first, so fail here.
+for name in $(grep -oE 'pub (async )?fn Pdf_[A-Za-z]+' src/wasm/api.rs | awk '{print $NF}'); do
+  grep -q "export function $name(" "$SITE/pkg/printpdf.js" \
+    || { echo "the module does not export $name" >&2; exit 1; }
+done
 
 cp web/index.html web/minimal.html web/script.js web/style.css "$SITE/"
 
