@@ -3,7 +3,7 @@ name = "printpdf"
 version = "0.13.1"
 authors = [
   "Felix Schütt <felix.schuett@maps4print.com>",
-  "Julien Schminke <julien.schminke@web.de",
+  "Julien Schminke <julien.schminke@web.de>",
 ]
 repository = "https://github.com/fschutt/printpdf"
 homepage = "https://github.com/fschutt/printpdf"
@@ -13,9 +13,10 @@ readme = "README.md"
 description = "Rust library for reading and writing PDF files"
 keywords = ["pdf", "gui", "graphics", "wkhtmltopdf"]
 categories = ["gui"]
-# Only the web demo (web/), the docs (docs/), the separate ppdf CLI crate (ppdf/) and the
-# browser build (printpdf-wasm/) are excluded (leading "/" = repo-root-anchored, gitignore syntax). Everything under
-# examples/assets and tests/ ship on purpose despite being ~8 MB of the package:
+# Excluded: the web demo (web/), the docs (docs/), the ppdf CLI crate (ppdf/) and the
+# browser build (printpdf-wasm/). A leading "/" anchors a pattern at the repository root
+# (gitignore syntax). Everything under examples/assets and tests/ ships on purpose despite
+# being ~8 MB of the package:
 # lib tests and examples include_bytes!/include_str! those files, so excluding them
 # breaks `cargo test` of the published crate (distro packagers run it). The package is
 # at ~67% of crates.io's 10 MiB cap -- publish-safety in ci.yaml watches the size; do
@@ -33,8 +34,8 @@ edition = "2021"
 # inside the dependency tree on older toolchains.
 rust-version = "1.88"
 
-# An rlib only. Cargo builds every crate type that a dependency lists, so a cdylib here was linked for every
-# crate that depends on printpdf, and it delayed all of them. The browser build is printpdf-wasm/.
+# An rlib only. Cargo builds every crate type that a dependency lists, so a cdylib here
+# was linked for every crate that depends on printpdf. The browser build is printpdf-wasm/.
 [lib]
 crate-type = ["rlib"]
 
