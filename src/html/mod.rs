@@ -512,7 +512,7 @@ pub fn xml_to_pdf_pages(
 /// [`xml_to_pdf_pages`], with the `<img>` bytes looked up in `images` (instead of
 /// `options.images`) for the `src` values the pages draw, and nothing else.
 /// Pictures that are drawn but cannot be found, read or decoded are reported in
-/// `image_warnings`.
+/// `image_warnings`, and so are links to an `#id` that no element has.
 pub(crate) fn xml_to_pdf_pages_with_images(
     xml: &str,
     options: &XmlRenderOptions,
@@ -652,6 +652,9 @@ pub(crate) fn xml_to_pdf_pages_with_images(
     // Convert each DisplayList to a PDF page
     let mut pages = Vec::new();
     let mut font_data_map: BTreeMap<FontHash, azul_layout::font::parsed::ParsedFont> = BTreeMap::new();
+    // Where the element of each `#id` that a link points at begins: page number (from 1),
+    // left and top edge in points. The first page an id is on wins.
+    let mut link_targets: BTreeMap<String, (usize, f32, f32)> = BTreeMap::new();
 
     // Full page size for PDF coordinate transformation
     let full_page_size = LogicalSize::new(page_width_pt, page_height_pt);
@@ -759,6 +762,13 @@ pub(crate) fn xml_to_pdf_pages_with_images(
             }
         }
         
+        let page_number = pages.len() + 1;
+        for (id, left, top) in
+            bridge::link_targets_on_page(display_list, page_height_pt, margin_left_pt, margin_top_pt)
+        {
+            link_targets.entry(id).or_insert((page_number, left, top));
+        }
+
         // Create a page for this display list (using full page dimensions)
         pages.push(PdfPage::new(options.page_width, options.page_height, pdf_ops));
         Ok(())
@@ -803,6 +813,9 @@ pub(crate) fn xml_to_pdf_pages_with_images(
         pages.push(page);
     }
 
+    // Every page is known now, so a link to `#id` can jump to a later page as well.
+    resolve_internal_links(&mut pages, &link_targets, page_height_pt, image_warnings);
+
     // Always return Ok with pages, fonts, and decoded image resources.
     // The layout cache hands back azul faces; adopt them as printpdf `ParsedFont`s. They
     // come from `from_bytes_shared`, so they already carry their source bytes and stay
@@ -813,6 +826,54 @@ pub(crate) fn xml_to_pdf_pages_with_images(
         .collect();
 
     Ok((pages, font_data_map, resolved_images, bridge_res))
+}
+
+/// Turns the links to `#id` on `pages` into jumps (`/GoTo`) to where the element with that
+/// `id` begins. The bridge writes every link as a URI action with the `href` as written
+/// ([`bridge`]); `targets` holds the page (from 1), left and top edge in points of each id
+/// that the layout found a link target for.
+///
+/// As in a browser, `#` and `#top` jump to the top of the first page when no element has
+/// that id. A link to an id that no element has is removed and reported in `warnings`: a
+/// PDF viewer cannot follow a bare fragment.
+fn resolve_internal_links(
+    pages: &mut [PdfPage],
+    targets: &BTreeMap<String, (usize, f32, f32)>,
+    page_height_pt: f32,
+    warnings: &mut Vec<PdfWarnMsg>,
+) {
+    for (page_index, page) in pages.iter_mut().enumerate() {
+        page.ops.retain_mut(|op| {
+            let crate::Op::LinkAnnotation { link } = op else {
+                return true;
+            };
+            let crate::Actions::Uri(uri) = &link.actions else {
+                return true;
+            };
+            let Some(id) = uri.strip_prefix('#') else {
+                return true;
+            };
+            let (page, left, top) = match targets.get(id) {
+                Some(&target) => target,
+                None if id.is_empty() || id.eq_ignore_ascii_case("top") => (1, 0.0, page_height_pt),
+                None => {
+                    warnings.push(PdfWarnMsg::warning(
+                        page_index + 1,
+                        0,
+                        format!("Link to \"#{}\" removed: no element has the id \"{}\"", id, id),
+                    ));
+                    return false;
+                }
+            };
+            link.actions = crate::Actions::Goto(crate::Destination::Xyz {
+                page,
+                left: Some(left),
+                top: Some(top),
+                zoom: None,
+            });
+            true
+        });
+    }
 }
 
 /// Text dumps of the layout, for finding out why a document does not render as expected.
@@ -1062,10 +1123,12 @@ pub(crate) fn xml_to_pdf_pages_debug_with_images(
     // Convert each DisplayList to a PDF page
     let mut pages = Vec::new();
     let mut font_data_map: BTreeMap<FontHash, azul_layout::font::parsed::ParsedFont> = BTreeMap::new();
+    // See the sibling function: where each `#id` that a link points at begins.
+    let mut link_targets: BTreeMap<String, (usize, f32, f32)> = BTreeMap::new();
 
     // Full page size for PDF coordinate transformation
     let full_page_size = LogicalSize::new(page_width_pt, page_height_pt);
-    
+
     for (page_idx, display_list) in display_lists.iter().enumerate() {
         // Debug: capture display list info for first page only
         if page_idx == 0 {
@@ -1167,6 +1230,13 @@ pub(crate) fn xml_to_pdf_pages_debug_with_images(
             }
         }
         
+        let page_number = pages.len() + 1;
+        for (id, left, top) in
+            bridge::link_targets_on_page(display_list, page_height_pt, margin_left_pt, margin_top_pt)
+        {
+            link_targets.entry(id).or_insert((page_number, left, top));
+        }
+
         // Create a page for this display list
         let page = PdfPage::new(options.page_width, options.page_height, pdf_ops);
         pages.push(page);
@@ -1179,6 +1249,9 @@ pub(crate) fn xml_to_pdf_pages_debug_with_images(
         let page = PdfPage::new(options.page_width, options.page_height, Vec::new());
         pages.push(page);
     }
+
+    // As in the sibling function, once every page is known.
+    resolve_internal_links(&mut pages, &link_targets, page_height_pt, image_warnings);
 
     // See the sibling function: adopt azul's faces as printpdf `ParsedFont`s.
     let font_data_map = font_data_map
