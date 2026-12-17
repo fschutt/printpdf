@@ -3,6 +3,13 @@
 All notable changes to printpdf are documented in this file. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Fixed
+
+- `from_html` writes the links of the HTML. An `<a href>` was drawn as text and had no link annotation. Each line of a link is now a link annotation with a URI action, on the page the line lands on, and a link that is a box (`display: block`) is one annotation over its border box. This needs azul-layout 0.0.23, whose paged display list carries the areas of links (`DisplayListItem::Hyperlink`).
+- `<a href="#id">` is a link to the page and position where the element with that id begins (`DisplayListItem::LinkTarget`). `#` and `#top` go to the top of the first page. A link to an id that no element has is left out, and the warnings of `from_html` say so.
+
 ## 0.13.2 - 2026-12-14
 
 ### Changed

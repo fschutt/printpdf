@@ -1214,6 +1214,13 @@ fn convert_display_list_item_with_margins<'a, T: ParsedFontTrait + 'static>(
             ops.push(Op::RestoreGraphicsState);
         }
 
+        // The area of an `<a href>` on this page: a link annotation over it.
+        DisplayListItem::Hyperlink { bounds, href } => {
+            if let Some(link) = hyperlink_annotation(bounds.inner(), href.as_str(), &transform) {
+                ops.push(Op::LinkAnnotation { link });
+            }
+        }
+
         _ => {
             // Remaining items not yet wired for PDF:
             //  - PushScrollFrame/PushStackingContext/Push(Backdrop)Filter/
@@ -1222,6 +1229,58 @@ fn convert_display_list_item_with_margins<'a, T: ParsedFontTrait + 'static>(
             // These intentionally emit nothing (and crucially no unbalanced q/Q).
         }
     }
+}
+
+/// The link annotation of the area `bounds` (CSS px) of a link to `href`: an
+/// [`Actions::Uri`](crate::Actions::Uri) with the `href` as written, and no border or
+/// highlight colour, as a browser prints a link. An `href` of `#id` points at an element
+/// of the same document; [`crate::PdfDocument::from_html`] turns it into a jump to the
+/// page of that element. `None` for an empty area.
+fn hyperlink_annotation(
+    bounds: &LogicalRect,
+    href: &str,
+    transform: &CoordTransform,
+) -> Option<crate::LinkAnnotation> {
+    let (w, h) = (bounds.size.width, bounds.size.height);
+    if !(w > 0.0 && h > 0.0 && bounds.origin.x.is_finite() && bounds.origin.y.is_finite()) {
+        return None;
+    }
+    let rect = crate::Rect::from_xywh(
+        Pt(transform.x(bounds.origin.x)),
+        Pt(transform.rect_y(bounds.origin.y, h)),
+        Pt(transform.dim(w)),
+        Pt(transform.dim(h)),
+    );
+    Some(crate::LinkAnnotation::new(
+        rect,
+        crate::Actions::Uri(href.to_string()),
+        Some(crate::BorderArray::Solid([0.0, 0.0, 0.0])),
+        Some(crate::ColorArray::Transparent),
+        None,
+    ))
+}
+
+/// Where the targets of `#id` links begin on this page: the `id` of each
+/// [`DisplayListItem::LinkTarget`] with the left and the top edge of its box, in PDF points
+/// from the bottom left of the page (the coordinates of a `/XYZ` destination).
+pub(crate) fn link_targets_on_page(
+    display_list: &DisplayList,
+    page_height_pt: f32,
+    margin_left_pt: f32,
+    margin_top_pt: f32,
+) -> Vec<(String, f32, f32)> {
+    let transform = CoordTransform::new(page_height_pt, margin_left_pt, margin_top_pt);
+    display_list
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            DisplayListItem::LinkTarget { bounds, id } => {
+                let b = bounds.inner();
+                Some((id.as_str().to_string(), transform.x(b.origin.x), transform.y(b.origin.y)))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// Renders a shaped text layout to ops, without going through a display list.

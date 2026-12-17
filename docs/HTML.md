@@ -75,6 +75,18 @@ or later.
   `margin-top`, `max-height`) and the call and marker with `::footnote-call` and
   `::footnote-marker`.
 
+## Links
+
+- `<a href="https://...">` (any URI, such as `mailto:`) becomes a link
+  annotation over its text: one area per line, on the page each line lands on.
+  An `<a>` with `display: block` or `inline-block` is one area, its border box.
+- `<a href="#id">` jumps to the element with that `id`, at the top left of
+  that element on the page it begins on. `#` and `#top` without such an element
+  jump to the top of the first page. A link to an id that no element has is
+  left out, with a warning.
+- The areas are invisible: no border and no color.
+- They need azul-layout 0.0.23 or later.
+
 ## CSS
 
 The test suite (`tests/html_*.rs`) and the pages in `examples/assets/html/`
