@@ -78,14 +78,17 @@ or later.
 ## Links
 
 - `<a href="https://...">` (any URI, such as `mailto:`) becomes a link
-  annotation over its text: one area per line, on the page each line lands on.
-  An `<a>` with `display: block` or `inline-block` is one area, its border box.
-- `<a href="#id">` jumps to the element with that `id`, at the top left of
-  that element on the page it begins on. `#` and `#top` without such an element
-  jump to the top of the first page. A link to an id that no element has is
-  left out, with a warning.
+  annotation over its text and its inline images: one area per line, on the
+  page each line lands on. This holds for an `<a>` with `display: block` too:
+  its padding is not part of the link.
+- `<a href="#id">` jumps to the element with that `id`, at the start of the
+  first line of its text, on the page that line is on. `#` and `#top` without
+  such an element jump to the top of the first page. A link to an id that no
+  element has, or to an element without text, is left out, with a warning.
 - The areas are invisible: no border and no color.
-- They need azul-layout 0.0.23 or later.
+- printpdf finds the links in the text of each page: every glyph of azul's
+  layout names the DOM node of its text, and the `<a href>` around it is
+  looked up in the document.
 
 ## CSS
 

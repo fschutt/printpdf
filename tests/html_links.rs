@@ -435,3 +435,25 @@ fn the_links_are_written_to_the_pdf() {
         "{uris:?}"
     );
 }
+
+#[test]
+fn a_link_that_is_a_block_has_an_area_over_each_line_of_its_text() {
+    // The areas come from the text of the page, so a link that is a box of its own is
+    // clickable where its text is, one area per line, and a box inside it adds none.
+    let html = r##"<!DOCTYPE html><html><head><style>
+body { font-family: Helvetica; font-size: 12pt; margin: 0; color: #000000; }
+a { color: #ff0000; }
+</style></head><body>
+<a href="https://example.com/block" style="display: block; width: 120pt; padding: 10pt">a block link whose text takes <span style="display: inline-block">two lines</span></a>
+</body></html>"##;
+    let (doc, _) = render(html, &a4());
+    let page = &doc.pages[0];
+    let areas = areas_of(page, "https://example.com/block");
+    let glyphs = glyphs_in(page, RED);
+    assert_areas_cover(&areas, &glyphs, 12.0, "block link");
+    assert_eq!(
+        areas.len(),
+        baselines(&glyphs).len(),
+        "one area per line of the link: {areas:?}"
+    );
+}
