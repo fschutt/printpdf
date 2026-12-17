@@ -1214,13 +1214,6 @@ fn convert_display_list_item_with_margins<'a, T: ParsedFontTrait + 'static>(
             ops.push(Op::RestoreGraphicsState);
         }
 
-        // The area of an `<a href>` on this page: a link annotation over it.
-        DisplayListItem::Hyperlink { bounds, href } => {
-            if let Some(link) = hyperlink_annotation(bounds.inner(), href.as_str(), &transform) {
-                ops.push(Op::LinkAnnotation { link });
-            }
-        }
-
         _ => {
             // Remaining items not yet wired for PDF:
             //  - PushScrollFrame/PushStackingContext/Push(Backdrop)Filter/
@@ -1260,27 +1253,28 @@ fn hyperlink_annotation(
     ))
 }
 
-/// Where the targets of `#id` links begin on this page: the `id` of each
-/// [`DisplayListItem::LinkTarget`] with the left and the top edge of its box, in PDF points
-/// from the bottom left of the page (the coordinates of a `/XYZ` destination).
-pub(crate) fn link_targets_on_page(
-    display_list: &DisplayList,
+/// The links of a page ([`super::links`]) in PDF terms: a link annotation over each area,
+/// and where each targeted `id` begins, as the left and the top edge in PDF points from the
+/// bottom left of the page (the coordinates of a `/XYZ` destination).
+pub(crate) fn page_link_ops(
+    links: &super::links::PageLinks,
     page_height_pt: f32,
     margin_left_pt: f32,
     margin_top_pt: f32,
-) -> Vec<(String, f32, f32)> {
+) -> (Vec<Op>, Vec<(String, f32, f32)>) {
     let transform = CoordTransform::new(page_height_pt, margin_left_pt, margin_top_pt);
-    display_list
-        .items
+    let ops = links
+        .areas
         .iter()
-        .filter_map(|item| match item {
-            DisplayListItem::LinkTarget { bounds, id } => {
-                let b = bounds.inner();
-                Some((id.as_str().to_string(), transform.x(b.origin.x), transform.y(b.origin.y)))
-            }
-            _ => None,
-        })
-        .collect()
+        .filter_map(|(bounds, href)| hyperlink_annotation(bounds, href, &transform))
+        .map(|link| Op::LinkAnnotation { link })
+        .collect();
+    let targets = links
+        .targets
+        .iter()
+        .map(|(id, at)| (id.clone(), transform.x(at.x), transform.y(at.y)))
+        .collect();
+    (ops, targets)
 }
 
 /// Renders a shaped text layout to ops, without going through a display list.

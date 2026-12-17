@@ -107,6 +107,7 @@ pub struct SharedFontPool {
 
 pub mod bridge;
 pub mod border;
+mod links;
 
 /// Page margins in millimeters.
 ///
@@ -655,6 +656,8 @@ pub(crate) fn xml_to_pdf_pages_with_images(
     // Where the element of each `#id` that a link points at begins: page number (from 1),
     // left and top edge in points. The first page an id is on wins.
     let mut link_targets: BTreeMap<String, (usize, f32, f32)> = BTreeMap::new();
+    // The links of the document: the `<a href>` around each text node, the targeted ids.
+    let document_links = links::DocumentLinks::new(&styled_dom);
 
     // Full page size for PDF coordinate transformation
     let full_page_size = LogicalSize::new(page_width_pt, page_height_pt);
@@ -705,7 +708,7 @@ pub(crate) fn xml_to_pdf_pages_with_images(
         // We pass the FULL page size for Y-coordinate transformation (PDF origin is bottom-left)
         // The content was laid out in content_size, but coordinates need to be transformed
         // relative to the full page height
-        let pdf_ops = match bridge::display_list_to_printpdf_ops_with_margins(
+        let mut pdf_ops = match bridge::display_list_to_printpdf_ops_with_margins(
             display_list,
             full_page_size,
             margin_left_pt,
@@ -762,10 +765,17 @@ pub(crate) fn xml_to_pdf_pages_with_images(
             }
         }
         
+        // The links of the page, found in its text: an annotation over each line of a link,
+        // and where the targets of `#id` links begin.
         let page_number = pages.len() + 1;
-        for (id, left, top) in
-            bridge::link_targets_on_page(display_list, page_height_pt, margin_left_pt, margin_top_pt)
-        {
+        let (link_ops, targets) = bridge::page_link_ops(
+            &document_links.on_page(display_list),
+            page_height_pt,
+            margin_left_pt,
+            margin_top_pt,
+        );
+        pdf_ops.extend(link_ops);
+        for (id, left, top) in targets {
             link_targets.entry(id).or_insert((page_number, left, top));
         }
 
@@ -831,7 +841,7 @@ pub(crate) fn xml_to_pdf_pages_with_images(
 /// Turns the links to `#id` on `pages` into jumps (`/GoTo`) to where the element with that
 /// `id` begins. The bridge writes every link as a URI action with the `href` as written
 /// ([`bridge`]); `targets` holds the page (from 1), left and top edge in points of each id
-/// that the layout found a link target for.
+/// that has text on some page ([`links`]).
 ///
 /// As in a browser, `#` and `#top` jump to the top of the first page when no element has
 /// that id. A link to an id that no element has is removed and reported in `warnings`: a
@@ -1125,6 +1135,8 @@ pub(crate) fn xml_to_pdf_pages_debug_with_images(
     let mut font_data_map: BTreeMap<FontHash, azul_layout::font::parsed::ParsedFont> = BTreeMap::new();
     // See the sibling function: where each `#id` that a link points at begins.
     let mut link_targets: BTreeMap<String, (usize, f32, f32)> = BTreeMap::new();
+    // The links of the document: the `<a href>` around each text node, the targeted ids.
+    let document_links = links::DocumentLinks::new(&styled_dom);
 
     // Full page size for PDF coordinate transformation
     let full_page_size = LogicalSize::new(page_width_pt, page_height_pt);
@@ -1175,7 +1187,7 @@ pub(crate) fn xml_to_pdf_pages_debug_with_images(
         }
         
         // Convert DisplayList to printpdf operations
-        let pdf_ops = bridge::display_list_to_printpdf_ops_with_margins(
+        let mut pdf_ops = bridge::display_list_to_printpdf_ops_with_margins(
             display_list,
             full_page_size,
             margin_left_pt,
@@ -1230,10 +1242,17 @@ pub(crate) fn xml_to_pdf_pages_debug_with_images(
             }
         }
         
+        // The links of the page, found in its text: an annotation over each line of a link,
+        // and where the targets of `#id` links begin.
         let page_number = pages.len() + 1;
-        for (id, left, top) in
-            bridge::link_targets_on_page(display_list, page_height_pt, margin_left_pt, margin_top_pt)
-        {
+        let (link_ops, targets) = bridge::page_link_ops(
+            &document_links.on_page(display_list),
+            page_height_pt,
+            margin_left_pt,
+            margin_top_pt,
+        );
+        pdf_ops.extend(link_ops);
+        for (id, left, top) in targets {
             link_targets.entry(id).or_insert((page_number, left, top));
         }
 
