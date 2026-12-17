@@ -8,8 +8,7 @@ All notable changes to printpdf are documented in this file. The format follows
 ### Changed
 
 - Update azul-css, azul-core and azul-layout to 0.0.24.
-- `from_html` finds the links of a page in its text: the `<a href>` around the text of each glyph, looked up in the document. azul-layout 0.0.24 has no display list items for links any more.
-- A link with `display: block` is one area per line of its text, not its border box. A link to `#id` jumps to the first line of the text of that element. A link to an element without text is left out, with a warning.
+- `from_html` finds links in the text of a page. A block link is one area per line of its text, and a link to an element without text is left out with a warning.
 
 ## 0.13.3 - 2026-12-17
 
@@ -19,8 +18,7 @@ All notable changes to printpdf are documented in this file. The format follows
 
 ### Fixed
 
-- `from_html` writes the links of the HTML. An `<a href>` was drawn as text and had no link annotation. Each line of a link is now a link annotation with a URI action, on the page the line lands on, and a link that is a box (`display: block`) is one annotation over its border box. This needs azul-layout 0.0.23, whose paged display list carries the areas of links (`DisplayListItem::Hyperlink`).
-- `<a href="#id">` is a link to the page and position where the element with that id begins (`DisplayListItem::LinkTarget`). `#` and `#top` go to the top of the first page. A link to an id that no element has is left out, and the warnings of `from_html` say so.
+- Fix `from_html` writing no link annotations for `<a href>`. A link opens its URI, and `#id` goes to the page of that element.
 
 ## 0.13.2 - 2026-12-14
 
