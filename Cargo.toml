@@ -84,7 +84,7 @@ smallvec = { version = "1.15.1", features = ["serde"] }
 # model. azul-layout builds its font resolution on them.
 # printpdf touches only the stable surface: FcFontCache, FcPattern/FcFont,
 # FcParseFontBytes, FontBytes and UnicodeRange.
-# The range must intersect the one of azul-layout (`^5.3` in 0.0.23) on one version.
+# The range must intersect the one of azul-layout (`^5.3` in 0.0.24) on one version.
 # Two rust-fontconfigs in one binary are two independent FcFontCaches.
 # `only_one_allsorts_is_linked` guards the repo against a second allsorts underneath.
 rust-fontconfig = { version = ">=5.3, <6", default-features = false, features = [
@@ -105,6 +105,8 @@ web-sys = { version = "0.3.77", optional = true, default-features = false, featu
   "BlobPropertyBag",
 ] }
 wasm-bindgen-futures = { version = "0.4.50", optional = true, default-features = false }
+# 0.0.24 = azul#492: no display list items for links any more; `from_html`
+# finds them in the text of a page (`source_node_id` of each cluster).
 # 0.0.23 = azul#491: the paged display list carries the areas of links
 # (`DisplayListItem::Hyperlink`) and where their targets begin
 # (`DisplayListItem::LinkTarget`), which `from_html` writes as link annotations.
@@ -129,20 +131,20 @@ wasm-bindgen-futures = { version = "0.4.50", optional = true, default-features =
 # All three must stay pinned to the SAME version: azul-layout reaches its
 # siblings by in-repo path, so mixing versions would put two incompatible
 # azul-cores in the graph. Bump them together or not at all. On 0.0.x crates
-# a "0.0.23" requirement is exact, which is what that rule needs.
+# a "0.0.24" requirement is exact, which is what that rule needs.
 #
 # The exactness has a cost worth knowing: azul's workspace [patch] redirects
 # THIS dependency to its own path crates so the dll links one azul-layout, and
 # an exact pin stops matching the moment azul bumps in-tree. That is why the
 # two repos release as a pair — azul-* publish first, printpdf follows, then
 # azul re-pins printpdf. Never paper over it with a [patch] here.
-azul-css = { version = "0.0.23", default-features = false, features = [
+azul-css = { version = "0.0.24", default-features = false, features = [
   "parser",
 ], optional = true }
-azul-core = { version = "0.0.23", default-features = false, features = [
+azul-core = { version = "0.0.24", default-features = false, features = [
   "std",
 ], optional = true }
-azul-layout = { version = "0.0.23", default-features = false, optional = true }
+azul-layout = { version = "0.0.24", default-features = false, optional = true }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 wasm-bindgen = { version = "0.2" }
