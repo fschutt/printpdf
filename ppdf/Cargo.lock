@@ -127,9 +127,9 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "azul-core"
-version = "0.0.23"
+version = "0.0.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c99f466095b969d8a00deefd939ae90f24e4ca9ef7c37f56916010e85bec87a8"
+checksum = "8f4e556d4deabfd836b458f4879df91bf426e1ccadd0849194202c3e32582d0b"
 dependencies = [
  "azul-css",
  "gl-context-loader",
@@ -139,9 +139,9 @@ dependencies = [
 
 [[package]]
 name = "azul-css"
-version = "0.0.23"
+version = "0.0.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ccb0a969acba98193d1571330bc857b43ea2c1da96a87759afcd972e78e61d53"
+checksum = "7e67cb63eeaa9c29b886914c37b0feb8df92c3b5a82c4c8966ebf9d55c98e3a0"
 dependencies = [
  "azul-simplecss",
  "libm",
@@ -149,9 +149,9 @@ dependencies = [
 
 [[package]]
 name = "azul-layout"
-version = "0.0.23"
+version = "0.0.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9d3e31ba1328455475719cef8ed85ca4ac7f407fb4249566a6a9ce06ad4981ef"
+checksum = "ec509d1167487f584fc8eb635fd18234d559161201f919f9ea65482d0af7e8b5"
 dependencies = [
  "allsorts-azul",
  "azul-core",
@@ -846,7 +846,7 @@ dependencies = [
 
 [[package]]
 name = "printpdf"
-version = "0.13.3"
+version = "0.13.4"
 dependencies = [
  "allsorts-azul",
  "azul-core",

@@ -3,10 +3,11 @@
 All notable changes to printpdf are documented in this file. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
+## 0.13.4 - 2026-12-17
 
 ### Changed
 
+- Update azul-css, azul-core and azul-layout to 0.0.24.
 - `from_html` finds the links of a page in its text: the `<a href>` around the text of each glyph, looked up in the document. azul-layout 0.0.24 has no display list items for links any more.
 - A link with `display: block` is one area per line of its text, not its border box. A link to `#id` jumps to the first line of the text of that element. A link to an element without text is left out, with a warning.
 
