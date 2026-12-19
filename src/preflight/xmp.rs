@@ -14,6 +14,8 @@ use crate::xml::{is_name_char, is_name_start, is_xml_char};
 const MAX_DEPTH: usize = 256;
 /// The namespace of `pdfaid:part` and `pdfaid:conformance`.
 const PDFAID_NS: &str = "http://www.aiim.org/pdfa/ns/id/";
+const PDFUAID_NS: &str = "http://www.aiim.org/pdfua/ns/id/";
+const DC_NS: &str = "http://purl.org/dc/elements/1.1/";
 
 /// One piece of an XML document, as [`Reader::next`] gives it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -352,36 +354,58 @@ fn namespace<'s>(
         .map(|(_, uri)| uri.as_str())
 }
 
-/// The local name of `qname` if it is in the PDF/A identification namespace. Attributes without
-/// a prefix are in no namespace.
-fn pdfaid_local<'n>(
+/// The local name of `qname` if it is in the namespace `ns`. Attributes without a prefix are in
+/// no namespace.
+fn local_in<'n>(
     scopes: &[Vec<(Option<&str>, String)>],
     qname: &'n str,
     attribute: bool,
+    ns: &str,
 ) -> Option<&'n str> {
     let (prefix, local) = match qname.split_once(':') {
         Some((prefix, local)) => (Some(prefix), local),
         None if attribute => return None,
         None => (None, qname),
     };
-    (namespace(scopes, prefix) == Some(PDFAID_NS)).then_some(local)
+    (namespace(scopes, prefix) == Some(ns)).then_some(local)
 }
 
 /// `pdfaid:part` and `pdfaid:conformance` of an XMP packet, as elements or as attributes, with
 /// any prefix bound to the PDF/A identification namespace. Values found before a
 /// well-formedness error are kept; empty values count as missing.
 pub(crate) fn pdfa_id(text: &str) -> (Option<String>, Option<String>) {
+    let [part, conformance] = properties(text, PDFAID_NS, ["part", "conformance"]);
+    (part, conformance)
+}
+
+/// `pdfuaid:part` of an XMP packet, read like [`pdfa_id`].
+pub(crate) fn pdfua_part(text: &str) -> Option<String> {
+    let [part] = properties(text, PDFUAID_NS, ["part"]);
+    part
+}
+
+/// The text of `dc:title` of an XMP packet (the text of all its language alternatives), read
+/// like [`pdfa_id`].
+pub(crate) fn dc_title(text: &str) -> Option<String> {
+    let [title] = properties(text, DC_NS, ["title"]);
+    title
+}
+
+/// The first non-empty value of each property in `names` of the namespace `ns`: the text of an
+/// element (with the text of the elements in it) or the value of an attribute.
+fn properties<const N: usize>(text: &str, ns: &str, names: [&str; N]) -> [Option<String>; N] {
     let mut reader = Reader::new(text);
     let mut scopes: Vec<Vec<(Option<&str>, String)>> = Vec::new();
-    let mut part: Option<String> = None;
-    let mut conformance: Option<String> = None;
-    // The element being read: its depth, whether it is `part`, and its text so far.
-    let mut reading: Option<(usize, bool, String)> = None;
+    let mut found: [Option<String>; N] = std::array::from_fn(|_| None);
+    // The element being read: its depth, the index of its name, and its text so far.
+    let mut reading: Option<(usize, usize, String)> = None;
 
-    fn keep(slot: &mut Option<String>, value: &str) {
+    fn keep(slot: Option<&mut Option<String>>, value: &str) {
         let value = value.trim();
-        if slot.is_none() && !value.is_empty() {
-            *slot = Some(value.to_string());
+        if let Some(slot) = slot {
+            if slot.is_none() && !value.is_empty() {
+                *slot = Some(value.to_string());
+            }
         }
     }
 
@@ -397,18 +421,20 @@ pub(crate) fn pdfa_id(text: &str) -> (Option<String>, Option<String>) {
                     .collect();
                 scopes.push(scope);
                 for (n, v) in &attributes {
-                    match pdfaid_local(&scopes, n, true) {
-                        Some("part") => keep(&mut part, v),
-                        Some("conformance") => keep(&mut conformance, v),
-                        _ => {}
+                    let index = local_in(&scopes, n, true, ns)
+                        .and_then(|local| names.iter().position(|&w| w == local));
+                    if let Some(i) = index {
+                        keep(found.get_mut(i), v);
                     }
                 }
+                // The texts of the elements inside the one being read are kept apart.
+                if let Some((_, _, value)) = &mut reading {
+                    value.push(' ');
+                }
                 if reading.is_none() {
-                    reading = match pdfaid_local(&scopes, name, false) {
-                        Some("part") => Some((scopes.len(), true, String::new())),
-                        Some("conformance") => Some((scopes.len(), false, String::new())),
-                        _ => None,
-                    };
+                    reading = local_in(&scopes, name, false, ns)
+                        .and_then(|local| names.iter().position(|&w| w == local))
+                        .map(|i| (scopes.len(), i, String::new()));
                 }
             }
             Event::Text(t) => {
@@ -421,18 +447,18 @@ pub(crate) fn pdfa_id(text: &str) -> (Option<String>, Option<String>) {
                     .as_ref()
                     .is_some_and(|(depth, _, _)| *depth == scopes.len())
                 {
-                    if let Some((_, is_part, value)) = reading.take() {
-                        keep(if is_part { &mut part } else { &mut conformance }, &value);
+                    if let Some((_, i, value)) = reading.take() {
+                        keep(found.get_mut(i), &value);
                     }
                 }
                 scopes.pop();
             }
         }
-        if part.is_some() && conformance.is_some() {
+        if found.iter().all(Option::is_some) {
             break;
         }
     }
-    (part, conformance)
+    found
 }
 
 #[cfg(test)]

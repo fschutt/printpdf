@@ -27,7 +27,7 @@ const TIMEOUT: Duration = Duration::from_secs(if cfg!(debug_assertions) { 60 } e
 /// The stack of a WebAssembly module is 1 MiB. The check has to fit in it.
 const STACK_SIZE: usize = 1 << 20;
 
-const PROFILES: [PreflightProfile; 5] = PreflightProfile::ALL;
+const PROFILES: [PreflightProfile; 6] = PreflightProfile::ALL;
 
 /// Runs `f` on a thread with the stack of a WebAssembly module and waits at most [`TIMEOUT`].
 fn bounded<T: Send + 'static>(what: &str, f: impl FnOnce() -> T + Send + 'static) -> T {

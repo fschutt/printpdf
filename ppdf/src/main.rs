@@ -104,6 +104,9 @@ enum ProfileArg {
     /// PDF/X-3:2002
     #[value(name = "pdfx-3")]
     Pdfx3,
+    /// PDF/UA-1
+    #[value(name = "pdfua-1")]
+    Pdfua1,
 }
 
 impl ProfileArg {
@@ -114,6 +117,7 @@ impl ProfileArg {
             ProfileArg::Pdfa2b => PreflightProfile::PdfA2b,
             ProfileArg::Pdfx1a => PreflightProfile::PdfX1a_2001,
             ProfileArg::Pdfx3 => PreflightProfile::PdfX3_2002,
+            ProfileArg::Pdfua1 => PreflightProfile::PdfUa1,
         }
     }
 }

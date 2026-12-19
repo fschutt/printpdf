@@ -50,8 +50,8 @@ without a `$schema` (for example from the wasm API) are accepted as well.
 | `ppdf info [IN]` | Page sizes, fonts, image count, metadata and warning counts as JSON. |
 | `ppdf fonts [IN] [-o DIR]` | The fonts as JSON. With `-o`, writes the font programs too. |
 | `ppdf images [IN] [-o DIR]` | The images as JSON. With `-o`, writes them as PNG or JPEG files. |
-| `ppdf html [IN] [-o OUT] [--css FILE] [--width MM] [--height MM] [--margin MM] [--images DIR] [--fonts DIR]` | A PDF from HTML. |
-| `ppdf check [IN] [--profile general\|pdfa-1b\|pdfa-2b\|pdfx-1a\|pdfx-3] [--json]` | Preflight report: problems with a severity, a rule id, a page and an object. |
+| `ppdf html [IN] [-o OUT] [--css FILE] [--width MM] [--height MM] [--margin MM] [--images DIR] [--fonts DIR] [--tagged]` | A PDF from HTML; `--tagged` writes a structure tree from the HTML elements. |
+| `ppdf check [IN] [--profile general\|pdfa-1b\|pdfa-2b\|pdfx-1a\|pdfx-3\|pdfua-1] [--json]` | Preflight report: problems with a severity, a rule id, a page and an object. |
 
 `ppdf pdf` writes images as they are, so a round trip does not change a pixel. The
 file can get larger than the original; `--optimize-images` re-encodes them (lossy) to
@@ -91,7 +91,7 @@ ppdf check in.pdf --profile pdfa-1b --json | jq '.findings[] | select(.severity=
 | 1 | At least one error was found. |
 | 2 | The file cannot be read (it does not exist, or it is not a PDF that can be loaded). |
 
-The profiles are `general`, `pdfa-1b`, `pdfa-2b`, `pdfx-1a` and `pdfx-3`. Text output
+The profiles are `general`, `pdfa-1b`, `pdfa-2b`, `pdfx-1a`, `pdfx-3` and `pdfua-1`. Text output
 hides information messages; `-v` shows them, and the list of what is not checked.
 
 This is a preflight of the rules that printpdf can decide from the file, not a

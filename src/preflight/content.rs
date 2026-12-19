@@ -938,7 +938,8 @@ fn check_font(run: &mut Run<'_>, page: Option<usize>, id: Option<ObjectId>, o: &
 }
 
 fn report_not_embedded(run: &mut Run<'_>, loc: Loc, name: &str, standard_14: bool) {
-    let general = !run.profile().is_standard();
+    // PDF/UA needs every font embedded, as PDF/A and PDF/X do.
+    let general = !run.profile().is_standard() && !run.profile().is_pdfua();
     let sev = if general {
         if standard_14 {
             Severity::Info
