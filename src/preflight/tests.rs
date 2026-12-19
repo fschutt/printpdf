@@ -1619,18 +1619,16 @@ fn profile_for_conformance() {
 #[test]
 fn xml_well_formedness() {
     use super::xmp::check_well_formed as ok;
-    let sample: &[u8] =
-        b"<a><b x=\"1\" y='2'><c/><!-- c --><?pi x?><![CDATA[<>&]]>t&amp;&#65;&#x41;</b></a>";
+    let sample = "<a><b x=\"1\" y='2'><c/><!-- c --><?pi x?><![CDATA[<>&]]>t&amp;&#65;&#x41;</b></a>";
     assert_eq!(ok(sample), Ok(()));
-    assert!(ok(b"<a>").is_err());
-    assert!(ok(b"<a></b>").is_err());
-    assert!(ok(b"<a/><b/>").is_err());
-    assert!(ok(b"text").is_err());
-    assert!(ok(b"<a>&nbsp;</a>").is_err());
-    assert!(ok(b"<a x=1/>").is_err());
-    assert!(ok(b"<a x=\"<\"/>").is_err());
-    assert!(ok(b"<a> 1 < 2 </a>").is_err());
-    assert!(ok(b"").is_err());
-    let deep = "<a>".repeat(300);
-    assert!(ok(deep.as_bytes()).is_err());
+    assert!(ok("<a>").is_err());
+    assert!(ok("<a></b>").is_err());
+    assert!(ok("<a/><b/>").is_err());
+    assert!(ok("text").is_err());
+    assert!(ok("<a>&nbsp;</a>").is_err());
+    assert!(ok("<a x=1/>").is_err());
+    assert!(ok("<a x=\"<\"/>").is_err());
+    assert!(ok("<a> 1 < 2 </a>").is_err());
+    assert!(ok("").is_err());
+    assert!(ok(&"<a>".repeat(300)).is_err());
 }
