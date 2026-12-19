@@ -27,16 +27,16 @@ fn document() -> PdfDocument {
     doc
 }
 
-fn save_with(xml: &[u8], options: &EInvoiceOptions, opts: &PdfSaveOptions) -> (Vec<u8>, Vec<PdfWarnMsg>) {
+fn save_with(xml: &[u8], options: &FacturXOptions, opts: &PdfSaveOptions) -> (Vec<u8>, Vec<PdfWarnMsg>) {
     let mut doc = document();
-    doc.add_einvoice_attachment(xml.to_vec(), options).expect("UTF-8 XML");
+    doc.add_einvoice_attachment(xml.to_vec(), &EInvoiceFormat::FacturX(options.clone())).expect("UTF-8 XML");
     let mut warnings = Vec::new();
     let bytes = doc.save(opts, &mut warnings);
     (bytes, warnings)
 }
 
-fn save(xml: &[u8], profile: EInvoiceProfile) -> (Vec<u8>, Vec<PdfWarnMsg>) {
-    save_with(xml, &EInvoiceOptions::new(profile), &PdfSaveOptions::default())
+fn save(xml: &[u8], profile: FacturXProfile) -> (Vec<u8>, Vec<PdfWarnMsg>) {
+    save_with(xml, &FacturXOptions::new(profile), &PdfSaveOptions::default())
 }
 
 fn dict<'a>(doc: &'a Document, object: &'a Object) -> &'a Dictionary {
@@ -117,24 +117,24 @@ fn assert_no_errors(warnings: &[PdfWarnMsg]) {
 
 #[test]
 fn en16931_is_factur_x_xml_alternative() {
-    let (bytes, warnings) = save(EN16931_XML, EInvoiceProfile::En16931);
+    let (bytes, warnings) = save(EN16931_XML, FacturXProfile::En16931);
     assert_no_errors(&warnings);
     check_container(&bytes, EN16931_XML, "factur-x.xml", b"Alternative", "EN 16931", "1.0");
 }
 
 #[test]
 fn xrechnung_is_xrechnung_xml_with_its_version() {
-    let (bytes, warnings) = save(XRECHNUNG_XML, EInvoiceProfile::XRechnung);
+    let (bytes, warnings) = save(XRECHNUNG_XML, FacturXProfile::XRechnung);
     assert_no_errors(&warnings);
     check_container(&bytes, XRECHNUNG_XML, "xrechnung.xml", b"Alternative", "XRECHNUNG", "3.0");
 }
 
 #[test]
 fn minimum_defaults_to_data_and_the_relationship_can_be_set() {
-    let (bytes, _) = save(EN16931_XML, EInvoiceProfile::Minimum);
+    let (bytes, _) = save(EN16931_XML, FacturXProfile::Minimum);
     check_container(&bytes, EN16931_XML, "factur-x.xml", b"Data", "MINIMUM", "1.0");
 
-    let mut options = EInvoiceOptions::new(EInvoiceProfile::Extended);
+    let mut options = FacturXOptions::new(FacturXProfile::Extended);
     options.relationship = AfRelationship::Source;
     let (bytes, _) = save_with(EN16931_XML, &options, &PdfSaveOptions::default());
     check_container(&bytes, EN16931_XML, "factur-x.xml", b"Source", "EXTENDED", "1.0");
@@ -143,13 +143,13 @@ fn minimum_defaults_to_data_and_the_relationship_can_be_set() {
 #[test]
 fn compressed_output_keeps_the_xml_and_the_xmp_readable() {
     let opts = PdfSaveOptions { optimize: true, ..Default::default() };
-    let (bytes, _) = save_with(XRECHNUNG_XML, &EInvoiceOptions::new(EInvoiceProfile::XRechnung), &opts);
+    let (bytes, _) = save_with(XRECHNUNG_XML, &FacturXOptions::new(FacturXProfile::XRechnung), &opts);
     check_container(&bytes, XRECHNUNG_XML, "xrechnung.xml", b"Alternative", "XRECHNUNG", "3.0");
 }
 
 #[test]
 fn the_options_are_written_as_given() {
-    let mut options = EInvoiceOptions::new(EInvoiceProfile::XRechnung);
+    let mut options = FacturXOptions::new(FacturXProfile::XRechnung);
     options.version = "3.0.2".to_string();
     options.description = Some("Rechnung RE-2026-0042".to_string());
     let (bytes, _) = save_with(XRECHNUNG_XML, &options, &PdfSaveOptions::default());
@@ -162,7 +162,7 @@ fn the_options_are_written_as_given() {
 
 #[test]
 fn parsing_reads_the_xml_back() {
-    let (bytes, _) = save(XRECHNUNG_XML, EInvoiceProfile::XRechnung);
+    let (bytes, _) = save(XRECHNUNG_XML, FacturXProfile::XRechnung);
     let parsed = PdfDocument::parse(&bytes, &PdfParseOptions::default(), &mut Vec::new()).expect("parse");
     assert_eq!(parsed.attachments.len(), 1);
     let a = &parsed.attachments[0];
@@ -173,7 +173,7 @@ fn parsing_reads_the_xml_back() {
 /// Runs veraPDF when installed, as tests/pdfa_output.rs does.
 #[test]
 fn verapdf_accepts_both_profiles_as_pdfa_3b() {
-    for (xml, profile) in [(EN16931_XML, EInvoiceProfile::En16931), (XRECHNUNG_XML, EInvoiceProfile::XRechnung)] {
+    for (xml, profile) in [(EN16931_XML, FacturXProfile::En16931), (XRECHNUNG_XML, FacturXProfile::XRechnung)] {
         let (bytes, _) = save(xml, profile);
         let path = std::env::temp_dir().join(format!("printpdf-einvoice-{}-{:?}.pdf", std::process::id(), profile));
         std::fs::write(&path, &bytes).expect("write the temporary PDF");

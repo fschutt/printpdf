@@ -37,8 +37,8 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let kind = args.get(1).map(String::as_str).unwrap_or("en16931");
     let (xml, profile) = match kind {
-        "xrechnung" => (XRECHNUNG_XML, EInvoiceProfile::XRechnung),
-        "en16931" => (EN16931_XML, EInvoiceProfile::En16931),
+        "xrechnung" => (XRECHNUNG_XML, FacturXProfile::XRechnung),
+        "en16931" => (EN16931_XML, FacturXProfile::En16931),
         other => {
             eprintln!("unknown profile {other:?}: use en16931 or xrechnung");
             std::process::exit(2);
@@ -62,7 +62,7 @@ fn main() {
     doc.metadata.info.producer = "printpdf".to_string();
 
     // Attach the XML to the finished visible invoice.
-    if let Err(e) = doc.add_einvoice_attachment(xml.to_vec(), &EInvoiceOptions::new(profile)) {
+    if let Err(e) = doc.add_einvoice_attachment(xml.to_vec(), &EInvoiceFormat::factur_x(profile)) {
         eprintln!("{e}");
         std::process::exit(1);
     }
