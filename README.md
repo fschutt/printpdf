@@ -27,12 +27,13 @@
 
 Experimental features:
 
-- Rendering PDF pages to SVG, and extracting text with its positions
-- HTML to PDF with `azul-layout`, with automatic page breaks: good enough for reports, books and forms
-- PDF/A-1b, PDF/A-2b, PDF/A-3b and PDF/X-1a output (`PdfConformance`). Fonts must be embedded: use `PdfDocument::replace_builtin_font` or the feature `include_base_fonts` for the 14 built-in fonts. PDF/X and CMYK-only PDF/A need a CMYK profile in `PdfDocumentInfo::output_intent`
-- Tagged PDF and PDF/UA-1 (`PdfDocument::structure`, or `GeneratePdfOptions::tagged` for HTML)
-- File attachments, XMP extensions and hybrid e-invoices (ZUGFeRD / Factur-X / XRechnung, Order-X) with `PdfDocument::add_einvoice_attachment`
-- Preflight (`PdfDocument::preflight`, `ppdf check`): structural problems and a subset of the PDF/A, PDF/X and PDF/UA rules. It is not a certification and does not replace veraPDF
+- Rendering pages to SVG: works for most files; a re-parsed font subset falls back to a system font in the browser (added 0.8.0)
+- Text extraction: works; predefined CJK CMaps and vertical text do not decode yet (added 0.8.0)
+- HTML to PDF: works for reports, books and forms; many CSS features are missing, see `docs/HTML.md` (added 0.8.0)
+- PDF/A and PDF/X output: PDF/A-1b, 2b and 3b pass veraPDF; levels A and U are not claimed; PDF/X output is not checked with veraPDF (added 0.13.0)
+- Tagged PDF and PDF/UA-1: works for documents you tag and for HTML; text inside a paragraph is not split into spans or link text (added 0.14.0)
+- File attachments, XMP extensions and e-invoices (ZUGFeRD, Factur-X, XRechnung, Order-X): work; printpdf does not write or check the invoice XML (added 0.14.0)
+- Preflight: checks a subset of the PDF/A, PDF/X and PDF/UA rules; not a certification (added 0.13.0)
 
 NOT supported are:
 
