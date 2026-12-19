@@ -243,9 +243,13 @@ pub(super) fn apply(
     if has_extensions && !conformance.must_have_xmp_metadata() && doc.version == "1.3" {
         doc.version = "1.4".to_string();
     }
-    // PDF/UA-1 is based on PDF 1.7. PDF/A-1 keeps its 1.4.
-    let pdf_ua = pdf.structure.pdf_ua && !pdf.structure.is_empty();
-    if pdf_ua && conformance.pdfa_part() != Some(1) && doc.version.as_str() < "1.7" {
+    // PDF/UA-1 is based on PDF 1.7. A standard that fixes the version (PDF/A, PDF/X) keeps it.
+    let pdf_ua = (pdf.structure.pdf_ua || *conformance == PdfConformance::UA_2014_PDF_1_6)
+        && !pdf.structure.is_empty();
+    if pdf_ua
+        && matches!(conformance, PdfConformance::Custom(_))
+        && doc.version.as_str() < "1.7"
+    {
         doc.version = "1.7".to_string();
     }
 

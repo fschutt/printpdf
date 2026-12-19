@@ -343,6 +343,8 @@ pub(crate) fn mark_page(
     let mut stack: Vec<Scope> = Vec::new();
     let mut open = false;
     let mut links = 0usize;
+    // Between `BI` and `EI` nothing may be inserted.
+    let mut in_inline_image = false;
 
     for op in ops {
         match op {
@@ -390,7 +392,21 @@ pub(crate) fn mark_page(
                 links = links.saturating_add(1);
                 marked.ops.push(op.clone());
             }
+            other if in_inline_image => {
+                in_inline_image = !matches!(other, Op::EndInlineImage);
+                marked.ops.push(other.clone());
+            }
+            other if changes_nesting(other) => {
+                // The marked content of an element stays within one level of text objects and
+                // other marked content: it closes here and opens again at the next op.
+                if open {
+                    marked.ops.push(Op::EndMarkedContent);
+                    open = false;
+                }
+                marked.ops.push(other.clone());
+            }
             other => {
+                in_inline_image = matches!(other, Op::BeginInlineImage);
                 if !open {
                     match stack.last() {
                         Some(Scope::Element(id)) => {
@@ -426,6 +442,24 @@ pub(crate) fn mark_page(
         marked.ops.push(Op::EndMarkedContent);
     }
     marked
+}
+
+/// Whether `op` begins or ends a text object or a marked-content sequence, which marked content
+/// of an element must not cross.
+fn changes_nesting(op: &Op) -> bool {
+    matches!(
+        op,
+        Op::StartTextSection
+            | Op::EndTextSection
+            | Op::BeginMarkedContent { .. }
+            | Op::BeginMarkedContentWithProperties { .. }
+            | Op::BeginOptionalContent { .. }
+            | Op::BeginLayer { .. }
+            | Op::EndMarkedContent
+            | Op::EndMarkedContentWithProperties
+            | Op::EndOptionalContent
+            | Op::EndLayer
+    )
 }
 
 /// A kid of an element, as written into `/K`.
@@ -781,6 +815,24 @@ mod tests {
             .collect()
     }
 
+    /// Checks that text objects and marked-content sequences nest: `BT`/`ET` and `BDC`/`BMC`/
+    /// `EMC` form one stack.
+    fn assert_nested(ops: &[Op]) {
+        let mut stack = Vec::new();
+        for op in ops {
+            match op {
+                Op::StartTextSection => stack.push("BT"),
+                Op::BeginMarkedContent { .. } | Op::BeginMarkedContentWithProperties { .. } => {
+                    stack.push("MC")
+                }
+                Op::EndTextSection => assert_eq!(stack.pop(), Some("BT"), "{ops:?}"),
+                Op::EndMarkedContent => assert_eq!(stack.pop(), Some("MC"), "{ops:?}"),
+                _ => {}
+            }
+        }
+        assert!(stack.is_empty(), "{ops:?}");
+    }
+
     #[test]
     fn nested_elements_do_not_nest_marked_content() {
         let tree = tree(&[(StructRole::P, None), (StructRole::Link, Some(0))]);
@@ -797,13 +849,10 @@ mod tests {
         let marked = mark_page(&tree, 0, &ops, &mut Vec::new());
         assert_eq!(
             mcids(&marked.ops),
-            vec![
-                ("P".to_string(), 0),
-                ("Link".to_string(), 1),
-                ("P".to_string(), 2)
-            ]
+            vec![("Link".to_string(), 0), ("P".to_string(), 1)]
         );
-        // Each BDC is closed before the next one opens.
+        assert_nested(&marked.ops);
+        // No element sequence holds another.
         let mut depth = 0i32;
         for op in &marked.ops {
             match op {
@@ -815,8 +864,52 @@ mod tests {
                 _ => {}
             }
         }
-        assert_eq!(depth, 0);
-        assert_eq!(marked.mcids, vec![StructId(0), StructId(1), StructId(0)]);
+        assert_eq!(marked.mcids, vec![StructId(1), StructId(0)]);
+    }
+
+    #[test]
+    fn element_content_stays_inside_text_objects_and_spans() {
+        let tree = tree(&[(StructRole::P, None)]);
+        let span = Op::BeginMarkedContentWithProperties {
+            tag: "Span".to_string(),
+            properties: DictItem::Dict {
+                map: BTreeMap::from([(
+                    "ActualText".to_string(),
+                    DictItem::String {
+                        data: b"x".to_vec(),
+                        literal: true,
+                    },
+                )]),
+            },
+        };
+        let ops = vec![
+            Op::BeginStructElement { id: StructId(0) },
+            Op::AddLineBreak,
+            Op::StartTextSection,
+            span,
+            Op::AddLineBreak,
+            Op::EndMarkedContent,
+            Op::AddLineBreak,
+            Op::EndTextSection,
+            Op::BeginInlineImage,
+            Op::BeginInlineImageData,
+            Op::EndInlineImage,
+            Op::EndStructElement,
+        ];
+        let marked = mark_page(&tree, 0, &ops, &mut Vec::new());
+        assert_nested(&marked.ops);
+        assert_eq!(mcids(&marked.ops).len(), 4);
+        // BI, ID and EI stay together.
+        let bi = marked
+            .ops
+            .iter()
+            .position(|op| matches!(op, Op::BeginInlineImage))
+            .unwrap();
+        assert!(matches!(
+            marked.ops.get(bi + 1),
+            Some(Op::BeginInlineImageData)
+        ));
+        assert!(matches!(marked.ops.get(bi + 2), Some(Op::EndInlineImage)));
     }
 
     #[test]
