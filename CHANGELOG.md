@@ -9,7 +9,7 @@ All notable changes to printpdf are documented in this file. The format follows
 
 - Add file attachments: `PdfDocument::attachments` (`FileAttachment`, `AfRelationship`). Saving writes `/EmbeddedFiles` and `/AF`, and parsing reads the files back.
 - Add XMP extensions: `XmpMetadata::extensions` (`XmpExtension`, `XmpProperty`), written with their PDF/A extension schema.
-- Add the feature `invoices` with `PdfDocument::add_einvoice_attachment`: adds a ZUGFeRD 2.x / Factur-X 1.0 / XRechnung XML to a document as PDF/A-3b requires (`EInvoiceOptions`, `EInvoiceProfile`).
+- Add `PdfDocument::add_einvoice_attachment`: attaches a ZUGFeRD 2.x / Factur-X 1.0 / XRechnung XML to a document as PDF/A-3b requires (`EInvoiceOptions`, `EInvoiceProfile`). It needs no feature.
 
 ### Changed
 

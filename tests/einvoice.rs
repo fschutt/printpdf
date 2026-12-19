@@ -1,9 +1,8 @@
-//! Tests `PdfDocument::add_einvoice_attachment` (feature `invoices`) by reading the output with
+//! Tests `PdfDocument::add_einvoice_attachment` by reading the output with
 //! lopdf instead of printpdf's own parser.
 //!
 //! - The CI job `einvoice-validation` runs veraPDF, Mustang and KoSIT on the `einvoice` example.
 //! - veraPDF also runs here when it is on the PATH; `PRINTPDF_VERAPDF=1` makes it required.
-#![cfg(feature = "invoices")]
 
 use lopdf::{Dictionary, Document, Object};
 use printpdf::*;

@@ -1,6 +1,6 @@
 //! Builds a hybrid e-invoice from an HTML invoice and a separate CII XML file.
 //!
-//! Run: cargo run --release --example einvoice --features invoices -- [en16931|xrechnung] [out.pdf]
+//! Run: cargo run --release --example einvoice -- [en16931|xrechnung] [out.pdf]
 //!
 //! The XML comes from tests/assets/einvoice. Validate the output with scripts/validate-einvoice.sh.
 

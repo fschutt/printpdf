@@ -389,7 +389,7 @@ jobs:
       - run: cargo test --features html --test external_tools --test font_embedding --test font
       - run: cargo test --no-default-features --test no_text_layout
 
-  # Validates the e-invoice example (feature `invoices`) with independent reference tools.
+  # Validates the e-invoice example with independent reference tools.
   # - veraPDF checks PDF/A-3b. It runs from a digest-pinned Docker image behind a `verapdf`
   #   wrapper, so the veraPDF tests in tests/pdfa_output.rs and tests/einvoice.rs also run.
   # - Mustang checks the ZUGFeRD / Factur-X rules (XMP vs. XML, XSD, Schematron, totals).
@@ -429,8 +429,8 @@ jobs:
       - name: Build the example invoices (EN 16931 and XRechnung)
         run: |
           mkdir -p "$EINVOICE_OUT"
-          cargo run --release --example einvoice --features invoices -- en16931 "$EINVOICE_OUT/en16931.pdf"
-          cargo run --release --example einvoice --features invoices -- xrechnung "$EINVOICE_OUT/xrechnung.pdf"
+          cargo run --release --example einvoice -- en16931 "$EINVOICE_OUT/en16931.pdf"
+          cargo run --release --example einvoice -- xrechnung "$EINVOICE_OUT/xrechnung.pdf"
       - name: Validate the EN 16931 invoice (veraPDF, Mustang)
         run: scripts/validate-einvoice.sh check "$EINVOICE_TOOLS" "$EINVOICE_OUT/en16931.pdf" en16931 tests/assets/einvoice/en16931-cii.xml
       - name: Validate the XRechnung invoice (veraPDF, Mustang, KoSIT)
@@ -438,7 +438,7 @@ jobs:
       - name: The veraPDF tests (PDF/A-1b, 2b, 3b and the e-invoice tests)
         env:
           PRINTPDF_VERAPDF: "1"
-        run: cargo test --release --features invoices,include_base_fonts --test einvoice --test pdfa_output
+        run: cargo test --release --features include_base_fonts --test einvoice --test pdfa_output
       - name: Upload the invoices
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

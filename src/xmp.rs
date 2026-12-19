@@ -7,7 +7,7 @@
 //!
 //! - Written only when the conformance writes XMP metadata (PDF/A and most PDF/X variants).
 //! - The Factur-X / ZUGFeRD properties of an e-invoice are one such extension
-//!   (`EInvoiceOptions::xmp_extension`, feature `invoices`).
+//!   ([`EInvoiceOptions::xmp_extension`](crate::EInvoiceOptions::xmp_extension)).
 //!
 //! # Examples
 //!

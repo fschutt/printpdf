@@ -8,7 +8,7 @@
 //!
 //! - The XML, built by the caller, for example with the `en16931-formats` crate. printpdf
 //!   embeds it unchanged.
-//! - The visible invoice, any `PdfDocument`, for example from [`PdfDocument::from_html`].
+//! - The visible invoice, any `PdfDocument`, for example from `PdfDocument::from_html`.
 //! - The PDF/A-3b metadata, added by [`PdfDocument::add_einvoice_attachment`] and written by
 //!   [`PdfDocument::save`].
 //!
@@ -198,7 +198,7 @@ impl PdfDocument {
     ///   [`XmpMetadata::extensions`](crate::XmpMetadata::extensions).
     /// - Replaces an earlier e-invoice (its Factur-X extension and its attachment).
     ///
-    /// See the [module docs](crate::invoice) for the three parts of an e-invoice.
+    /// See the [module docs](crate::einvoice) for the three parts of an e-invoice.
     ///
     /// # Errors
     ///
