@@ -644,7 +644,7 @@ fn op(operator: &str, operands: Vec<Object>) -> Operation {
 
 /// `value` as a number operand: 0 for NaN and the infinities, which PDF cannot write.
 fn real(value: f32) -> Object {
-    Object::Real(if value.is_finite() { value } else { 0.0 })
+    Object::Real(if value.is_finite() { f64::from(value) } else { 0.0 })
 }
 
 fn reals<const N: usize>(values: [f32; N]) -> Vec<Object> {

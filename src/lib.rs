@@ -336,7 +336,6 @@ pub mod components;
 #[cfg(feature = "html")]
 pub use components::*;
 pub mod utils;
-use utils::*;
 pub mod serialize;
 /// Op clean-up the serializer runs with `PdfSaveOptions::optimize`
 mod text_merge;
