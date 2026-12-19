@@ -920,40 +920,13 @@ fn parse_shading_dict(
     doc: &LopdfDocument,
     dict: &LopdfDictionary,
 ) -> Result<crate::Shading, String> {
-    fn as_f32(o: &LopdfObject) -> Option<f32> {
-        match o {
-            LopdfObject::Integer(i) => Some(*i as f32),
-            LopdfObject::Real(r) => Some(*r as f32),
-            _ => None,
-        }
-    }
-    fn num_array<const N: usize>(doc: &LopdfDocument, o: &LopdfObject) -> Option<[f32; N]> {
-        let o = match o {
-            LopdfObject::Reference(r) => doc.get_object(*r).ok()?,
-            other => other,
-        };
-        let arr = o.as_array().ok()?;
-        let v: Vec<f32> = arr.iter().filter_map(as_f32).collect();
-        <[f32; N]>::try_from(v).ok()
-    }
+    use crate::object::{dict_of, number as as_f32, number_array, resolve};
+
     fn rgb(v: &[f32]) -> [f32; 3] {
         match *v {
             [gray] => [gray, gray, gray], // DeviceGray
             [r, g, b] => [r, g, b],
             _ => [0.0, 0.0, 0.0],
-        }
-    }
-    fn resolve<'a>(doc: &'a LopdfDocument, o: &'a LopdfObject) -> &'a LopdfObject {
-        match o {
-            LopdfObject::Reference(r) => doc.get_object(*r).unwrap_or(o),
-            other => other,
-        }
-    }
-    fn fn_dict(o: &LopdfObject) -> Option<&LopdfDictionary> {
-        match o {
-            LopdfObject::Dictionary(d) => Some(d),
-            LopdfObject::Stream(s) => Some(&s.dict),
-            _ => None,
         }
     }
 
@@ -968,7 +941,7 @@ fn parse_shading_dict(
             let coords = dict
                 .get(b"Coords")
                 .ok()
-                .and_then(|o| num_array::<4>(doc, o))
+                .and_then(|o| number_array::<4>(doc, o))
                 .ok_or("axial shading without 4-element Coords")?;
             crate::ShadingGeometry::Axial { coords }
         }
@@ -976,7 +949,7 @@ fn parse_shading_dict(
             let coords = dict
                 .get(b"Coords")
                 .ok()
-                .and_then(|o| num_array::<6>(doc, o))
+                .and_then(|o| number_array::<6>(doc, o))
                 .ok_or("radial shading without 6-element Coords")?;
             crate::ShadingGeometry::Radial { coords }
         }
@@ -999,7 +972,7 @@ fn parse_shading_dict(
         dict.get(b"Function")
             .map_err(|_| "shading without Function")?,
     );
-    let func = fn_dict(func_obj).ok_or("shading Function is not a dictionary/stream")?;
+    let func = dict_of(func_obj).ok_or("shading Function is not a dictionary/stream")?;
     let func_type = func
         .get(b"FunctionType")
         .ok()
@@ -1016,22 +989,8 @@ fn parse_shading_dict(
         let get = |k: &[u8]| -> Vec<f32> {
             f.get(k)
                 .ok()
-                .and_then(|o| {
-                    let o = match o {
-                        LopdfObject::Reference(r) => doc.get_object(*r).ok()?,
-                        other => other,
-                    };
-                    o.as_array().ok()
-                })
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|x| match x {
-                            LopdfObject::Integer(i) => Some(*i as f32),
-                            LopdfObject::Real(r) => Some(*r as f32),
-                            _ => None,
-                        })
-                        .collect()
-                })
+                .and_then(|o| crate::object::resolve(doc, o).as_array().ok())
+                .map(|a| crate::object::numbers(a.as_slice()))
                 .unwrap_or_else(|| vec![0.0])
         };
         let c0 = get(b"C0");
@@ -1071,7 +1030,7 @@ fn parse_shading_dict(
             let mut all = Vec::new();
             for (i, sub) in funcs.iter().enumerate() {
                 let sub = resolve(doc, sub);
-                let sub = fn_dict(sub).ok_or("stitching sub-function is not a dictionary")?;
+                let sub = dict_of(sub).ok_or("stitching sub-function is not a dictionary")?;
                 let (t0, t1) = (
                     edges.get(i).copied().unwrap_or(0.0),
                     edges.get(i + 1).copied().unwrap_or(1.0),
@@ -4323,10 +4282,7 @@ pub fn parse_op(
 /// The PDF/A variant that the XMP metadata of `catalog` names (`pdfaid:part` and
 /// `pdfaid:conformance`), if it has any.
 fn pdfa_conformance_from_xmp(doc: &LopdfDocument, catalog: &LopdfDictionary) -> Option<PdfConformance> {
-    let metadata = match catalog.get(b"Metadata").ok()? {
-        Object::Reference(id) => doc.get_object(*id).ok()?,
-        other => other,
-    };
+    let metadata = crate::object::resolve(doc, catalog.get(b"Metadata").ok()?);
     let Object::Stream(stream) = metadata else {
         return None;
     };
@@ -4516,13 +4472,9 @@ fn parse_rect(obj: &Object) -> Result<crate::graphics::Rect, String> {
     }
 }
 
-/// Helper to parse an operand into f32
+/// An operand as a number, 0 when it is no finite number.
 fn to_f32(obj: &Object) -> f32 {
-    match obj {
-        Object::Integer(i) => *i as f32,
-        Object::Real(r) => *r as f32,
-        _ => 0.0,
-    }
+    crate::object::number(obj).unwrap_or(0.0)
 }
 
 /// Helper to parse an operand as a PDF name
@@ -4706,14 +4658,7 @@ mod links_and_bookmarks {
                             if rect_arr.len() != 4 {
                                 return None;
                             }
-                            let coords: Vec<f32> = rect_arr
-                                .iter()
-                                .filter_map(|obj| match obj {
-                                    Object::Real(r) => Some(*r as f32),
-                                    Object::Integer(i) => Some(*i as f32),
-                                    _ => None,
-                                })
-                                .collect();
+                            let coords = crate::object::numbers(rect_arr);
                             let &[llx, lly, urx, ury] = coords.as_slice() else {
                                 return None;
                             };
@@ -4771,14 +4716,7 @@ mod links_and_bookmarks {
 
     /// Converts a PDF array into our BorderArray.
     fn extract_border_array(arr: &[Object]) -> BorderArray {
-        let nums: Vec<f32> = arr
-            .iter()
-            .filter_map(|obj| match obj {
-                Object::Integer(i) => Some(*i as f32),
-                Object::Real(r) => Some(*r as f32),
-                _ => None,
-            })
-            .collect();
+        let nums = crate::object::numbers(arr);
         match *nums.as_slice() {
             [a, b, c] => BorderArray::Solid([a, b, c]),
             [a, b, c, phase] => BorderArray::Dashed(
@@ -4794,14 +4732,7 @@ mod links_and_bookmarks {
 
     /// Converts a PDF array into our ColorArray.
     fn extract_color_array(arr: &[Object]) -> ColorArray {
-        let nums: Vec<f32> = arr
-            .iter()
-            .filter_map(|obj| match obj {
-                Object::Integer(i) => Some(*i as f32),
-                Object::Real(r) => Some(*r as f32),
-                _ => None,
-            })
-            .collect();
+        let nums = crate::object::numbers(arr);
 
         match *nums.as_slice() {
             [] => ColorArray::Transparent,
@@ -4823,21 +4754,9 @@ mod links_and_bookmarks {
                 } else {
                     0
                 };
-                let left = arr.get(2).and_then(|obj| match obj {
-                    Object::Real(r) => Some(*r as f32),
-                    Object::Integer(i) => Some(*i as f32),
-                    _ => None,
-                });
-                let top = arr.get(3).and_then(|obj| match obj {
-                    Object::Real(r) => Some(*r as f32),
-                    Object::Integer(i) => Some(*i as f32),
-                    _ => None,
-                });
-                let zoom = arr.get(4).and_then(|obj| match obj {
-                    Object::Real(r) => Some(*r as f32),
-                    Object::Integer(i) => Some(*i as f32),
-                    _ => None,
-                });
+                let left = arr.get(2).and_then(crate::object::number);
+                let top = arr.get(3).and_then(crate::object::number);
+                let zoom = arr.get(4).and_then(crate::object::number);
                 Some(Actions::Goto(Destination::Xyz {
                     page,
                     left,
@@ -4860,15 +4779,10 @@ mod layers {
 
     use lopdf::{Document, Object, ObjectId};
 
-    use crate::ops::{Layer, LayerIntent, LayerSubtype};
-
-    /// Resolve one level of indirection, returning the target object.
-    fn resolve<'a>(doc: &'a Document, obj: &'a Object) -> &'a Object {
-        match obj {
-            Object::Reference(r) => doc.get_object(*r).unwrap_or(obj),
-            other => other,
-        }
-    }
+    use crate::{
+        object::resolve,
+        ops::{Layer, LayerIntent, LayerSubtype},
+    };
 
     /// Extract layers (optional content groups) from the PDF document,
     /// together with the resource name under which each is exposed to content
@@ -5038,6 +4952,7 @@ mod extgstate {
             BlendMode, ChangedField, ExtendedGraphicsState, LineCapStyle, LineDashPattern,
             LineJoinStyle, OverprintMode, RenderingIntent,
         },
+        object::number as parse_f32,
         BuiltinFont, BuiltinOrExternalFontId, FontId,
     };
 
@@ -5211,15 +5126,6 @@ mod extgstate {
 
         gs.changed_fields = changed;
         gs
-    }
-
-    /// Helper: Convert a PDF Object into an f32, if possible.
-    fn parse_f32(obj: &Object) -> Option<f32> {
-        match obj {
-            Object::Real(r) => Some(*r as f32),
-            Object::Integer(i) => Some(*i as f32),
-            _ => None,
-        }
     }
 
     /// Helper: Convert a PDF Object into an i64, if possible.

@@ -34,6 +34,8 @@ use lopdf::{
     Stream as LopdfStream,
 };
 
+use crate::object::{number, resolve as deref};
+
 use super::{
     convert_operations, decode_content, decode_limited, dictitem_from_lopdf_resolved,
     font_resources, get_dict_or_resolve_ref, parse_rect, parse_shading_dict, parsefont,
@@ -728,28 +730,7 @@ fn category_dict<'a>(
 
 /// The dictionary behind `object`, which is a dictionary, a stream or a reference to one.
 fn dict_of<'a>(doc: &'a LopdfDocument, object: &'a Object) -> Option<&'a LopdfDictionary> {
-    match deref(doc, object) {
-        Object::Dictionary(dict) => Some(dict),
-        Object::Stream(stream) => Some(&stream.dict),
-        _ => None,
-    }
-}
-
-/// The object `object` refers to, one level deep.
-fn deref<'a>(doc: &'a LopdfDocument, object: &'a Object) -> &'a Object {
-    match object {
-        Object::Reference(id) => doc.get_object(*id).unwrap_or(object),
-        other => other,
-    }
-}
-
-/// An integer or real number.
-fn number(object: &Object) -> Option<f32> {
-    match object {
-        Object::Integer(i) => Some(*i as f32),
-        Object::Real(r) => Some(*r as f32),
-        _ => None,
-    }
+    crate::object::dict_of(deref(doc, object))
 }
 
 /// The integer entry `key` of `dict`.
