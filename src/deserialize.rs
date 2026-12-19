@@ -922,7 +922,7 @@ fn parse_shading_dict(
     fn as_f32(o: &LopdfObject) -> Option<f32> {
         match o {
             LopdfObject::Integer(i) => Some(*i as f32),
-            LopdfObject::Real(r) => Some(*r),
+            LopdfObject::Real(r) => Some(*r as f32),
             _ => None,
         }
     }
@@ -1026,7 +1026,7 @@ fn parse_shading_dict(
                     a.iter()
                         .filter_map(|x| match x {
                             LopdfObject::Integer(i) => Some(*i as f32),
-                            LopdfObject::Real(r) => Some(*r),
+                            LopdfObject::Real(r) => Some(*r as f32),
                             _ => None,
                         })
                         .collect()
@@ -2957,7 +2957,7 @@ fn decode_show_text_array(
                 items.push(decode_show_text_string(bytes, kind, page, op_id, warnings));
             }
             Object::Integer(i) => items.push(TextItem::Offset(*i as f32)),
-            Object::Real(r) => items.push(TextItem::Offset(*r)),
+            Object::Real(r) => items.push(TextItem::Offset(*r as f32)),
             _ => {}
         }
     }
@@ -4494,7 +4494,7 @@ fn parse_rect(obj: &Object) -> Result<crate::graphics::Rect, String> {
         };
         let number = |o: &Object| match o {
             Object::Integer(i) => Ok(*i as f32),
-            Object::Real(r) => Ok(*r),
+            Object::Real(r) => Ok(*r as f32),
             _ => Err("Rectangle element is not a number".to_string()),
         };
         // In PDF the rectangle is given as [llx, lly, urx, ury].
@@ -4519,7 +4519,7 @@ fn parse_rect(obj: &Object) -> Result<crate::graphics::Rect, String> {
 fn to_f32(obj: &Object) -> f32 {
     match obj {
         Object::Integer(i) => *i as f32,
-        Object::Real(r) => *r,
+        Object::Real(r) => *r as f32,
         _ => 0.0,
     }
 }
@@ -4708,7 +4708,7 @@ mod links_and_bookmarks {
                             let coords: Vec<f32> = rect_arr
                                 .iter()
                                 .filter_map(|obj| match obj {
-                                    Object::Real(r) => Some(*r),
+                                    Object::Real(r) => Some(*r as f32),
                                     Object::Integer(i) => Some(*i as f32),
                                     _ => None,
                                 })
@@ -4774,7 +4774,7 @@ mod links_and_bookmarks {
             .iter()
             .filter_map(|obj| match obj {
                 Object::Integer(i) => Some(*i as f32),
-                Object::Real(r) => Some(*r),
+                Object::Real(r) => Some(*r as f32),
                 _ => None,
             })
             .collect();
@@ -4797,7 +4797,7 @@ mod links_and_bookmarks {
             .iter()
             .filter_map(|obj| match obj {
                 Object::Integer(i) => Some(*i as f32),
-                Object::Real(r) => Some(*r),
+                Object::Real(r) => Some(*r as f32),
                 _ => None,
             })
             .collect();
@@ -4823,17 +4823,17 @@ mod links_and_bookmarks {
                     0
                 };
                 let left = arr.get(2).and_then(|obj| match obj {
-                    Object::Real(r) => Some(*r),
+                    Object::Real(r) => Some(*r as f32),
                     Object::Integer(i) => Some(*i as f32),
                     _ => None,
                 });
                 let top = arr.get(3).and_then(|obj| match obj {
-                    Object::Real(r) => Some(*r),
+                    Object::Real(r) => Some(*r as f32),
                     Object::Integer(i) => Some(*i as f32),
                     _ => None,
                 });
                 let zoom = arr.get(4).and_then(|obj| match obj {
-                    Object::Real(r) => Some(*r),
+                    Object::Real(r) => Some(*r as f32),
                     Object::Integer(i) => Some(*i as f32),
                     _ => None,
                 });
@@ -5215,7 +5215,7 @@ mod extgstate {
     /// Helper: Convert a PDF Object into an f32, if possible.
     fn parse_f32(obj: &Object) -> Option<f32> {
         match obj {
-            Object::Real(r) => Some(*r),
+            Object::Real(r) => Some(*r as f32),
             Object::Integer(i) => Some(*i as f32),
             _ => None,
         }

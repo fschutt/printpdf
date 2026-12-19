@@ -187,7 +187,7 @@ fn array(v: Vec<Object>) -> Object {
 }
 
 fn numbers(v: &[f32]) -> Object {
-    Object::Array(v.iter().map(|x| Object::Real(*x)).collect())
+    Object::Array(v.iter().map(|x| Object::from(*x)).collect())
 }
 
 fn icc(n: i64) -> Vec<u8> {
@@ -432,7 +432,7 @@ fn hostile_value(rng: &mut Rng, ids: &[ObjectId]) -> Object {
             let numbers: [i64; 8] = [0, -1, 1, 255, 1 << 31, 1 << 62, i64::MAX, i64::MIN];
             Object::Integer(numbers[rng.below(numbers.len())])
         }
-        3 => Object::Real([0.0f32, -1.5, 1e30, 1e-30, 0.5][rng.below(5)]),
+        3 => Object::from([0.0f32, -1.5, 1e30, 1e-30, 0.5][rng.below(5)]),
         4 => name(
             [
                 "Foo",

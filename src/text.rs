@@ -232,7 +232,7 @@ pub fn decode_tj_operands(operands: &[Object], to_unicode: Option<&impl CMap>) -
                 items.push(TextItem::Offset(*i as f32));
             }
             Object::Real(r) => {
-                items.push(TextItem::Offset(*r));
+                items.push(TextItem::Offset(*r as f32));
             }
             _ => {
                 // Other object types are skipped.
@@ -285,7 +285,7 @@ pub fn decode_tj_operands_as_glyph_ids(operands: &[Object]) -> Vec<TextItem> {
                 if !current_glyphs.is_empty() {
                     items.push(TextItem::GlyphIds(std::mem::take(&mut current_glyphs)));
                 }
-                items.push(TextItem::Offset(*r));
+                items.push(TextItem::Offset(*r as f32));
             }
             _ => {
                 // Ignore unsupported types
@@ -413,7 +413,7 @@ pub fn encode_text_items(items: &[TextItem]) -> Vec<Object> {
             }
             TextItem::Offset(n) => {
                 // A real number keeps fractional kerning.
-                objs.push(Object::Real(*n));
+                objs.push(Object::from(*n));
             }
             TextItem::GlyphIds(glyphs) => {
                 // Encode glyph IDs as hex string (2 bytes per glyph ID)

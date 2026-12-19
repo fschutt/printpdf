@@ -110,8 +110,8 @@ impl Shading {
         use lopdf::Object::*;
 
         let (shading_type, coords): (i64, Vec<lopdf::Object>) = match &self.geometry {
-            ShadingGeometry::Axial { coords } => (2, coords.iter().map(|v| Real(*v)).collect()),
-            ShadingGeometry::Radial { coords } => (3, coords.iter().map(|v| Real(*v)).collect()),
+            ShadingGeometry::Axial { coords } => (2, coords.iter().map(|v| lopdf::Object::from(*v)).collect()),
+            ShadingGeometry::Radial { coords } => (3, coords.iter().map(|v| lopdf::Object::from(*v)).collect()),
         };
 
         let mut dict = LoDictionary::new();
@@ -177,7 +177,7 @@ impl Shading {
         let bounds: Vec<lopdf::Object> = segs
             .iter()
             .take(segs.len().saturating_sub(1))
-            .map(|s| Real(s.1))
+            .map(|s| lopdf::Object::from(s.1))
             .collect();
         // Each segment maps its sub-domain onto the [0, 1] domain of its function.
         let encode: Vec<lopdf::Object> = segs.iter().flat_map(|_| [Real(0.0), Real(1.0)]).collect();
@@ -198,8 +198,8 @@ fn exponential_fn(c0: [f32; 3], c1: [f32; 3]) -> LoDictionary {
     let mut dict = LoDictionary::new();
     dict.set("FunctionType", Integer(2));
     dict.set("Domain", Array(vec![Real(0.0), Real(1.0)]));
-    dict.set("C0", Array(c0.iter().map(|v| Real(*v)).collect()));
-    dict.set("C1", Array(c1.iter().map(|v| Real(*v)).collect()));
+    dict.set("C0", Array(c0.iter().map(|v| lopdf::Object::from(*v)).collect()));
+    dict.set("C1", Array(c1.iter().map(|v| lopdf::Object::from(*v)).collect()));
     dict.set("N", Real(1.0));
     dict
 }

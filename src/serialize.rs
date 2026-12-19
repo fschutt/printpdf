@@ -57,7 +57,7 @@ use std::{
 use lopdf::{
     content::Operation as LoOp,
     Dictionary as LoDictionary,
-    Object::{Array, Dictionary, Integer, Name, Null, Real, Reference, String as LoString},
+    Object::{self, Array, Dictionary, Integer, Name, Null, Reference, String as LoString},
     Stream as LoStream,
     StringFormat::{Hexadecimal, Literal},
 };
@@ -587,7 +587,7 @@ fn pattern_color_ops(
                     format!("PDF color {color:?} is out of range, must be normalized to 0.0 - 1.0"),
                 ));
             }
-            operands.extend(color.into_vec().into_iter().map(Real));
+            operands.extend(color.into_vec().into_iter().map(Object::from));
             pattern::pattern_space(color).0
         }
     };
@@ -693,14 +693,14 @@ enum RunFont<'a> {
 
 fn flush_glyph_run(run: &mut Option<PendingGlyphRun>, content: &mut Vec<LoOp>) {
     if let Some(r) = run.take() {
-        content.push(LoOp::new("Tm", r.matrix.iter().copied().map(Real).collect()));
+        content.push(LoOp::new("Tm", r.matrix.iter().copied().map(Object::from).collect()));
         content.push(LoOp::new("TJ", vec![Array(r.array)]));
     }
 }
 
 fn flush_pending_tm(tm: &mut Option<[f32; 6]>, content: &mut Vec<LoOp>) {
     if let Some(m) = tm.take() {
-        content.push(LoOp::new("Tm", m.iter().copied().map(Real).collect()));
+        content.push(LoOp::new("Tm", m.iter().copied().map(Object::from).collect()));
     }
 }
 
@@ -848,7 +848,7 @@ pub(crate) fn translate_operations(
                     for item in items {
                         match item {
                             TextItem::Offset(o) => {
-                                r.array.push(Real(*o));
+                                r.array.push(Object::from(*o));
                                 r.pen -= *o as f64;
                             }
                             TextItem::GlyphIds(glyphs) => {
@@ -879,7 +879,7 @@ pub(crate) fn translate_operations(
                                     }
                                     r.pen += width as f64;
                                     if cp.offset != 0.0 {
-                                        r.array.push(Real(cp.offset));
+                                        r.array.push(Object::from(cp.offset));
                                         r.pen -= cp.offset as f64;
                                     }
                                 }
@@ -913,7 +913,7 @@ pub(crate) fn translate_operations(
             }
             Op::SetHorizontalScaling { percent } => {
                 current_horiz_scaling = *percent;
-                content.push(LoOp::new("Tz", vec![Real(*percent)]));
+                content.push(LoOp::new("Tz", vec![Object::from(*percent)]));
             }
             Op::AddLineBreak => {
                 content.push(LoOp::new("T*", vec![]));
@@ -987,10 +987,10 @@ pub(crate) fn translate_operations(
                 );
             }
             Op::SetLineHeight { lh } => {
-                content.push(LoOp::new("TL", vec![Real(lh.0)]));
+                content.push(LoOp::new("TL", vec![Object::from(lh.0)]));
             }
             Op::SetWordSpacing { pt } => {
-                content.push(LoOp::new("Tw", vec![Real(pt.0)]));
+                content.push(LoOp::new("Tw", vec![Object::from(pt.0)]));
             }
             Op::SetTextCursor { pos } => {
                 content.push(LoOp::new("Td", vec![pos.x.0.into(), pos.y.0.into()]));
@@ -1011,7 +1011,7 @@ pub(crate) fn translate_operations(
                         ),
                     ));
                 }
-                let cvec = col.into_vec().into_iter().map(Real).collect();
+                let cvec = col.into_vec().into_iter().map(Object::from).collect();
                 content.push(LoOp::new(ci, cvec));
             }
             Op::SetOutlineColor { col } => {
@@ -1029,24 +1029,24 @@ pub(crate) fn translate_operations(
                         ),
                     ));
                 }
-                let cvec = col.into_vec().into_iter().map(Real).collect();
+                let cvec = col.into_vec().into_iter().map(Object::from).collect();
                 content.push(LoOp::new(ci, cvec));
             }
             Op::SetOutlineThickness { pt } => {
-                content.push(LoOp::new("w", vec![Real(pt.0)]));
+                content.push(LoOp::new("w", vec![Object::from(pt.0)]));
             }
             Op::SetLineDashPattern { dash } => {
-                let dash_array_floats = dash.pattern.iter().copied().map(Real).collect();
+                let dash_array_floats = dash.pattern.iter().copied().map(Object::from).collect();
                 content.push(LoOp::new(
                     "d",
-                    vec![Array(dash_array_floats), Real(dash.offset)],
+                    vec![Array(dash_array_floats), Object::from(dash.offset)],
                 ));
             }
             Op::SetLineJoinStyle { join } => {
                 content.push(LoOp::new("j", vec![Integer(join.id())]));
             }
             Op::SetMiterLimit { limit } => {
-                content.push(LoOp::new("M", vec![Real(limit.0)]));
+                content.push(LoOp::new("M", vec![Object::from(limit.0)]));
             }
             Op::SetLineCapStyle { cap } => {
                 content.push(LoOp::new("J", vec![Integer(cap.id())]));
@@ -1056,10 +1056,10 @@ pub(crate) fn translate_operations(
             }
             Op::SetCharacterSpacing { multiplier } => {
                 current_char_spacing = *multiplier;
-                content.push(LoOp::new("Tc", vec![Real(*multiplier)]));
+                content.push(LoOp::new("Tc", vec![Object::from(*multiplier)]));
             }
             Op::SetLineOffset { multiplier } => {
-                content.push(LoOp::new("Ts", vec![Real(*multiplier)]));
+                content.push(LoOp::new("Ts", vec![Object::from(*multiplier)]));
             }
             Op::DrawLine { line } => {
                 content.append(&mut line_to_stream_ops(line));
@@ -1073,13 +1073,13 @@ pub(crate) fn translate_operations(
             Op::SetTransformationMatrix { matrix } => {
                 content.push(LoOp::new(
                     "cm",
-                    matrix.as_array().iter().copied().map(Real).collect(),
+                    matrix.as_array().iter().copied().map(Object::from).collect(),
                 ));
             }
             Op::SetTextMatrix { matrix } => {
                 content.push(LoOp::new(
                     "Tm",
-                    matrix.as_array().iter().copied().map(Real).collect(),
+                    matrix.as_array().iter().copied().map(Object::from).collect(),
                 ));
             }
             Op::LinkAnnotation { link: _ } => {}
@@ -1101,7 +1101,7 @@ pub(crate) fn translate_operations(
                 content.push(LoOp::new("q", vec![]));
                 content.push(LoOp::new(
                     "cm",
-                    t.as_array().into_iter().map(Real).collect(),
+                    t.as_array().into_iter().map(Object::from).collect(),
                 ));
                 content.push(LoOp::new("Do", vec![Name(id.0.as_bytes().to_vec())]));
                 content.push(LoOp::new("Q", vec![]));
@@ -1181,14 +1181,14 @@ pub(crate) fn translate_operations(
                 content.push(LoOp::new(
                     "\"",
                     vec![
-                        Real(*word_spacing),
-                        Real(*char_spacing),
+                        Object::from(*word_spacing),
+                        Object::from(*char_spacing),
                         encode_text_for_font(text, font_info, builtin_font.as_ref()),
                     ],
                 ));
             }
             Op::MoveTextCursorAndSetLeading { tx, ty } => {
-                content.push(LoOp::new("TD", vec![Real(*tx), Real(*ty)]));
+                content.push(LoOp::new("TD", vec![Object::from(*tx), Object::from(*ty)]));
             }
             Op::Unknown { key, value } => {
                 // `Op::Unknown` is written only when `secure` is off.
@@ -1291,7 +1291,7 @@ fn encode_text_items_to_pdf(
                 tj_array.push(encode_text_for_font(text, font_info, builtin_font));
             }
             TextItem::Offset(offset) => {
-                tj_array.push(Real(*offset));
+                tj_array.push(Object::from(*offset));
             }
             TextItem::GlyphIds(glyphs) => {
                 // Glyph ids go through `gid_remap` when the font is subset. A standard font shows
@@ -1307,7 +1307,7 @@ fn encode_text_items_to_pdf(
                     };
                     tj_array.push(LoString(bytes, Hexadecimal));
                     if codepoint.offset != 0.0 {
-                        tj_array.push(Real(codepoint.offset));
+                        tj_array.push(Object::from(codepoint.offset));
                     }
                 }
             }
@@ -2430,19 +2430,24 @@ fn link_annotation_to_dict(la: &LinkAnnotation, page_ids: &[lopdf::ObjectId]) ->
     dict.set("Subtype", Name("Link".into()));
     dict.set(
         "Rect",
-        Array(vec![Real(ll.x.0), Real(ll.y.0), Real(ur.x.0), Real(ur.y.0)]),
+        Array(vec![
+            Object::from(ll.x.0),
+            Object::from(ll.y.0),
+            Object::from(ur.x.0),
+            Object::from(ur.y.0),
+        ]),
     );
     dict.set("A", Dictionary(actions_to_dict(&la.actions, page_ids)));
     dict.set(
         "Border",
-        Array(la.border.to_array().into_iter().map(Real).collect()),
+        Array(la.border.to_array().into_iter().map(Object::from).collect()),
     );
     dict.set(
         "C",
         Array(
             color_array_to_f32(&la.color)
                 .into_iter()
-                .map(Real)
+                .map(Object::from)
                 .collect(),
         ),
     );
@@ -2478,9 +2483,9 @@ fn destination_to_obj(d: &Destination, page_ids: &[lopdf::ObjectId]) -> lopdf::O
                 .map(Reference)
                 .unwrap_or(Null),
             Name("XYZ".into()),
-            left.map(Real).unwrap_or(Null),
-            top.map(Real).unwrap_or(Null),
-            zoom.map(Real).unwrap_or(Null),
+            left.map(Object::from).unwrap_or(Null),
+            top.map(Object::from).unwrap_or(Null),
+            zoom.map(Object::from).unwrap_or(Null),
         ]),
     }
 }

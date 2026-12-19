@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 use lopdf::{
     Dictionary as LoDictionary,
-    Object::{self, Array, Dictionary, Integer, Name, Real},
+    Object::{self, Array, Dictionary, Integer, Name},
 };
 
 use super::{
@@ -199,8 +199,8 @@ fn write_tiling(
     dict.set("TilingType", Integer(1));
     dict.set("BBox", bbox_array(&finite_rect(tiling.bbox)));
     let (xstep, ystep) = steps(tiling, name, warnings);
-    dict.set("XStep", Real(xstep));
-    dict.set("YStep", Real(ystep));
+    dict.set("XStep", Object::from(xstep));
+    dict.set("YStep", Object::from(ystep));
     dict.set("Matrix", matrix_object(tiling.matrix, name, warnings));
     dict.set("Resources", Dictionary(local_scope.resources));
 
@@ -226,7 +226,7 @@ fn matrix_object(matrix: &[f32; 6], name: &str, warnings: &mut Vec<PdfWarnMsg>) 
         ));
         crate::pattern::IDENTITY_MATRIX
     };
-    Array(matrix.iter().copied().map(Real).collect())
+    Array(matrix.iter().copied().map(Object::from).collect())
 }
 
 /// The rectangle with every value that is not a number replaced by 0.

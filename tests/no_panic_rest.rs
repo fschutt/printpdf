@@ -780,7 +780,7 @@ fn forms_odd_text_strings_widgets_and_stamps_do_not_panic() {
         vec![Object::Integer(1); 3],
         vec![Object::Integer(1); 5],
         vec![Object::Null, Object::Null, Object::Null, Object::Null],
-        vec![Object::Real(f32::NAN), Object::Real(f32::INFINITY), Object::Real(-1.0), Object::Real(f32::MIN)],
+        vec![Object::from(f32::NAN), Object::from(f32::INFINITY), Object::Real(-1.0), Object::from(f32::MIN)],
     ] {
         let rect = Object::Array(rect);
         for da in [&b""[..], b"Tf", b"g", b"rg", b"0 0 rg", b"/F 1e999 Tf", b"1 2 k", b"Tf Tf Tf"] {

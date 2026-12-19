@@ -483,7 +483,7 @@ fn page_holding(doc: &Document, widget: ObjectId, pages: &BTreeMap<ObjectId, usi
 fn number(object: &Object) -> Option<f32> {
     match object {
         Object::Integer(i) => Some(*i as f32),
-        Object::Real(r) => Some(*r),
+        Object::Real(r) => Some(*r as f32),
         _ => None,
     }
 }
@@ -1058,7 +1058,7 @@ fn add_appearance(doc: &mut Document, field: &FormField, widget: &FormWidget, da
     dict.set("Subtype", Object::Name(b"Form".to_vec()));
     dict.set(
         "BBox",
-        Object::Array(vec![0.into(), 0.into(), Object::Real(w), Object::Real(h)]),
+        Object::Array(vec![0.into(), 0.into(), Object::from(w), Object::from(h)]),
     );
     dict.set("Resources", Object::Dictionary(resources));
     doc.add_object(Stream::new(dict, appearance_content(field, widget, da, w, h)))
