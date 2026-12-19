@@ -28,13 +28,13 @@
 
 Experimental features:
 
-- Rendering pages to SVG: works for most files; a re-parsed font subset falls back to a system font in the browser (added 0.8.0)
+- Rendering pages to SVG: works for most files (added 0.8.0)
 - Text extraction: works; predefined CJK CMaps and vertical text do not decode yet (added 0.8.0)
 - HTML to PDF: works for reports, books and forms; many CSS features are missing, see `docs/HTML.md` (added 0.8.0)
-- PDF/A and PDF/X output: PDF/A-1b, 2b and 3b pass veraPDF; levels A and U are not claimed; PDF/X output is not checked with veraPDF (added 0.13.0)
-- Tagged PDF and PDF/UA-1: works for documents you tag and for HTML; text inside a paragraph is not split into spans or link text (added 0.14.0)
-- File attachments, XMP extensions and e-invoices (ZUGFeRD, Factur-X, XRechnung, Order-X): work; printpdf does not write or check the invoice XML (added 0.14.0)
-- Preflight: checks a subset of the PDF/A, PDF/X and PDF/UA rules; not a certification (added 0.13.0)
+- Output standards: PDF/A-1b, PDF/A-2b, PDF/A-3b, PDF/X-1a:2001, PDF/X-3:2002 (added 0.13.0), PDF/UA-1 (added 0.14.0)
+- Preflight (`ppdf check`): subsets of PDF/A-1b, PDF/A-2b, PDF/X-1a:2001, PDF/X-3:2002 (added 0.13.0) and PDF/UA-1 (added 0.14.0); not a certification
+- E-invoices (feature `invoice`): ZUGFeRD 2.x, Factur-X 1.0, XRechnung, Order-X 1.0 (added 0.14.0)
+- File attachments and XMP extensions, such as TDMRep (added 0.14.0)
 
 NOT supported are:
 

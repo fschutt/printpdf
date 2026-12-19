@@ -8,7 +8,7 @@
 //! - Written for every conformance. A PDF without PDF/A or PDF/X gets an XMP packet with the
 //!   document info and the extensions.
 //! - The Factur-X / ZUGFeRD properties of an e-invoice are one such extension
-//!   ([`FacturXOptions::xmp_extension`](crate::FacturXOptions::xmp_extension)).
+//!   (`FacturXOptions::xmp_extension`, feature `invoice`).
 //! - [`XmpExtension::tdm_rep`] declares the text and data mining reservation of the W3C TDMRep
 //!   protocol.
 //!

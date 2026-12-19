@@ -162,6 +162,9 @@ lopdf = { version = "0.48.0", default-features = false }
 
 [features]
 default = ["html"]
+# Hybrid e-invoices: `PdfDocument::add_einvoice_attachment` (ZUGFeRD, Factur-X, XRechnung,
+# Order-X).
+invoice = []
 # Basic text layout without hyphenation
 # `dep:rust-fontconfig` is required (not just by `html`): printpdf attaches the source
 # font bytes to every ParsedFont via `with_source_bytes(Arc<rust_fontconfig::FontBytes>)`,
@@ -259,7 +262,7 @@ required-features = ["html"]
 
 [[example]]
 name = "einvoice"
-required-features = ["html"]
+required-features = ["html", "invoice"]
 
 [[example]]
 name = "repro_invoice_layout"

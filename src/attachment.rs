@@ -9,8 +9,7 @@
 //!
 //! XMP properties that describe an attachment, such as the Factur-X properties of an
 //! e-invoice, belong in [`XmpMetadata::extensions`](crate::XmpMetadata::extensions).
-//! [`PdfDocument::add_einvoice_attachment`](crate::PdfDocument::add_einvoice_attachment) sets
-//! both.
+//! `PdfDocument::add_einvoice_attachment` (feature `invoice`) sets both.
 //!
 //! PDF/A-3 is the only PDF/A part that allows arbitrary attachments; saving a PDF/A-1 or
 //! PDF/A-2 document with attachments warns. Parsing reads the files of the `/EmbeddedFiles`
