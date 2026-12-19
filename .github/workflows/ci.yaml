@@ -396,7 +396,7 @@ jobs:
   # - KoSIT checks the XML of the XRECHNUNG profile with the XRechnung configuration.
   # scripts/validate-einvoice.sh pins the jars and the configuration by SHA-256.
   einvoice-validation:
-    name: E-invoices pass veraPDF, Mustang and KoSIT
+    name: E-invoices and Order-X pass veraPDF, Mustang and KoSIT
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -426,20 +426,23 @@ jobs:
           echo "$HOME/bin" >> "$GITHUB_PATH"
           # GITHUB_PATH applies from the next step on.
           "$HOME/bin/verapdf" --version
-      - name: Build the example invoices (EN 16931 and XRechnung)
+      - name: Build the example invoices (EN 16931, XRechnung) and the Order-X order
         run: |
           mkdir -p "$EINVOICE_OUT"
           cargo run --release --example einvoice -- en16931 "$EINVOICE_OUT/en16931.pdf"
           cargo run --release --example einvoice -- xrechnung "$EINVOICE_OUT/xrechnung.pdf"
+          cargo run --release --example einvoice -- order-x "$EINVOICE_OUT/order-x.pdf"
       - name: Validate the EN 16931 invoice (veraPDF, Mustang)
         run: scripts/validate-einvoice.sh check "$EINVOICE_TOOLS" "$EINVOICE_OUT/en16931.pdf" en16931 tests/assets/einvoice/en16931-cii.xml
       - name: Validate the XRechnung invoice (veraPDF, Mustang, KoSIT)
         run: scripts/validate-einvoice.sh check "$EINVOICE_TOOLS" "$EINVOICE_OUT/xrechnung.pdf" xrechnung tests/assets/einvoice/xrechnung-cii.xml
-      - name: The veraPDF tests (PDF/A-1b, 2b, 3b and the e-invoice tests)
+      - name: Validate the Order-X order (veraPDF, Mustang)
+        run: scripts/validate-einvoice.sh check "$EINVOICE_TOOLS" "$EINVOICE_OUT/order-x.pdf" order-x tests/assets/einvoice/order-x-basic.xml
+      - name: The veraPDF tests (PDF/A-1b, 2b, 3b, TDMRep and the e-invoice tests)
         env:
           PRINTPDF_VERAPDF: "1"
         run: cargo test --release --features include_base_fonts --test einvoice --test pdfa_output
-      - name: Upload the invoices
+      - name: Upload the PDFs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

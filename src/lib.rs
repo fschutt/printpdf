@@ -1304,7 +1304,10 @@ pub struct PdfMetadata {
     /// Title, author, dates and conformance level.
     #[serde(default)]
     pub info: PdfDocumentInfo,
-    /// Extra XMP fields. Ignored on save when the PDF conformance does not allow XMP.
+    /// Extra XMP fields.
+    ///
+    /// - Written when the conformance requires XMP metadata (PDF/A, most PDF/X variants).
+    /// - Written for any other conformance when it has [`extensions`](XmpMetadata::extensions).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub xmp: Option<XmpMetadata>,
 }
@@ -1339,9 +1342,23 @@ impl PdfMetadata {
         // PDF/A: the identification, and the same values as the Info dictionary (title, author,
         // subject, creator, producer, keywords, dates). PDF/X fields do not belong in it, and
         // neither does pdf:Trapped: veraPDF does not accept it in a PDF/A packet.
-        if let Some(part) = self.info.conformance.pdfa_part() {
+        //
+        // A conformance without XMP metadata gets this packet without the identification when
+        // it has XMP extensions.
+        let pdfa_part = self.info.conformance.pdfa_part();
+        if pdfa_part.is_some() || !self.info.conformance.must_have_xmp_metadata() {
             let pdfa_document_id = random_character_string_32();
             // Level a (and u) needs tagged structure, which is not written: the file claims b.
+            let identification = match pdfa_part {
+                Some(part) => format!(
+                    "      <rdf:Description rdf:about=\"\"\n            \
+                     xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\">\n         \
+                     <pdfaid:part>{part}</pdfaid:part>\n         \
+                     <pdfaid:conformance>B</pdfaid:conformance>\n      \
+                     </rdf:Description>\n"
+                ),
+                None => String::new(),
+            };
             let rendition = if rendition_class.is_empty() {
                 String::new()
             } else {
@@ -1352,8 +1369,7 @@ impl PdfMetadata {
             };
             return format!(
                 include_str!("./res/catalog_xmp_metadata_pdfa.txt"),
-                part = part,
-                level = "B",
+                identification = identification,
                 create = create_date,
                 modify = modification_date,
                 mdate = metadata_date,

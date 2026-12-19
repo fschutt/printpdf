@@ -113,7 +113,7 @@ interface XmpMetadata {
     // Web-viewable or "default" or to be left empty. Usually "default".
     renditionClass?: string | null;
     // Properties in namespaces of their own, written with their PDF/A extension schema
-    // (optional, default empty). Only written when the conformance writes XMP (PDF/A, PDF/X).
+    // (optional, default empty). Written in every conformance.
     extensions?: XmpExtension[];
 }
 

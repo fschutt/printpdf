@@ -44,11 +44,14 @@ Experimental features:
     - The files pass printpdf's own preflight, the PDF/A-1b and PDF/A-2b test documents pass veraPDF 1.30, and the PDF/X files are not checked by veraPDF
 - File attachments (`PdfDocument::attachments`, read and write) with MIME type, description and `/AFRelationship`, listed in `/AF` and `/EmbeddedFiles`
 - XMP extensions (`XmpMetadata::extensions`): properties in a namespace of their own, written with the PDF/A extension schema
+    - Written in every conformance; a PDF without PDF/A or PDF/X gets an XMP packet with the document info
+    - `XmpExtension::tdm_rep`: the text and data mining reservation of the W3C TDMRep protocol (`tdm:reservation`, `tdm:policy`)
 - Hybrid e-invoices: `PdfDocument::add_einvoice_attachment` attaches the invoice XML to any document in the format of `EInvoiceFormat`
     - `EInvoiceFormat::FacturX`: ZUGFeRD 2.x / Factur-X 1.0 / XRechnung as PDF/A-3b; the file name, `/AFRelationship` and the `fx` XMP extension follow the profile (`MINIMUM` to `EXTENDED`, `XRECHNUNG`), and `FacturXOptions` can change each value
     - `EInvoiceFormat::Custom`: other national formats, with their own attachment values, XMP extension and conformance
+    - `CustomEInvoice::order_x`: Order-X 1.0 orders, order changes and responses (`order-x.xml`, `BASIC` to `EXTENDED`)
     - printpdf does not write or check the XML, and the visible invoice is any document: build the XML with a crate such as `en16931-formats`
-    - CI checks the output of `examples/einvoice.rs` with veraPDF, Mustang and the KoSIT XRechnung validator (`scripts/validate-einvoice.sh`)
+    - CI checks the output of `examples/einvoice.rs` (EN 16931, XRechnung, Order-X) with veraPDF, Mustang and the KoSIT XRechnung validator (`scripts/validate-einvoice.sh`)
 - XHTML layouting for simple page layout, using `azul-layout` and `xmlparser`
     - Good enough for basic page layouts, book rendering, reports and forms, with automatic page breaks
 

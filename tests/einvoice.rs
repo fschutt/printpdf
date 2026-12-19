@@ -10,6 +10,7 @@ use printpdf::*;
 const FONT: &[u8] = include_bytes!("../examples/assets/fonts/RobotoMedium.ttf");
 const EN16931_XML: &[u8] = include_bytes!("assets/einvoice/en16931-cii.xml");
 const XRECHNUNG_XML: &[u8] = include_bytes!("assets/einvoice/xrechnung-cii.xml");
+const ORDER_X_XML: &[u8] = include_bytes!("assets/einvoice/order-x-basic.xml");
 
 /// Returns one page of text in an embedded font, as PDF/A requires.
 fn document() -> PdfDocument {
@@ -27,12 +28,20 @@ fn document() -> PdfDocument {
     doc
 }
 
-fn save_with(xml: &[u8], options: &FacturXOptions, opts: &PdfSaveOptions) -> (Vec<u8>, Vec<PdfWarnMsg>) {
+fn save_format(xml: &[u8], format: &EInvoiceFormat, opts: &PdfSaveOptions) -> (Vec<u8>, Vec<PdfWarnMsg>) {
     let mut doc = document();
-    doc.add_einvoice_attachment(xml.to_vec(), &EInvoiceFormat::FacturX(options.clone())).expect("UTF-8 XML");
+    doc.add_einvoice_attachment(xml.to_vec(), format).expect("UTF-8 XML");
     let mut warnings = Vec::new();
     let bytes = doc.save(opts, &mut warnings);
     (bytes, warnings)
+}
+
+fn save_with(xml: &[u8], options: &FacturXOptions, opts: &PdfSaveOptions) -> (Vec<u8>, Vec<PdfWarnMsg>) {
+    save_format(xml, &EInvoiceFormat::FacturX(options.clone()), opts)
+}
+
+fn order_x() -> EInvoiceFormat {
+    EInvoiceFormat::Custom(CustomEInvoice::order_x(OrderXProfile::Basic, OrderXDocumentType::Order))
 }
 
 fn save(xml: &[u8], profile: FacturXProfile) -> (Vec<u8>, Vec<PdfWarnMsg>) {
@@ -170,12 +179,41 @@ fn parsing_reads_the_xml_back() {
     assert_eq!(a.data, XRECHNUNG_XML);
 }
 
+#[test]
+fn order_x_is_order_x_xml_with_the_order_namespace() {
+    let (bytes, warnings) = save_format(ORDER_X_XML, &order_x(), &PdfSaveOptions::default());
+    assert_no_errors(&warnings);
+    let doc = Document::load_mem(&bytes).expect("lopdf reads the file");
+    let catalog = doc.catalog().expect("catalog");
+    let af = catalog.get(b"AF").and_then(Object::as_array).expect("/AF in the catalog");
+    let filespec = dict(&doc, &af[0]);
+    assert_eq!(text(filespec.get(b"UF").unwrap()), "order-x.xml");
+    assert_eq!(name(filespec.get(b"AFRelationship").unwrap()), b"Alternative");
+    let metadata_id = catalog.get(b"Metadata").and_then(Object::as_reference).expect("/Metadata");
+    let metadata = doc.get_object(metadata_id).and_then(Object::as_stream).expect("XMP stream");
+    let xmp = String::from_utf8(metadata.content.clone()).expect("XMP is UTF-8");
+    for expected in [
+        "<pdfaid:part>3</pdfaid:part>",
+        "<pdfaSchema:namespaceURI>urn:factur-x:pdfa:CrossIndustryDocument:1p0#</pdfaSchema:namespaceURI>",
+        "<fx:DocumentType>ORDER</fx:DocumentType>",
+        "<fx:DocumentFileName>order-x.xml</fx:DocumentFileName>",
+        "<fx:Version>1.0</fx:Version>",
+        "<fx:ConformanceLevel>BASIC</fx:ConformanceLevel>",
+    ] {
+        assert!(xmp.contains(expected), "XMP lacks {expected}:\n{xmp}");
+    }
+}
+
 /// Runs veraPDF when installed, as tests/pdfa_output.rs does.
 #[test]
-fn verapdf_accepts_both_profiles_as_pdfa_3b() {
-    for (xml, profile) in [(EN16931_XML, FacturXProfile::En16931), (XRECHNUNG_XML, FacturXProfile::XRechnung)] {
-        let (bytes, _) = save(xml, profile);
-        let path = std::env::temp_dir().join(format!("printpdf-einvoice-{}-{:?}.pdf", std::process::id(), profile));
+fn verapdf_accepts_the_invoices_and_the_order_as_pdfa_3b() {
+    for (xml, format, label) in [
+        (EN16931_XML, EInvoiceFormat::factur_x(FacturXProfile::En16931), "en16931"),
+        (XRECHNUNG_XML, EInvoiceFormat::factur_x(FacturXProfile::XRechnung), "xrechnung"),
+        (ORDER_X_XML, order_x(), "order-x"),
+    ] {
+        let (bytes, _) = save_format(xml, &format, &PdfSaveOptions::default());
+        let path = std::env::temp_dir().join(format!("printpdf-einvoice-{}-{label}.pdf", std::process::id()));
         std::fs::write(&path, &bytes).expect("write the temporary PDF");
         let output = std::process::Command::new("verapdf")
             .args(["--flavour", "3b", "--format", "text"])
@@ -185,7 +223,7 @@ fn verapdf_accepts_both_profiles_as_pdfa_3b() {
         match output {
             Ok(o) => assert!(
                 o.status.success(),
-                "veraPDF rejects the {profile:?} invoice:\n{}{}",
+                "veraPDF rejects the {label} file:\n{}{}",
                 String::from_utf8_lossy(&o.stdout),
                 String::from_utf8_lossy(&o.stderr)
             ),

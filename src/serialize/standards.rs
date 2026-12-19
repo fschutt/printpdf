@@ -8,7 +8,7 @@
 //! - sets the header version of PDF/A files,
 //! - adds the output intent. PDF/X gets a CMYK profile with `/S /GTS_PDFX`. PDF/A gets an sRGB
 //!   profile with `/S /GTS_PDFA1`, or a CMYK profile when only CMYK is used (see `OutputIntent`),
-//! - adds the XMP metadata stream,
+//! - adds the XMP metadata stream, also to a PDF without a standard when it has XMP extensions,
 //! - and pushes a warning for everything the standard does not allow. Content is never changed.
 
 use std::collections::BTreeSet;
@@ -245,6 +245,12 @@ pub(super) fn apply(
         || !conformance.is_layering_allowed();
     let usage = if needs_scan { scan(doc) } else { Usage::default() };
     doc.version = conformance.header_version().to_string();
+    // XMP extensions need a metadata stream in any PDF, such as TDMRep in a plain PDF. Metadata
+    // streams are PDF 1.4; PDF/X-1a:2001 and X-3:2002 keep their 1.3.
+    let has_extensions = pdf.metadata.xmp.as_ref().is_some_and(|x| !x.extensions.is_empty());
+    if has_extensions && !conformance.must_have_xmp_metadata() && doc.version == "1.3" {
+        doc.version = "1.4".to_string();
+    }
 
     let cmyk = pdf.metadata.info.output_intent.as_ref();
     let mut pdfa_profile = None;
@@ -290,7 +296,7 @@ pub(super) fn apply(
         }
     }
 
-    if conformance.must_have_xmp_metadata() {
+    if conformance.must_have_xmp_metadata() || has_extensions {
         let xmp = Stream(LoStream::new(
             LoDictionary::from_iter(vec![("Type", "Metadata".into()), ("Subtype", "XML".into())]),
             pdf.metadata.xmp_metadata_string().as_bytes().to_vec(),
@@ -299,17 +305,6 @@ pub(super) fn apply(
         .with_compression(false));
         let metadata_id = doc.add_object(xmp);
         catalog.set("Metadata", Reference(metadata_id));
-    }
-
-    let has_extensions = pdf.metadata.xmp.as_ref().is_some_and(|x| !x.extensions.is_empty());
-    if has_extensions && !conformance.must_have_xmp_metadata() {
-        warnings.push(PdfWarnMsg::warning(
-            0,
-            0,
-            "XMP extensions are skipped because the conformance writes no XMP metadata. Use a PDF/A \
-             or PDF/X conformance."
-                .to_string(),
-        ));
     }
 
     if conformance.pdfa_part() == Some(1) {
