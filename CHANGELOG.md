@@ -7,41 +7,35 @@ All notable changes to printpdf are documented in this file. The format follows
 
 ### Added
 
-- Add file attachments: `PdfDocument::attachments` (`FileAttachment`, `AfRelationship`). Saving writes `/EmbeddedFiles` and `/AF`, and parsing reads the files back.
-- Add XMP extensions: `XmpMetadata::extensions` (`XmpExtension`, `XmpProperty`), written with their PDF/A extension schema. A PDF without PDF/A or PDF/X that has extensions gets an XMP packet with the document info and header version 1.4.
-- Add `XmpExtension::tdm_rep`: the `tdm:reservation` and `tdm:policy` properties of the W3C TDM Reservation Protocol.
-- Add `PdfDocument::add_einvoice_attachment`: attaches the invoice XML of a hybrid e-invoice in the format of `EInvoiceFormat`. `EInvoiceFormat::FacturX` (`FacturXOptions`, `FacturXProfile`) covers ZUGFeRD 2.x / Factur-X 1.0 / XRechnung as PDF/A-3b, and `EInvoiceFormat::Custom` (`CustomEInvoice`) other formats. It needs the new feature `invoice`.
-- Add `CustomEInvoice::order_x` (`OrderXProfile`, `OrderXDocumentType`): Order-X 1.0 orders as PDF/A-3b with `order-x.xml` and the `fx` properties of the Order-X namespace.
-- Add tagged PDF: `PdfDocument::structure` (`StructureTree`, `StructElement`, `StructRole`, `StructId`, `TableScope`) and the ops `BeginStructElement`, `EndStructElement`, `BeginArtifact` and `EndArtifact`. Saving numbers the marked content and writes the structure tree, the parent tree, `/MarkInfo`, `/Lang`, `/StructParents` and `/Tabs`; a link annotation inside an element becomes its kid. `StructureTree::pdf_ua` writes `pdfuaid:part` 1 (`XmpExtension::pdf_ua`) and `/DisplayDocTitle`. The structure tree is not read back by `parse`.
-- Add `GeneratePdfOptions::tagged` (`ppdf html --tagged`): `from_html` builds the structure tree from the HTML elements. Headings, paragraphs, lists, tables (with `scope`, `colspan` and `rowspan`), images (with `alt`), `<svg>`, links and sections become elements, and `<html lang>` the document language. Backgrounds, borders, text decorations, the header and footer and images with `alt=""` are artifacts. Elements that no page draws are left out.
-- Add the preflight profile `PreflightProfile::PdfUa1` (`ppdf check --profile pdfua-1`): the General rules, embedded fonts, and the `ua-` rules for `pdfuaid:part`, `dc:title`, `/MarkInfo`, the structure tree, `/DisplayDocTitle`, `/Lang`, standard or mapped structure types, alternative text of figures and formulas, and tagged annotations with `/Contents` and `/Tabs /S`. `PreflightProfile::for_conformance` maps `UA_2014_PDF_1_6` to it.
-- Add `LinkAnnotation::contents` (`/Contents`), a description of the link. `from_html` sets it to the `title` of the `<a>`, else its text, else its `href`.
+- Tagged PDF and PDF/UA-1: `PdfDocument::structure` and the ops `BeginStructElement`, `EndStructElement`, `BeginArtifact`, `EndArtifact`. `parse` does not read the structure tree back yet.
+- Tagged HTML: `GeneratePdfOptions::tagged` (`ppdf html --tagged`).
+- Preflight profile PDF/UA-1: `PreflightProfile::PdfUa1` (`ppdf check --profile pdfua-1`).
+- E-invoices (feature `invoice`): `PdfDocument::add_einvoice_attachment` for ZUGFeRD 2.x, Factur-X 1.0, XRechnung and Order-X 1.0.
+- File attachments: `PdfDocument::attachments` (read and write).
+- XMP extensions: `XmpMetadata::extensions`, with `XmpExtension::tdm_rep` for TDMRep.
+- `LinkAnnotation::contents` (`/Contents`). `from_html` fills it from the link text.
 
 ### Changed
 
+- **Breaking:** `Op` has four new variants (see Added).
+- **Breaking:** new struct fields `PdfDocument::attachments`, `PdfDocument::structure`, `XmpMetadata::extensions`, `GeneratePdfOptions::tagged` and `LinkAnnotation::contents`.
+- **Breaking:** `PreflightProfile` has the new variant `PdfUa1`.
 - Require rust-fontconfig 5.4.
-- XMP metadata, the SVG of `PdfPage::to_svg` and `forms::fields_svg` are written through one XML writer that escapes every value and checks every name. The two XMP text templates are gone.
-- An XMP extension whose prefix, property name or value type is not an XML name is left out of the XMP metadata, with a warning.
-- The appearance streams, flattened fields and stamps of `forms::fill_form` are written as lopdf operations instead of formatted text. NaN and infinite numbers are written as 0.
-- `Op` has the new variants `BeginStructElement`, `EndStructElement`, `BeginArtifact` and `EndArtifact`; a `match` over `Op` needs arms for them.
-- `PreflightProfile` has the new variant `PdfUa1`, and `PreflightProfile::ALL` six entries.
-- `GeneratePdfOptions` has the new field `tagged` and `LinkAnnotation` the new field `contents`. A struct literal of `GeneratePdfOptions` needs `..Default::default()`, one of `LinkAnnotation` the new field; `LinkAnnotation::new` sets no contents.
-- `PdfDocument` has the new fields `attachments` and `structure`, and `XmpMetadata` the new field `extensions`. Code that builds either with a struct literal needs `..Default::default()`; `XmpMetadata` now implements `Default`.
-- The preflight reads the XMP packet with an XML reader instead of a string search. `pdfaid:part` and `pdfaid:conformance` are found by their namespace URI, as elements or attributes, with any prefix; a name in a comment or in another namespace no longer counts. The well-formedness check also rejects a repeated attribute, a missing space between attributes and a character reference to a character XML does not allow.
-- `RawHtml::preprocess` finds the elements it removes by reading tags: names are compared without regard to case and as whole names, a `>` in a quoted attribute does not end a tag, comments and CDATA are left alone, and `source`, `track`, `embed` and `param` are removed as single tags.
-- Add the CI job `einvoice-validation`: veraPDF, Mustang and the KoSIT validator check the example invoices and the Order-X order, and the veraPDF tests run in CI.
+- XMP metadata and SVG output escape every value.
+- The preflight reads XMP metadata as XML.
+- CI checks PDF/A, PDF/UA and e-invoice output with veraPDF, Mustang and the KoSIT validator.
 
 ### Fixed
 
-- The PDF readers (`PdfDocument::parse`, `forms`, the SVG import, the PDF/A checks) read numbers, references, rectangles and dictionaries through one set of functions. A real beyond the range of `f32` is clamped to it and NaN counts as no number everywhere; before, most readers passed on infinities and NaN. A rectangle needs exactly four numbers.
-
-- PDF text strings (document info, bookmarks, field values, attachment names, `/ActualText`) are read and written by one module. A string without a byte order mark is read as PDFDocEncoding, as ISO 32000-1 says; before, `parse` read it as UTF-8 and `forms::decode_text_string` and the preflight as Latin-1, which gave the wrong characters for the codes `0x18..=0x1F` and `0x7F..=0xA0`. Bytes that are valid UTF-8 with non-ASCII characters are still read as UTF-8.
-- Text strings with control characters are written as UTF-16BE, so they read back the same.
+- PDF text strings without a byte order mark are read as PDFDocEncoding.
+- Text strings with control characters read back the same after saving.
+- Numbers beyond the range of `f32` in a parsed PDF are clamped, and NaN counts as no number.
+- `RawHtml::preprocess` no longer removes the wrong elements when tag names differ in case or attributes contain `>`.
 
 ### Security
 
-- `forms::fill_form` copied the operands of the colour operator in a field's `/DA` string into the new appearance stream without checking them, so a PDF could put any operators there. The `/DA` string is now parsed as a content stream (4 KiB at most), and only a valid `g`, `rg` or `k` colour and the `Tf` size are used.
-- The ToUnicode CMap wrote the font id into a PostScript string and name unescaped. Characters other than ASCII letters, digits, `-`, `_`, `.` and `+` are now written as `_` plus their code point in hexadecimal.
+- `forms::fill_form` no longer copies unchecked operators from a field's `/DA` string into the PDF.
+- The ToUnicode CMap escapes the font id.
 
 ## 0.13.4 - 2026-12-17
 
