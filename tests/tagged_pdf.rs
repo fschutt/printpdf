@@ -184,7 +184,7 @@ fn the_structure_tree_follows_the_elements() {
         Some(&b"S"[..])
     );
     let content =
-        String::from_utf8_lossy(&doc.get_page_content(page_id).expect("content")).into_owned();
+        String::from_utf8_lossy(&doc.get_page_content(page_id)).into_owned();
     // H1, P, Figure, TH and TD.
     for mcid in 0..5 {
         assert!(
