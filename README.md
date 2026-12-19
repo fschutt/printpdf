@@ -28,11 +28,11 @@
 
 Experimental features:
 
-- Rendering pages to SVG: works for most files (added 0.8.0)
-- Text extraction: works; predefined CJK CMaps and vertical text do not decode yet (added 0.8.0)
-- HTML to PDF: works for reports, books and forms; many CSS features are missing, see `docs/HTML.md` (added 0.8.0)
+- Rendering pages to SVG: only works for some files (added 0.8.0)
+- Text extraction: works, but predefined CJK CMaps and vertical text do not decode yet (added 0.8.0)
+- HTML to PDF: works well, using the [azul](https://azul.rs) layout engine, see the [reftests](https://azul.rs/ui/reftest) (added 0.8.0)
 - Output standards: PDF/A-1b, PDF/A-2b, PDF/A-3b, PDF/X-1a:2001 (added 0.13.0), PDF/UA-1 (added 0.14.0)
-- Preflight (`ppdf check`): subsets of PDF/A-1b, PDF/A-2b, PDF/X-1a:2001, PDF/X-3:2002 (added 0.13.0) and PDF/UA-1 (added 0.14.0); not a certification
+- Preflight (`ppdf check`), not a certification: subsets of PDF/A-1b, PDF/A-2b, PDF/X-1a:2001, PDF/X-3:2002 (added 0.13.0) and PDF/UA-1 (added 0.14.0)
 - E-invoices (feature `invoice`): ZUGFeRD 2.x, Factur-X 1.0, XRechnung, Order-X 1.0 (added 0.14.0)
 - File attachments and XMP extensions, such as TDMRep (added 0.14.0)
 
