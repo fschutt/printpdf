@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
-# Validates ZUGFeRD / Factur-X / XRechnung PDFs with the reference tools.
+# Validates ZUGFeRD / Factur-X / XRechnung / Order-X PDFs with the reference tools.
 #
 # - veraPDF checks PDF/A-3b (ISO 19005-3). It runs separately because Mustang 2.19+ reports
 #   PDF/A problems as warnings only.
 # - Mustang checks XMP vs. XML (BR-HYBRID-*), XSD, EN 16931 and profile Schematron, and totals.
+#   For Order-X it checks the XSD and the Order-X Schematron.
 # - KoSIT checks the extracted XML with the XRechnung configuration (profile xrechnung only).
 #
 # Usage:
 #   scripts/validate-einvoice.sh fetch <tools-dir>
 #       Downloads Mustang, KoSIT and the XRechnung configuration and verifies their SHA-256.
-#   scripts/validate-einvoice.sh check <tools-dir> <file.pdf> <en16931|xrechnung> <expected.xml>
+#   scripts/validate-einvoice.sh check <tools-dir> <file.pdf> <en16931|xrechnung|order-x> <expected.xml>
 #       Runs the validators and exits non-zero on the first failure.
 #
 # Environment: JAVA (default java), VERAPDF (default verapdf; CI uses scripts/verapdf-docker.sh).
@@ -79,7 +80,7 @@ check() {
     grep -E '<summary|<error|<warning' "$work/mustang.xml" || true
     if [ "$status" -ne 0 ] || ! grep -q '<summary status="valid"/>' "$work/mustang.xml" || grep -q '<error' "$work/mustang.xml"; then
         cat "$work/mustang.xml"
-        die "Mustang: $pdf is not a valid e-invoice"
+        die "Mustang rejects $pdf"
     fi
 
     echo "== Mustang extract: the embedded XML is the one that went in"
@@ -100,6 +101,6 @@ check() {
 
 case "${1:-}" in
     fetch) [ $# -eq 2 ] || die "usage: $0 fetch <tools-dir>"; fetch "$2" ;;
-    check) [ $# -eq 5 ] || die "usage: $0 check <tools-dir> <file.pdf> <en16931|xrechnung> <expected.xml>"; check "$2" "$3" "$4" "$5" ;;
-    *) die "usage: $0 fetch <tools-dir> | check <tools-dir> <file.pdf> <en16931|xrechnung> <expected.xml>" ;;
+    check) [ $# -eq 5 ] || die "usage: $0 check <tools-dir> <file.pdf> <en16931|xrechnung|order-x> <expected.xml>"; check "$2" "$3" "$4" "$5" ;;
+    *) die "usage: $0 fetch <tools-dir> | check <tools-dir> <file.pdf> <en16931|xrechnung|order-x> <expected.xml>" ;;
 esac

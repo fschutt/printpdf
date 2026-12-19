@@ -953,6 +953,32 @@ fn the_default_conformance_is_unchanged() {
     assert!(warnings.is_empty(), "{warnings:#?}");
 }
 
+fn with_tdm_rep(mut doc: PdfDocument) -> PdfDocument {
+    doc.metadata.xmp.get_or_insert_with(Default::default).extensions.push(XmpExtension::tdm_rep(
+        true,
+        Some("https://example.com/tdm/policy.json"),
+    ));
+    doc
+}
+
+#[test]
+fn xmp_extensions_get_an_xmp_packet_without_a_standard() {
+    let (bytes, warnings) = save(&with_tdm_rep(document(PdfConformance::default(), true)));
+    assert!(warnings.is_empty(), "{warnings:#?}");
+    assert!(bytes.starts_with(b"%PDF-1.4\n"), "metadata streams are PDF 1.4");
+    let xmp = xmp(&load(&bytes));
+    assert!(xmp.contains("<tdm:reservation>1</tdm:reservation>"), "{xmp}");
+    assert!(xmp.contains("<tdm:policy>https://example.com/tdm/policy.json</tdm:policy>"));
+    assert!(xmp.contains("<rdf:li xml:lang=\"x-default\">PDF/A test</rdf:li>"), "the title");
+    assert!(!xmp.contains("pdfaid:") && !xmp.contains("GTS_PDFX"), "no claim of a standard");
+}
+
+#[test]
+fn verapdf_accepts_tdm_rep_in_a2b() {
+    let doc = with_tdm_rep(document(PdfConformance::A2B_2011_PDF_1_7, true));
+    assert_verapdf("2b", &doc, &PdfSaveOptions::default(), "a2b-tdmrep");
+}
+
 // --- other tools -------------------------------------------------------------------------------
 
 #[test]

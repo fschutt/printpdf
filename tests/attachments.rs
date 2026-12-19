@@ -114,11 +114,15 @@ fn xmp_extensions_are_written_with_their_schema() {
 }
 
 #[test]
-fn xmp_extensions_without_xmp_metadata_warn() {
+fn xmp_extensions_add_xmp_metadata_to_a_plain_pdf() {
     let mut doc = doc_with(Vec::new());
     doc.metadata.xmp = Some(XmpMetadata { extensions: vec![extension()], ..Default::default() });
-    let (_, warnings) = save(&doc);
-    assert!(warnings.iter().any(|w| w.msg.contains("XMP extensions")), "{warnings:#?}");
+    let (bytes, warnings) = save(&doc);
+    assert!(!warnings.iter().any(|w| w.msg.contains("XMP")), "{warnings:#?}");
+    assert!(bytes.starts_with(b"%PDF-1.4"), "metadata streams are PDF 1.4");
+    let xmp = xmp_of(&bytes);
+    assert!(xmp.contains("<arc:RecordId>A-2026-17 &amp; more</arc:RecordId>"), "{xmp}");
+    assert!(!xmp.contains("pdfaid:"), "a plain PDF claims no PDF/A part");
 }
 
 #[test]

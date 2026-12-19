@@ -15,6 +15,8 @@
 //!   values of the Factur-X 1.07 / ZUGFeRD 2.3 specification.
 //! - [`EInvoiceFormat::Custom`] covers other national formats: attachment name, MIME type,
 //!   relationship, an optional [`XmpExtension`] and the conformance.
+//!   [`CustomEInvoice::order_x`] fills it in for Order-X orders, the order counterpart of
+//!   Factur-X.
 //!
 //! The other PDF/A rules still apply to the document, such as embedded fonts and a CMYK output
 //! intent for CMYK-only content; saving reports violations as warnings. Validate the output with
@@ -48,6 +50,9 @@ pub const FACTUR_X_XMP_NAMESPACE: &str = "urn:factur-x:pdfa:CrossIndustryDocumen
 
 /// XRechnung version that [`FacturXOptions::new`] writes as `fx:Version` for `XRECHNUNG`.
 pub const XRECHNUNG_VERSION: &str = "3.0";
+
+/// XMP namespace of the Order-X properties. Same `fx` prefix as Factur-X, without `invoice:`.
+pub const ORDER_X_XMP_NAMESPACE: &str = "urn:factur-x:pdfa:CrossIndustryDocument:1p0#";
 
 /// ZUGFeRD / Factur-X profile of the XML, written as `fx:ConformanceLevel`.
 ///
@@ -242,7 +247,10 @@ impl EInvoiceFormat {
     }
 }
 
-/// E-invoice format that printpdf has no preset for.
+/// E-invoice format described by its attachment, XMP extension and conformance.
+///
+/// - [`CustomEInvoice::new`] sets PDF/A-3b, `text/xml` and `Alternative`.
+/// - [`CustomEInvoice::order_x`] sets the values of Order-X.
 ///
 /// Serialized to JSON with camelCase field names.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -302,6 +310,98 @@ impl CustomEInvoice {
             modification_date: None,
             xmp: None,
             conformance: PdfConformance::A3_2012_PDF_1_7,
+        }
+    }
+}
+
+/// Order-X profile of the XML, written as `fx:ConformanceLevel`.
+///
+/// Must match the guideline in the XML, such as `urn:order-x.eu:1p0:basic`.
+///
+/// Serialized to JSON in kebab-case (`"basic"`, `"comfort"`, `"extended"`).
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OrderXProfile {
+    /// `BASIC` profile, the minimum for an automated order.
+    Basic,
+    /// `COMFORT` profile with structured parties, references and delivery data.
+    Comfort,
+    /// `EXTENDED` profile with fields beyond `COMFORT`.
+    Extended,
+}
+
+impl OrderXProfile {
+    /// Value of `fx:ConformanceLevel`, such as `BASIC`.
+    pub fn conformance_level(self) -> &'static str {
+        match self {
+            OrderXProfile::Basic => "BASIC",
+            OrderXProfile::Comfort => "COMFORT",
+            OrderXProfile::Extended => "EXTENDED",
+        }
+    }
+}
+
+/// Order-X document type, written as `fx:DocumentType`.
+///
+/// Must match the `TypeCode` of the XML. Serialized to JSON in kebab-case (`"order-change"`).
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OrderXDocumentType {
+    /// `ORDER`, type code 220.
+    Order,
+    /// `ORDER_CHANGE`, type code 230.
+    OrderChange,
+    /// `ORDER_RESPONSE`, type code 231.
+    OrderResponse,
+}
+
+impl OrderXDocumentType {
+    /// Value of `fx:DocumentType`, such as `ORDER_CHANGE`.
+    pub fn name(self) -> &'static str {
+        match self {
+            OrderXDocumentType::Order => "ORDER",
+            OrderXDocumentType::OrderChange => "ORDER_CHANGE",
+            OrderXDocumentType::OrderResponse => "ORDER_RESPONSE",
+        }
+    }
+
+    /// `TypeCode` of the XML (UNTDID 1001), such as `220` for an order.
+    pub fn type_code(self) -> &'static str {
+        match self {
+            OrderXDocumentType::Order => "220",
+            OrderXDocumentType::OrderChange => "230",
+            OrderXDocumentType::OrderResponse => "231",
+        }
+    }
+}
+
+impl CustomEInvoice {
+    /// Creates the format of an Order-X 1.0 order, change or response.
+    ///
+    /// - Attachment `order-x.xml`, `text/xml`, relationship `Alternative`, PDF/A-3b.
+    /// - `fx` properties in [`ORDER_X_XMP_NAMESPACE`], `fx:Version` `1.0`.
+    /// - Values as written by Mustang, the reference implementation of FeRD.
+    pub fn order_x(profile: OrderXProfile, document_type: OrderXDocumentType) -> Self {
+        let property = XmpProperty::text;
+        let file_name = "order-x.xml";
+        Self {
+            description: Some(format!("Order-X {} {}", document_type.name(), profile.conformance_level())),
+            xmp: Some(XmpExtension {
+                schema: "Factur-X PDFA Extension Schema".to_string(),
+                namespace_uri: ORDER_X_XMP_NAMESPACE.to_string(),
+                prefix: "fx".to_string(),
+                properties: vec![
+                    property("DocumentFileName", file_name, "Name of the embedded XML Order (or related) file"),
+                    property("DocumentType", document_type.name(), "ORDER, ORDER_RESPONSE, or ORDER_CHANGE"),
+                    property("Version", "1.0", "The actual version of the Order-X XML schema"),
+                    property(
+                        "ConformanceLevel",
+                        profile.conformance_level(),
+                        "The selected Order-X profile completeness",
+                    ),
+                ],
+            }),
+            ..Self::new(file_name)
         }
     }
 }
@@ -394,5 +494,23 @@ mod tests {
         let json = serde_json::to_string(&custom).unwrap();
         assert!(json.contains("\"conformance\":\"PDF/A-3:2012\""), "{json}");
         assert_eq!(serde_json::from_str::<EInvoiceFormat>(&json).unwrap(), custom);
+    }
+
+    #[test]
+    fn order_x_writes_the_order_values() {
+        let order = CustomEInvoice::order_x(OrderXProfile::Comfort, OrderXDocumentType::OrderResponse);
+        assert_eq!((order.file_name.as_str(), order.relationship), ("order-x.xml", AfRelationship::Alternative));
+        let xmp = order.xmp.as_ref().unwrap();
+        let values: Vec<_> = xmp.properties.iter().map(|p| (p.name.as_str(), p.value.as_str())).collect();
+        assert!(values.contains(&("DocumentType", "ORDER_RESPONSE")));
+        assert!(values.contains(&("ConformanceLevel", "COMFORT")));
+        assert_eq!(OrderXDocumentType::OrderChange.type_code(), "230");
+
+        let mut doc = PdfDocument::new("x");
+        doc.add_einvoice_attachment(b"<a/>".to_vec(), &EInvoiceFormat::Custom(order.clone())).unwrap();
+        doc.add_einvoice_attachment(b"<b/>".to_vec(), &EInvoiceFormat::Custom(order)).unwrap();
+        assert_eq!(doc.attachments.len(), 1);
+        assert_eq!(doc.attachments[0].data, b"<b/>");
+        assert_eq!(doc.metadata.info.conformance, PdfConformance::A3_2012_PDF_1_7);
     }
 }

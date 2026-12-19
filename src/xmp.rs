@@ -5,9 +5,12 @@
 //! [`XmpMetadata::extensions`](crate::XmpMetadata::extensions) as an extension schema plus the
 //! property values.
 //!
-//! - Written only when the conformance writes XMP metadata (PDF/A and most PDF/X variants).
+//! - Written for every conformance. A PDF without PDF/A or PDF/X gets an XMP packet with the
+//!   document info and the extensions.
 //! - The Factur-X / ZUGFeRD properties of an e-invoice are one such extension
 //!   ([`FacturXOptions::xmp_extension`](crate::FacturXOptions::xmp_extension)).
+//! - [`XmpExtension::tdm_rep`] declares the text and data mining reservation of the W3C TDMRep
+//!   protocol.
 //!
 //! # Examples
 //!
@@ -82,7 +85,41 @@ impl XmpProperty {
     }
 }
 
+/// XMP namespace of the TDMRep properties (W3C TDM Reservation Protocol).
+pub const TDMREP_XMP_NAMESPACE: &str = "http://www.w3.org/ns/tdmrep/";
+
 impl XmpExtension {
+    /// Creates the `tdm` properties of the W3C TDM Reservation Protocol (TDMRep).
+    ///
+    /// - `tdm:reservation` is `1` when `reserved` (text and data mining rights are reserved,
+    ///   EU directive 2019/790 article 4), `0` otherwise.
+    /// - `tdm:policy` is the URL of a TDM policy (JSON-LD) with the licensing terms, if any.
+    /// - The extension schema declares both, so PDF/A validators accept them.
+    ///
+    /// See <https://www.w3.org/community/reports/tdmrep/CG-FINAL-tdmrep-20240510/>.
+    pub fn tdm_rep(reserved: bool, policy: Option<&str>) -> Self {
+        let mut properties = vec![XmpProperty {
+            value_type: "Integer".to_string(),
+            ..XmpProperty::text(
+                "reservation",
+                if reserved { "1" } else { "0" },
+                "1 if text and data mining rights are reserved, 0 if not",
+            )
+        }];
+        if let Some(policy) = policy {
+            properties.push(XmpProperty {
+                value_type: "URI".to_string(),
+                ..XmpProperty::text("policy", policy, "URL of the TDM policy with the licensing terms")
+            });
+        }
+        Self {
+            schema: "TDM Reservation Protocol".to_string(),
+            namespace_uri: TDMREP_XMP_NAMESPACE.to_string(),
+            prefix: "tdm".to_string(),
+            properties,
+        }
+    }
+
     /// Returns two `rdf:Description` elements, the extension schema and the values.
     pub(crate) fn rdf_descriptions(&self) -> String {
         use crate::render::escape_xml_text as esc;
@@ -168,5 +205,17 @@ mod tests {
         assert!(xmp.contains("<pdfaProperty:valueType>Integer</pdfaProperty:valueType>"));
         assert!(xmp.contains("<pdfaProperty:valueType>Text</pdfaProperty:valueType>"));
         assert!(xmp.trim_end().ends_with("</rdf:RDF>"));
+    }
+
+    #[test]
+    fn tdm_rep_declares_its_value_types() {
+        let xmp = add_extensions(
+            "<rdf:RDF>\n</rdf:RDF>\n".to_string(),
+            &[XmpExtension::tdm_rep(true, Some("https://example.com/tdm/policy.json"))],
+        );
+        assert!(xmp.contains("<tdm:reservation>1</tdm:reservation>"), "{xmp}");
+        assert!(xmp.contains("<tdm:policy>https://example.com/tdm/policy.json</tdm:policy>"));
+        assert!(xmp.contains("<pdfaProperty:valueType>URI</pdfaProperty:valueType>"));
+        assert_eq!(XmpExtension::tdm_rep(false, None).properties.len(), 1);
     }
 }

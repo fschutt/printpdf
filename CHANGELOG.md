@@ -8,13 +8,15 @@ All notable changes to printpdf are documented in this file. The format follows
 ### Added
 
 - Add file attachments: `PdfDocument::attachments` (`FileAttachment`, `AfRelationship`). Saving writes `/EmbeddedFiles` and `/AF`, and parsing reads the files back.
-- Add XMP extensions: `XmpMetadata::extensions` (`XmpExtension`, `XmpProperty`), written with their PDF/A extension schema.
+- Add XMP extensions: `XmpMetadata::extensions` (`XmpExtension`, `XmpProperty`), written with their PDF/A extension schema. A PDF without PDF/A or PDF/X that has extensions gets an XMP packet with the document info and header version 1.4.
+- Add `XmpExtension::tdm_rep`: the `tdm:reservation` and `tdm:policy` properties of the W3C TDM Reservation Protocol.
 - Add `PdfDocument::add_einvoice_attachment`: attaches the invoice XML of a hybrid e-invoice in the format of `EInvoiceFormat`. `EInvoiceFormat::FacturX` (`FacturXOptions`, `FacturXProfile`) covers ZUGFeRD 2.x / Factur-X 1.0 / XRechnung as PDF/A-3b, and `EInvoiceFormat::Custom` (`CustomEInvoice`) other formats. It needs no feature.
+- Add `CustomEInvoice::order_x` (`OrderXProfile`, `OrderXDocumentType`): Order-X 1.0 orders as PDF/A-3b with `order-x.xml` and the `fx` properties of the Order-X namespace.
 
 ### Changed
 
 - `PdfDocument` has the new field `attachments` and `XmpMetadata` the new field `extensions`. Code that builds either with a struct literal needs `..Default::default()`; `XmpMetadata` now implements `Default`.
-- Add the CI job `einvoice-validation`: veraPDF, Mustang and the KoSIT validator check the example invoices, and the veraPDF tests run in CI.
+- Add the CI job `einvoice-validation`: veraPDF, Mustang and the KoSIT validator check the example invoices and the Order-X order, and the veraPDF tests run in CI.
 
 ## 0.13.4 - 2026-12-17
 
