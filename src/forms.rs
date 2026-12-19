@@ -1479,7 +1479,9 @@ mod tests {
         assert_eq!(da_font_size(b"/Helv 9 Tf 0 g"), Some(9.0));
         // Operands that are not colour components are not copied into the appearance.
         assert_eq!(DaColour::parse(b"/X Do (a) Tj 5 g"), DaColour::Gray(0.0));
-        assert_eq!(DaColour::parse(b") Tj /Evil Do 0.5 g"), DaColour::Gray(0.5));
+        assert_eq!(DaColour::parse(b"/Evil Do 0.5 g"), DaColour::Gray(0.5));
+        // A string that does not parse (an unbalanced parenthesis) counts as none: black.
+        assert_eq!(DaColour::parse(b") Tj /Evil Do 0.5 g"), DaColour::Gray(0.0));
         let field = FormField {
             value: "a) Tj /X Do (".into(),
             ..parse_form_fields(&form_pdf()).unwrap().into_iter().find(|f| f.kind == FormFieldKind::Text).unwrap()
