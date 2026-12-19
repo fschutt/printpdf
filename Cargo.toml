@@ -47,7 +47,7 @@ crate-type = ["rlib"]
 # the first usable one) — J-F-Liu/lopdf#518. Enabling it made printpdf 0.11.0/0.11.1
 # uninstallable for every consumer whose lockfile or MSRV-aware resolution picked
 # time <= 0.3.47 (#279).
-lopdf = { version = "0.47.0", default-features = false }
+lopdf = { version = "0.48.0", default-features = false }
 # Floor 0.3.36: `time` 0.3.25–0.3.35 no longer passes type inference on rustc >= 1.80
 # (E0282 on `Box<_>`), so the old 0.3.25 floor admitted resolutions that cannot compile —
 # the same breakage class as #279, just via our own requirement instead of lopdf's.
@@ -157,7 +157,7 @@ text-diff = "0.4.0"
 # widths, /ToUnicode) rather than trusting printpdf's own parser to round-trip.
 # No `time` feature here either — feature unification would re-enable the broken lopdf
 # code for every `cargo test` build (see the [dependencies] entry and #279).
-lopdf = { version = "0.47.0", default-features = false }
+lopdf = { version = "0.48.0", default-features = false }
 
 [features]
 default = ["html"]
