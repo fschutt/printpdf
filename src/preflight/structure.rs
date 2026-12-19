@@ -405,7 +405,7 @@ fn check_metadata(run: &mut Run<'_>, catalog: &Dictionary, loc: Loc) {
         );
         return;
     };
-    if let Err(e) = xmp::check_well_formed(&data) {
+    if let Err(e) = xmp::check_well_formed(text) {
         run.sink.push(
             bad,
             "xmp-not-well-formed",
