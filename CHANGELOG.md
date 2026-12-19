@@ -15,8 +15,16 @@ All notable changes to printpdf are documented in this file. The format follows
 
 ### Changed
 
+- XMP metadata, the SVG of `PdfPage::to_svg` and `forms::fields_svg` are written through one XML writer that escapes every value and checks every name. The two XMP text templates are gone.
+- An XMP extension whose prefix, property name or value type is not an XML name is left out of the XMP metadata, with a warning.
+- The appearance streams, flattened fields and stamps of `forms::fill_form` are written as lopdf operations instead of formatted text. NaN and infinite numbers are written as 0.
 - `PdfDocument` has the new field `attachments` and `XmpMetadata` the new field `extensions`. Code that builds either with a struct literal needs `..Default::default()`; `XmpMetadata` now implements `Default`.
 - Add the CI job `einvoice-validation`: veraPDF, Mustang and the KoSIT validator check the example invoices and the Order-X order, and the veraPDF tests run in CI.
+
+### Security
+
+- `forms::fill_form` copied the operands of the colour operator in a field's `/DA` string into the new appearance stream without checking them, so a PDF could put any operators there. The `/DA` string is now parsed as a content stream (4 KiB at most), and only a valid `g`, `rg` or `k` colour and the `Tf` size are used.
+- The ToUnicode CMap wrote the font id into a PostScript string and name unescaped. Characters other than ASCII letters, digits, `-`, `_`, `.` and `+` are now written as `_` plus their code point in hexadecimal.
 
 ## 0.13.4 - 2026-12-17
 
