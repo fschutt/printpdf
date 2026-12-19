@@ -109,6 +109,7 @@ pub mod bridge;
 pub mod border;
 mod clean;
 mod links;
+mod tags;
 
 use clean::clean_html_elements;
 
@@ -510,18 +511,22 @@ pub fn xml_to_pdf_pages(
     xml: &str,
     options: &XmlRenderOptions,
 ) -> Result<(Vec<PdfPage>, BTreeMap<FontHash, ParsedFont>, bridge::ResolvedImages, bridge::BridgeResources), Vec<PdfWarnMsg>> {
-    xml_to_pdf_pages_with_images(xml, options, &options.images, &mut Vec::new())
+    xml_to_pdf_pages_with_images(xml, options, &options.images, &mut Vec::new(), None)
 }
 
 /// [`xml_to_pdf_pages`], with the `<img>` bytes looked up in `images` (instead of
 /// `options.images`) for the `src` values the pages draw, and nothing else.
 /// Pictures that are drawn but cannot be found, read or decoded are reported in
 /// `image_warnings`, and so are links to an `#id` that no element has.
+///
+/// With `structure`, the pages are tagged: the elements of the document are added to the tree
+/// (see [`tags`]) and the page ops hold their structure ops.
 pub(crate) fn xml_to_pdf_pages_with_images(
     xml: &str,
     options: &XmlRenderOptions,
     images: &dyn bridge::HtmlImageSource,
     image_warnings: &mut Vec<PdfWarnMsg>,
+    mut structure: Option<&mut crate::StructureTree>,
 ) -> Result<(Vec<PdfPage>, BTreeMap<FontHash, ParsedFont>, bridge::ResolvedImages, bridge::BridgeResources), Vec<PdfWarnMsg>> {
     let mut warnings = Vec::new();
     // Type-safe preprocessing: RawHtml -> PreprocessedHtml
@@ -661,6 +666,10 @@ pub(crate) fn xml_to_pdf_pages_with_images(
     let mut link_targets: BTreeMap<String, (usize, f32, f32)> = BTreeMap::new();
     // The links of the document: the `<a href>` around each text node, the targeted ids.
     let document_links = links::DocumentLinks::new(&styled_dom);
+    // The structure elements of the DOM nodes, when the pages are tagged.
+    let document_tags = structure
+        .as_deref_mut()
+        .map(|tree| tags::DocumentTags::new(&styled_dom, tree, image_warnings));
 
     // Full page size for PDF coordinate transformation
     let full_page_size = LogicalSize::new(page_width_pt, page_height_pt);
@@ -711,7 +720,7 @@ pub(crate) fn xml_to_pdf_pages_with_images(
         // We pass the FULL page size for Y-coordinate transformation (PDF origin is bottom-left)
         // The content was laid out in content_size, but coordinates need to be transformed
         // relative to the full page height
-        let mut pdf_ops = match bridge::display_list_to_printpdf_ops_with_margins(
+        let mut pdf_ops = match bridge::display_list_ops(
             display_list,
             full_page_size,
             margin_left_pt,
@@ -719,6 +728,7 @@ pub(crate) fn xml_to_pdf_pages_with_images(
             &page_fonts,
             &resolved_images,
             &mut bridge_res,
+            document_tags.as_ref(),
         ) {
             Ok(ops) => ops,
             Err(e) => {
@@ -776,6 +786,7 @@ pub(crate) fn xml_to_pdf_pages_with_images(
             page_height_pt,
             margin_left_pt,
             margin_top_pt,
+            document_tags.as_ref(),
         );
         pdf_ops.extend(link_ops);
         for (id, left, top) in targets {
@@ -828,6 +839,11 @@ pub(crate) fn xml_to_pdf_pages_with_images(
 
     // Every page is known now, so a link to `#id` can jump to a later page as well.
     resolve_internal_links(&mut pages, &link_targets, page_height_pt, image_warnings);
+
+    // Elements of nodes that no page draws (`display: none`, empty elements) are left out.
+    if let Some(tree) = structure {
+        tags::prune(tree, &mut pages);
+    }
 
     // Always return Ok with pages, fonts, and decoded image resources.
     // The layout cache hands back azul faces; adopt them as printpdf `ParsedFont`s. They
@@ -1253,6 +1269,7 @@ pub(crate) fn xml_to_pdf_pages_debug_with_images(
             page_height_pt,
             margin_left_pt,
             margin_top_pt,
+            None,
         );
         pdf_ops.extend(link_ops);
         for (id, left, top) in targets {

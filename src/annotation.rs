@@ -76,6 +76,10 @@ pub struct LinkAnnotation {
     /// [`HighlightingMode::Invert`].
     #[serde(default)]
     pub highlighting: HighlightingMode,
+    /// A description of the link for readers that do not see the page, such as the link text:
+    /// `/Contents`. PDF/UA needs one on every link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contents: Option<String>,
 }
 
 impl LinkAnnotation {
@@ -94,7 +98,14 @@ impl LinkAnnotation {
             color: color.unwrap_or_default(),
             actions,
             highlighting: highlighting.unwrap_or_default(),
+            contents: None,
         }
+    }
+
+    /// Sets the description of the link (`/Contents`).
+    pub fn with_contents(mut self, contents: impl Into<String>) -> Self {
+        self.contents = Some(contents.into());
+        self
     }
 }
 

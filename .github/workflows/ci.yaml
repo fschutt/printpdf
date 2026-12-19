@@ -441,7 +441,7 @@ jobs:
       - name: The veraPDF tests (PDF/A-1b, 2b, 3b, TDMRep, PDF/UA-1 and the e-invoice tests)
         env:
           PRINTPDF_VERAPDF: "1"
-        run: cargo test --release --features include_base_fonts --test einvoice --test pdfa_output --test tagged_pdf
+        run: cargo test --release --features include_base_fonts --test einvoice --test pdfa_output --test tagged_pdf --test tagged_html
       - name: Upload the PDFs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

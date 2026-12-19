@@ -2468,6 +2468,9 @@ fn link_annotation_to_dict(la: &LinkAnnotation, page_ids: &[lopdf::ObjectId]) ->
         ),
     );
     dict.set("H", Name(la.highlighting.get_id().into()));
+    if let Some(contents) = &la.contents {
+        dict.set("Contents", crate::text_string::object(contents));
+    }
     dict
 }
 
