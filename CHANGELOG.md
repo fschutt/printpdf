@@ -23,7 +23,7 @@ All notable changes to printpdf are documented in this file. The format follows
 
 ### Fixed
 
-- The PDF readers (`PdfDocument::parse`, `forms`, the SVG import, the PDF/A checks) read numbers, references, rectangles and dictionaries through one set of functions. A NaN, an infinite number or a real beyond the range of `f32` now counts as no number everywhere; before, some readers passed it on. A rectangle needs exactly four numbers.
+- The PDF readers (`PdfDocument::parse`, `forms`, the SVG import, the PDF/A checks) read numbers, references, rectangles and dictionaries through one set of functions. A real beyond the range of `f32` is clamped to it and NaN counts as no number everywhere; before, most readers passed on infinities and NaN. A rectangle needs exactly four numbers.
 
 ### Security
 

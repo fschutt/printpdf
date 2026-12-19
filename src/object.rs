@@ -4,21 +4,23 @@
 //! import, the standards checks) take values from a PDF through these functions, so they all
 //! treat a malformed value the same way:
 //!
-//! - A number is an integer or a real that is finite as an `f32`. NaN, the infinities and reals
-//!   beyond the range of `f32` are no number.
+//! - A number is an integer or a real. A real beyond the range of `f32` (and an infinity) is
+//!   clamped to `f32::MIN` or `f32::MAX`, so arrays keep their length and a huge value keeps
+//!   its sign. NaN is no number.
 //! - References are followed through chains, with lopdf's cycle check. A dangling reference
 //!   stays the reference.
 
 use lopdf::{Dictionary, Document, Object};
 
-/// `object` as an `f32` if it is an integer or a real that is finite as an `f32`.
+/// `object` as an `f32` if it is an integer or a real other than NaN. Reals beyond the range of
+/// `f32` are clamped to it.
 pub(crate) fn number(object: &Object) -> Option<f32> {
-    let value = match object {
-        Object::Integer(i) => *i as f32,
-        Object::Real(r) => *r as f32,
-        _ => return None,
-    };
-    value.is_finite().then_some(value)
+    match object {
+        Object::Integer(i) => Some(*i as f32),
+        Object::Real(r) if r.is_nan() => None,
+        Object::Real(r) => Some(r.clamp(f64::from(f32::MIN), f64::from(f32::MAX)) as f32),
+        _ => None,
+    }
 }
 
 /// The entries of `array` that are numbers (see [`number`]), in order. Other entries are skipped.
@@ -64,17 +66,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn numbers_are_finite() {
+    fn numbers_are_finite_and_keep_their_place() {
         assert_eq!(number(&Object::Integer(3)), Some(3.0));
         assert_eq!(number(&Object::Real(0.5)), Some(0.5));
         assert_eq!(number(&Object::Real(f64::NAN)), None);
-        assert_eq!(number(&Object::Real(f64::INFINITY)), None);
-        assert_eq!(number(&Object::Real(1e300)), None);
+        assert_eq!(number(&Object::Real(f64::INFINITY)), Some(f32::MAX));
+        assert_eq!(number(&Object::Real(-1e300)), Some(f32::MIN));
         assert_eq!(number(&Object::Name(b"1".to_vec())), None);
         assert_eq!(
             numbers(&[Object::Integer(1), Object::Null, Object::Real(2.0)]),
             vec![1.0, 2.0]
         );
+        // A CMYK colour with a huge component stays four numbers.
+        let cmyk = [0.0, 0.0, 0.0, 1e300].map(Object::Real);
+        assert_eq!(numbers(&cmyk), vec![0.0, 0.0, 0.0, f32::MAX]);
     }
 
     #[test]
