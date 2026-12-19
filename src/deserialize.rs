@@ -474,6 +474,8 @@ fn parse_pdf_from_bytes_end(
         },
         pages,
         attachments: crate::attachment::read(&doc, warnings),
+        // The structure tree is not read: the content keeps its marked content.
+        structure: crate::StructureTree::default(),
     };
 
     Ok(pdf_doc)

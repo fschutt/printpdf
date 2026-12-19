@@ -94,6 +94,9 @@ impl XmpProperty {
 /// XMP namespace of the TDMRep properties (W3C TDM Reservation Protocol).
 pub const TDMREP_XMP_NAMESPACE: &str = "http://www.w3.org/ns/tdmrep/";
 
+/// Namespace of the PDF/UA identification (`pdfuaid`), ISO 14289-1.
+pub const PDFUA_XMP_NAMESPACE: &str = "http://www.aiim.org/pdfua/ns/id/";
+
 impl XmpExtension {
     /// Creates the `tdm` properties of the W3C TDM Reservation Protocol (TDMRep).
     ///
@@ -123,6 +126,24 @@ impl XmpExtension {
             namespace_uri: TDMREP_XMP_NAMESPACE.to_string(),
             prefix: "tdm".to_string(),
             properties,
+        }
+    }
+
+    /// The PDF/UA identification: `pdfuaid:part` with the part of ISO 14289. Saving adds it
+    /// when [`StructureTree::pdf_ua`](crate::StructureTree::pdf_ua) is set.
+    pub fn pdf_ua(part: u32) -> Self {
+        Self {
+            schema: "PDF/UA Universal Accessibility Schema".to_string(),
+            namespace_uri: PDFUA_XMP_NAMESPACE.to_string(),
+            prefix: "pdfuaid".to_string(),
+            properties: vec![XmpProperty {
+                value_type: "Integer".to_string(),
+                ..XmpProperty::text(
+                    "part",
+                    &part.to_string(),
+                    "Indicates, which part of ISO 14289 standard is followed",
+                )
+            }],
         }
     }
 }

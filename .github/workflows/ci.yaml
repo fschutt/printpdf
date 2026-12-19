@@ -438,10 +438,10 @@ jobs:
         run: scripts/validate-einvoice.sh check "$EINVOICE_TOOLS" "$EINVOICE_OUT/xrechnung.pdf" xrechnung tests/assets/einvoice/xrechnung-cii.xml
       - name: Validate the Order-X order (veraPDF, Mustang)
         run: scripts/validate-einvoice.sh check "$EINVOICE_TOOLS" "$EINVOICE_OUT/order-x.pdf" order-x tests/assets/einvoice/order-x-basic.xml
-      - name: The veraPDF tests (PDF/A-1b, 2b, 3b, TDMRep and the e-invoice tests)
+      - name: The veraPDF tests (PDF/A-1b, 2b, 3b, TDMRep, PDF/UA-1 and the e-invoice tests)
         env:
           PRINTPDF_VERAPDF: "1"
-        run: cargo test --release --features include_base_fonts --test einvoice --test pdfa_output
+        run: cargo test --release --features include_base_fonts --test einvoice --test pdfa_output --test tagged_pdf
       - name: Upload the PDFs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
