@@ -489,6 +489,9 @@ pub fn to_lopdf_doc(
         ]),
     );
 
+    // Written before `standards::apply`, which warns about attachments in PDF/A-1 and PDF/A-2.
+    crate::attachment::write(pdf, &mut doc, &mut catalog, warnings);
+
     // The output intent, the XMP metadata and the warnings of the conformance level; they
     // depend on what the objects written so far use.
     standards::apply(pdf, &mut doc, &mut catalog, warnings);

@@ -257,6 +257,10 @@ name = "html"
 required-features = ["html"]
 
 [[example]]
+name = "einvoice"
+required-features = ["html"]
+
+[[example]]
 name = "repro_invoice_layout"
 required-features = ["html"]
 

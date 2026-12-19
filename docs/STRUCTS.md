@@ -19,6 +19,8 @@ interface PdfDocument {
     bookmarks: { [uuid: string]: PageAnnotation };
     // Page contents
     pages: PdfPage[];
+    // Embedded files (optional, default empty).
+    attachments?: FileAttachment[];
 }
 ```
 
@@ -110,6 +112,31 @@ interface IccProfile {
 interface XmpMetadata {
     // Web-viewable or "default" or to be left empty. Usually "default".
     renditionClass?: string | null;
+    // Properties in namespaces of their own, written with their PDF/A extension schema
+    // (optional, default empty). Only written when the conformance writes XMP (PDF/A, PDF/X).
+    extensions?: XmpExtension[];
+}
+
+interface XmpExtension {
+    schema: string;        // "Factur-X PDFA Extension Schema"
+    namespaceUri: string;  // "urn:factur-x:pdfa:CrossIndustryDocument:invoice:1p0#"
+    prefix: string;        // "fx"
+    // valueType defaults to "Text"; other simple XMP types are "Integer", "Boolean", "Date",
+    // "Real", "URI", "URL", "MIMEType", "Locale" and "AgentName".
+    properties: { name: string; value: string; description: string; valueType?: string }[];
+}
+```
+
+```typescript
+// A file embedded in the PDF.
+interface FileAttachment {
+    name: string;                 // /F and /UF, such as "factur-x.xml"
+    data: string;                 // base64 (a number array is accepted on input)
+    mimeType?: string;            // default "application/octet-stream"
+    description?: string | null;  // /Desc
+    // "source" | "data" | "alternative" | "supplement" | "unspecified" (default)
+    relationship?: string;
+    modificationDate?: string | null; // default: the modification date of the document
 }
 ```
 
