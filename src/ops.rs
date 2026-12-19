@@ -773,6 +773,20 @@ pub enum Op {
     EndMarkedContentWithProperties,
     /// `EMC`: ends optional content.
     EndOptionalContent,
+    /// Begins the content of an element of the structure tree
+    /// ([`PdfDocument::structure`](crate::PdfDocument::structure)). Saving writes the content as
+    /// marked content with an MCID (`/P <</MCID 0>> BDC`); see [`crate::structure`].
+    BeginStructElement {
+        /// The element.
+        id: crate::structure::StructId,
+    },
+    /// Ends the content of the element begun last.
+    EndStructElement,
+    /// `/Artifact BMC`: begins content that is not part of the text of a tagged document, such
+    /// as page numbers, running heads and decoration.
+    BeginArtifact,
+    /// `EMC`: ends an artifact.
+    EndArtifact,
     /// `BX`: begins a compatibility section, in which unknown operators are ignored.
     BeginCompatibilitySection,
     /// `EX`: ends a compatibility section.

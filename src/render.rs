@@ -1077,6 +1077,12 @@ impl<'a> SvgRenderer<'a> {
                 // Gradients (`sh`) are not rendered.
                 Op::PaintShading { .. } => {}
 
+                // The structure of a tagged document draws nothing.
+                Op::BeginStructElement { .. }
+                | Op::EndStructElement
+                | Op::BeginArtifact
+                | Op::EndArtifact => {}
+
                 Op::Unknown { key, value: _ } => {
                     self.body.comment(&format!("Unknown PDF operator: {key}"));
                 }

@@ -12,13 +12,15 @@ All notable changes to printpdf are documented in this file. The format follows
 - Add `XmpExtension::tdm_rep`: the `tdm:reservation` and `tdm:policy` properties of the W3C TDM Reservation Protocol.
 - Add `PdfDocument::add_einvoice_attachment`: attaches the invoice XML of a hybrid e-invoice in the format of `EInvoiceFormat`. `EInvoiceFormat::FacturX` (`FacturXOptions`, `FacturXProfile`) covers ZUGFeRD 2.x / Factur-X 1.0 / XRechnung as PDF/A-3b, and `EInvoiceFormat::Custom` (`CustomEInvoice`) other formats. It needs no feature.
 - Add `CustomEInvoice::order_x` (`OrderXProfile`, `OrderXDocumentType`): Order-X 1.0 orders as PDF/A-3b with `order-x.xml` and the `fx` properties of the Order-X namespace.
+- Add tagged PDF: `PdfDocument::structure` (`StructureTree`, `StructElement`, `StructRole`, `StructId`, `TableScope`) and the ops `BeginStructElement`, `EndStructElement`, `BeginArtifact` and `EndArtifact`. Saving numbers the marked content and writes the structure tree, the parent tree, `/MarkInfo`, `/Lang`, `/StructParents` and `/Tabs`; a link annotation inside an element becomes its kid. `StructureTree::pdf_ua` writes `pdfuaid:part` 1 (`XmpExtension::pdf_ua`) and `/DisplayDocTitle`. The structure tree is not read back by `parse`.
 
 ### Changed
 
 - XMP metadata, the SVG of `PdfPage::to_svg` and `forms::fields_svg` are written through one XML writer that escapes every value and checks every name. The two XMP text templates are gone.
 - An XMP extension whose prefix, property name or value type is not an XML name is left out of the XMP metadata, with a warning.
 - The appearance streams, flattened fields and stamps of `forms::fill_form` are written as lopdf operations instead of formatted text. NaN and infinite numbers are written as 0.
-- `PdfDocument` has the new field `attachments` and `XmpMetadata` the new field `extensions`. Code that builds either with a struct literal needs `..Default::default()`; `XmpMetadata` now implements `Default`.
+- `Op` has the new variants `BeginStructElement`, `EndStructElement`, `BeginArtifact` and `EndArtifact`; a `match` over `Op` needs arms for them.
+- `PdfDocument` has the new fields `attachments` and `structure`, and `XmpMetadata` the new field `extensions`. Code that builds either with a struct literal needs `..Default::default()`; `XmpMetadata` now implements `Default`.
 - The preflight reads the XMP packet with an XML reader instead of a string search. `pdfaid:part` and `pdfaid:conformance` are found by their namespace URI, as elements or attributes, with any prefix; a name in a comment or in another namespace no longer counts. The well-formedness check also rejects a repeated attribute, a missing space between attributes and a character reference to a character XML does not allow.
 - `RawHtml::preprocess` finds the elements it removes by reading tags: names are compared without regard to case and as whole names, a `>` in a quoted attribute does not end a tag, comments and CDATA are left alone, and `source`, `track`, `embed` and `param` are removed as single tags.
 - Add the CI job `einvoice-validation`: veraPDF, Mustang and the KoSIT validator check the example invoices and the Order-X order, and the veraPDF tests run in CI.

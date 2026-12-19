@@ -324,11 +324,19 @@ pub fn to_lopdf_doc(
         .map(|_| doc.new_object_id())
         .collect::<Vec<_>>();
 
+    // A tagged document: the structure ops of each page become marked content.
+    let mut tagging = crate::structure::Tagging::new(&pdf.structure, &mut doc, warnings);
+
     let page_ids = pdf
         .pages
         .iter()
         .zip(page_ids_reserved.iter())
-        .map(|(page, page_id)| {
+        .enumerate()
+        .map(|(page_index, (page, page_id))| {
+            let marked = tagging
+                .as_ref()
+                .map(|_| crate::structure::mark_page(&pdf.structure, page_index, &page.ops, warnings));
+            let page_ops: &[Op] = marked.as_ref().map_or(&page.ops, |m| &m.ops);
             let mut page_resources = LoDictionary::new();
 
             // Reuse the OCG objects from the global layer map.
@@ -359,7 +367,23 @@ pub fn to_lopdf_doc(
             }
 
             let mut links = Vec::new();
-            for op in &page.ops {
+            // In a tagged document the links are objects of their own, so that the structure
+            // tree can refer to them.
+            let mut link_ids = Vec::new();
+            let link_elements: BTreeMap<usize, crate::structure::StructId> = marked
+                .as_ref()
+                .map(|m| {
+                    m.events
+                        .iter()
+                        .filter_map(|e| match e {
+                            crate::structure::PageEvent::Link(id, index) => Some((*index, *id)),
+                            _ => None,
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut link_index = 0usize;
+            for op in page_ops {
                 if let Op::LinkAnnotation { link } = op {
                     let mut annot = link_annotation_to_dict(link, &page_ids_reserved);
                     if pdf.metadata.info.conformance.is_pdfa() {
@@ -367,7 +391,18 @@ pub fn to_lopdf_doc(
                         // Invisible or NoView flag.
                         annot.set("F", Integer(4));
                     }
-                    links.push(Dictionary(annot))
+                    match tagging.as_mut() {
+                        Some(tagging) => {
+                            if let Some(element) = link_elements.get(&link_index) {
+                                annot.set("StructParent", Integer(tagging.annotation_key(*element)));
+                            }
+                            let id = doc.add_object(Dictionary(annot));
+                            link_ids.push(id);
+                            links.push(Reference(id));
+                        }
+                        None => links.push(Dictionary(annot)),
+                    }
+                    link_index = link_index.saturating_add(1);
                 }
             }
 
@@ -385,10 +420,10 @@ pub fn to_lopdf_doc(
             // one text object per line instead of per glyph run (see text_merge.rs)
             let merged_ops;
             let ops = if opts.optimize {
-                merged_ops = crate::text_merge::merge_text_runs(&page.ops);
+                merged_ops = crate::text_merge::merge_text_runs(page_ops);
                 &merged_ops
             } else {
-                &page.ops
+                page_ops
             };
             let layer_stream = translate_operations(
                 ops,
@@ -400,7 +435,7 @@ pub fn to_lopdf_doc(
             let merged_layer_stream =
                 LoStream::new(LoDictionary::new(), layer_stream);
 
-            let page_obj = LoDictionary::from_iter(vec![
+            let mut page_obj = LoDictionary::from_iter(vec![
                 ("Type", "Page".into()),
                 ("MediaBox", page.get_media_box()),
                 ("TrimBox", page.get_trim_box()),
@@ -410,6 +445,14 @@ pub fn to_lopdf_doc(
                 ("Contents", Reference(doc.add_object(merged_layer_stream))),
                 ("Annots", Array(links)),
             ]);
+            if let (Some(tagging), Some(marked)) = (tagging.as_mut(), marked.as_ref()) {
+                if let Some(key) = tagging.page_key(marked) {
+                    page_obj.set("StructParents", Integer(key));
+                }
+                // Tab order follows the structure (PDF/UA).
+                page_obj.set("Tabs", Name("S".into()));
+                tagging.add_page(*page_id, marked, &link_ids);
+            }
 
             doc.set_object(*page_id, page_obj);
 
@@ -488,6 +531,10 @@ pub fn to_lopdf_doc(
             ),
         ]),
     );
+
+    if let Some(tagging) = tagging {
+        tagging.write(&mut doc, &mut catalog);
+    }
 
     // Written before `standards::apply`, which warns about attachments in PDF/A-1 and PDF/A-2.
     crate::attachment::write(pdf, &mut doc, &mut catalog, warnings);
@@ -1192,6 +1239,15 @@ pub(crate) fn translate_operations(
             }
             Op::MoveTextCursorAndSetLeading { tx, ty } => {
                 content.push(LoOp::new("TD", vec![Object::from(*tx), Object::from(*ty)]));
+            }
+            // A tagged document has these replaced by marked content before (see
+            // `structure::mark_page`); without a structure tree the elements are left out.
+            Op::BeginStructElement { .. } | Op::EndStructElement => {}
+            Op::BeginArtifact => {
+                content.push(LoOp::new("BMC", vec![Name("Artifact".into())]));
+            }
+            Op::EndArtifact => {
+                content.push(LoOp::new("EMC", vec![]));
             }
             Op::Unknown { key, value } => {
                 // `Op::Unknown` is written only when `secure` is off.

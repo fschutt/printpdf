@@ -1635,6 +1635,10 @@ pub fn apply_margin_offset(ops: &mut [Op], offset_x: crate::Mm, offset_y: crate:
             | Op::EndCompatibilitySection
             | Op::MoveToNextLineShowText { .. }
             | Op::SetSpacingMoveAndShowText { .. }
+            | Op::BeginStructElement { .. }
+            | Op::EndStructElement
+            | Op::BeginArtifact
+            | Op::EndArtifact
             | Op::Unknown { .. } => {}
         }
     }

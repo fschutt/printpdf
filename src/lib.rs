@@ -258,6 +258,8 @@ pub use annotation::*;
 pub mod attachment;
 pub use attachment::*;
 pub mod xmp;
+pub mod structure;
+pub use structure::{StructElement, StructId, StructRole, StructureTree, TableScope};
 // XML output with escaped values and checked names.
 pub(crate) mod xml;
 // Reading numbers, references and dictionaries of lopdf objects.
@@ -627,6 +629,10 @@ pub struct PdfDocument {
     /// Embedded files (see [`attachment`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<FileAttachment>,
+    /// The logical structure (tagged PDF, see [`structure`]). Empty: the document is not
+    /// tagged.
+    #[serde(default, skip_serializing_if = "StructureTree::is_empty")]
+    pub structure: StructureTree,
 }
 
 impl PdfDocument {
@@ -644,6 +650,7 @@ impl PdfDocument {
             bookmarks: PageAnnotMap::default(),
             pages: Vec::new(),
             attachments: Vec::new(),
+            structure: StructureTree::default(),
         }
     }
 

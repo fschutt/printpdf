@@ -243,6 +243,15 @@ pub(super) fn apply(
     if has_extensions && !conformance.must_have_xmp_metadata() && doc.version == "1.3" {
         doc.version = "1.4".to_string();
     }
+    // PDF/UA-1 is based on PDF 1.7. A standard that fixes the version (PDF/A, PDF/X) keeps it.
+    let pdf_ua = (pdf.structure.pdf_ua || *conformance == PdfConformance::UA_2014_PDF_1_6)
+        && !pdf.structure.is_empty();
+    if pdf_ua
+        && matches!(conformance, PdfConformance::Custom(_))
+        && doc.version.as_str() < "1.7"
+    {
+        doc.version = "1.7".to_string();
+    }
 
     let cmyk = pdf.metadata.info.output_intent.as_ref();
     let mut pdfa_profile = None;
@@ -288,10 +297,19 @@ pub(super) fn apply(
         }
     }
 
-    if conformance.must_have_xmp_metadata() || has_extensions {
+    if conformance.must_have_xmp_metadata() || has_extensions || pdf_ua {
+        let mut metadata = std::borrow::Cow::Borrowed(&pdf.metadata);
+        if pdf_ua {
+            metadata
+                .to_mut()
+                .xmp
+                .get_or_insert_with(Default::default)
+                .extensions
+                .push(crate::XmpExtension::pdf_ua(1));
+        }
         let xmp = Stream(LoStream::new(
             LoDictionary::from_iter(vec![("Type", "Metadata".into()), ("Subtype", "XML".into())]),
-            crate::xmp::packet(&pdf.metadata, warnings).into_bytes(),
+            crate::xmp::packet(&metadata, warnings).into_bytes(),
         )
         // PDF/A: the metadata stream has no filter.
         .with_compression(false));

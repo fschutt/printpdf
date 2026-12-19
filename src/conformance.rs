@@ -57,9 +57,11 @@
 //! * a built-in font without a replacement (see above), and characters that a font has no glyph
 //!   for.
 //!
-//! Printpdf does not write tagged document structure (`/StructTreeRoot`, `/MarkInfo`), which
-//! level a of PDF/A (1a, 2a) and PDF/UA need. For the `a` variants it writes
-//! `pdfaid:conformance` as `B`, so the file claims level b, and warns on every save. For
+//! Printpdf writes tagged document structure (`/StructTreeRoot`, `/MarkInfo`), which level a of
+//! PDF/A (1a, 2a) and PDF/UA need, when [`PdfDocument::structure`](crate::PdfDocument::structure)
+//! has elements (see [`structure`](crate::structure)). It does not check that all content is
+//! tagged, so for the `a` variants it writes `pdfaid:conformance` as `B`, the file claims
+//! level b, and it warns on every save. For
 //! [`A2U_2011_PDF_1_7`](PdfConformance::A2U_2011_PDF_1_7) it writes `B` as well, because printpdf
 //! does not check that all text maps to Unicode.
 //!
