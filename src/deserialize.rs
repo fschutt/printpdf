@@ -4358,7 +4358,7 @@ pub fn parse_document_info(dict: &LopdfDictionary) -> PdfDocumentInfo {
         .get(b"Title")
         .ok()
         .and_then(|obj| match &obj {
-            Object::String(s, _) => Some(decode_text_from_utf16be(s)),
+            Object::String(s, _) => Some(crate::text_string::decode(s)),
             _ => None,
         })
         .unwrap_or_default();
@@ -4367,7 +4367,7 @@ pub fn parse_document_info(dict: &LopdfDictionary) -> PdfDocumentInfo {
         .get(b"Author")
         .ok()
         .and_then(|obj| match &obj {
-            Object::String(s, _) => Some(decode_text_from_utf16be(s)),
+            Object::String(s, _) => Some(crate::text_string::decode(s)),
             _ => None,
         })
         .unwrap_or_default();
@@ -4376,7 +4376,7 @@ pub fn parse_document_info(dict: &LopdfDictionary) -> PdfDocumentInfo {
         .get(b"Creator")
         .ok()
         .and_then(|obj| match &obj {
-            Object::String(s, _) => Some(decode_text_from_utf16be(s)),
+            Object::String(s, _) => Some(crate::text_string::decode(s)),
             _ => None,
         })
         .unwrap_or_default();
@@ -4385,7 +4385,7 @@ pub fn parse_document_info(dict: &LopdfDictionary) -> PdfDocumentInfo {
         .get(b"Producer")
         .ok()
         .and_then(|obj| match &obj {
-            Object::String(s, _) => Some(decode_text_from_utf16be(s)),
+            Object::String(s, _) => Some(crate::text_string::decode(s)),
             _ => None,
         })
         .unwrap_or_default();
@@ -4394,7 +4394,7 @@ pub fn parse_document_info(dict: &LopdfDictionary) -> PdfDocumentInfo {
         .get(b"Subject")
         .ok()
         .and_then(|obj| match &obj {
-            Object::String(s, _) => Some(decode_text_from_utf16be(s)),
+            Object::String(s, _) => Some(crate::text_string::decode(s)),
             _ => None,
         })
         .unwrap_or_default();
@@ -4403,7 +4403,7 @@ pub fn parse_document_info(dict: &LopdfDictionary) -> PdfDocumentInfo {
         .get(b"Identifier")
         .ok()
         .and_then(|obj| match &obj {
-            Object::String(s, _) => Some(decode_text_from_utf16be(s)),
+            Object::String(s, _) => Some(crate::text_string::decode(s)),
             _ => None,
         })
         .unwrap_or_default();
@@ -4412,7 +4412,7 @@ pub fn parse_document_info(dict: &LopdfDictionary) -> PdfDocumentInfo {
         .get(b"Keywords")
         .ok()
         .and_then(|obj| match &obj {
-            Object::String(s, _) => Some(decode_text_from_utf16be(s)),
+            Object::String(s, _) => Some(crate::text_string::decode(s)),
             _ => None,
         })
         .map(|joined| {
@@ -4588,33 +4588,13 @@ mod links_and_bookmarks {
             };
 
             bookmarks.push(PageAnnotation {
-                name: decode_possible_utf16be(&title),
+                name: crate::text_string::decode(&title),
                 page: page_num,
             });
 
             current_ref = next_bookmark(bm_dict);
         }
         Some(bookmarks)
-    }
-
-    /// Decodes a byte array that might be UTF-16BE encoded.
-    /// Returns a String regardless of the input encoding.
-    fn decode_possible_utf16be(bytes: &[u8]) -> String {
-        // Early return if not UTF-16BE BOM
-        let Some(body) = bytes.strip_prefix(&[0xFE, 0xFF]) else {
-            return String::from_utf8_lossy(bytes).to_string();
-        };
-
-        // Decode as UTF-16BE after the BOM
-        let (pairs, rest) = body.as_chunks::<2>();
-        let mut chars: Vec<u16> = pairs.iter().map(|p| u16::from_be_bytes(*p)).collect();
-
-        // Handle odd length (shouldn't happen in well-formed UTF-16)
-        if let [high] = rest {
-            chars.push(u16::from(*high) << 8);
-        }
-
-        String::from_utf16_lossy(&chars)
     }
 
     fn next_bookmark(dict: &Dictionary) -> Option<ObjectId> {
@@ -6041,21 +6021,3 @@ mod parsefont {
     }
 }
 
-/// Decodes a PDF text string: UTF-16BE when it starts with the byte order mark `FE FF`,
-/// otherwise UTF-8 (lossy).
-pub(crate) fn decode_text_from_utf16be(bytes: &[u8]) -> String {
-    let Some(body) = bytes.strip_prefix(&[0xFE, 0xFF]) else {
-        // not UTF-16BE encoded, use UTF-8
-        return String::from_utf8_lossy(bytes).into_owned();
-    };
-
-    let (chunks, remainder) = body.as_chunks::<2>();
-    let string = char::decode_utf16(chunks.iter().copied().map(u16::from_be_bytes))
-        .map(|r| r.unwrap_or(char::REPLACEMENT_CHARACTER))
-        .collect();
-    if remainder.is_empty() {
-        string
-    } else {
-        string + "\u{FFFD}"
-    }
-}

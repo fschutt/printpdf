@@ -486,34 +486,11 @@ fn page_holding(doc: &Document, widget: ObjectId, pages: &BTreeMap<ObjectId, usi
 }
 
 /// Decodes a PDF text string (ISO 32000-1, 7.9.2.2): UTF-16BE or UTF-8 when it starts with a
-/// byte order mark, else PDFDocEncoding, which is read as Latin-1.
+/// byte order mark, else PDFDocEncoding. Bytes without a byte order mark that are valid UTF-8
+/// with non-ASCII characters are read as UTF-8. Parts that cannot be read become U+FFFD.
 #[must_use]
 pub fn decode_text_string(bytes: &[u8]) -> String {
-    if let Some(utf16) = bytes.strip_prefix(&[0xFE, 0xFF]) {
-        let units: Vec<u16> = utf16
-            .chunks_exact(2)
-            .filter_map(|c| <[u8; 2]>::try_from(c).ok())
-            .map(u16::from_be_bytes)
-            .collect();
-        return String::from_utf16_lossy(&units);
-    }
-    if let Some(utf8) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
-        return String::from_utf8_lossy(utf8).into_owned();
-    }
-    bytes.iter().map(|b| char::from(*b)).collect()
-}
-
-/// `text` as a PDF text string: the bytes as they are when ASCII, else
-/// UTF-16BE with a BOM.
-fn encode_text_string(text: &str) -> Vec<u8> {
-    if text.is_ascii() {
-        return text.as_bytes().to_vec();
-    }
-    let mut out = vec![0xFE, 0xFF];
-    for unit in text.encode_utf16() {
-        out.extend_from_slice(&unit.to_be_bytes());
-    }
-    out
+    crate::text_string::decode(bytes)
 }
 
 // How deeply the arrays of a value may nest, and how many objects one value may visit. A real
@@ -668,37 +645,7 @@ fn helvetica_width(text: &str, size: f32) -> f32 {
 
 /// `c` in Windows-1252 (WinAnsiEncoding), `?` when it has no code there.
 fn win_ansi(c: char) -> u8 {
-    match c as u32 {
-        0x20..=0x7E | 0xA0..=0xFF => c as u32 as u8,
-        0x20AC => 0x80,
-        0x201A => 0x82,
-        0x0192 => 0x83,
-        0x201E => 0x84,
-        0x2026 => 0x85,
-        0x2020 => 0x86,
-        0x2021 => 0x87,
-        0x02C6 => 0x88,
-        0x2030 => 0x89,
-        0x0160 => 0x8A,
-        0x2039 => 0x8B,
-        0x0152 => 0x8C,
-        0x017D => 0x8E,
-        0x2018 => 0x91,
-        0x2019 => 0x92,
-        0x201C => 0x93,
-        0x201D => 0x94,
-        0x2022 => 0x95,
-        0x2013 => 0x96,
-        0x2014 => 0x97,
-        0x02DC => 0x98,
-        0x2122 => 0x99,
-        0x0161 => 0x9A,
-        0x203A => 0x9B,
-        0x0153 => 0x9C,
-        0x017E => 0x9E,
-        0x0178 => 0x9F,
-        _ => b'?',
-    }
+    crate::text::win_ansi_byte(c).unwrap_or(b'?')
 }
 
 /// `text` as a string operand in WinAnsiEncoding.
@@ -1046,7 +993,7 @@ fn set_value(doc: &mut Document, found: &FoundField, field: &mut FormField, valu
             Object::Name(field.value.clone().into_bytes())
         }
         FormFieldKind::PushButton | FormFieldKind::Signature => return,
-        _ => Object::String(encode_text_string(value), StringFormat::Literal),
+        _ => Object::String(crate::text_string::encode(value), StringFormat::Literal),
     };
     if let Ok(dict) = doc.get_object_mut(found.id).and_then(Object::as_dict_mut) {
         dict.set("V", v);

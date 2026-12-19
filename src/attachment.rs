@@ -45,7 +45,7 @@ use lopdf::{
 };
 use serde_derive::{Deserialize, Serialize};
 
-use crate::{DateTime, PdfDocument, PdfWarnMsg};
+use crate::{text_string::object as text_string, DateTime, PdfDocument, PdfWarnMsg};
 
 /// File embedded in the PDF.
 ///
@@ -136,17 +136,6 @@ impl AfRelationship {
     }
 }
 
-/// Encodes a PDF text string, as a literal for ASCII and as UTF-16BE with BOM otherwise.
-fn text_string(text: &str) -> Object {
-    if text.is_ascii() {
-        return Object::String(text.as_bytes().to_vec(), StringFormat::Literal);
-    }
-    let mut bytes = vec![0xFE, 0xFF];
-    for unit in text.encode_utf16() {
-        bytes.extend_from_slice(&unit.to_be_bytes());
-    }
-    Object::String(bytes, StringFormat::Hexadecimal)
-}
 
 /// Writes the attachments of `pdf` and sets `/Names /EmbeddedFiles` and `/AF` in `catalog`.
 pub(crate) fn write(pdf: &PdfDocument, doc: &mut Document, catalog: &mut LoDictionary, warnings: &mut Vec<PdfWarnMsg>) {
@@ -283,7 +272,7 @@ fn walk(
 
 fn read_filespec(doc: &Document, spec: &LoDictionary, warnings: &mut Vec<PdfWarnMsg>) -> Option<FileAttachment> {
     let text = |key: &[u8]| match spec.get(key) {
-        Ok(Object::String(s, _)) => Some(crate::deserialize::decode_text_from_utf16be(s)),
+        Ok(Object::String(s, _)) => Some(crate::text_string::decode(s)),
         _ => None,
     };
     let name = text(b"UF").or_else(|| text(b"F")).unwrap_or_default();

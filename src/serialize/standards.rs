@@ -24,7 +24,7 @@ use lopdf::{
 
 use super::icc_to_stream;
 use crate::{
-    color::IccProfile, object::number, IccProfileType, OutputIntent, PdfConformance, PdfDocument, PdfWarnMsg,
+    color::IccProfile, object::number, text_string::object as text_string, IccProfileType, OutputIntent, PdfConformance, PdfDocument, PdfWarnMsg,
 };
 
 /// The sRGB profile of PDF/A-2 and PDF/A-3 files (ICC version 4.2). A copy of `sRGB-v4.icc` of
@@ -475,14 +475,6 @@ fn output_intent(
     ]))
 }
 
-/// A PDF text string: ASCII as it is, any other text as UTF-16BE with a byte order mark.
-fn text_string(text: &str) -> Object {
-    if text.is_ascii() {
-        LoString(text.as_bytes().to_vec(), Literal)
-    } else {
-        super::encode_text_to_utf16be(text)
-    }
-}
 
 /// An sRGB profile of ICC version 2.1 for PDF/A-1, which is based on ICC version 2: a matrix and
 /// tone curve profile with the D50-adapted sRGB colorants and the sRGB transfer function as a

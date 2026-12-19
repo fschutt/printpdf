@@ -1346,51 +1346,8 @@ fn needs_hex_encoding(bytes: &[u8]) -> bool {
 /// Characters WinAnsi cannot represent become `?`.
 fn encode_win_ansi(text: &str) -> Vec<u8> {
     text.chars()
-        .map(|c| win_ansi_byte(c).unwrap_or(b'?'))
+        .map(|c| crate::text::win_ansi_byte(c).unwrap_or(b'?'))
         .collect()
-}
-
-/// The single WinAnsi byte for `c`, or `None` if the encoding has no such character.
-fn win_ansi_byte(c: char) -> Option<u8> {
-    // WinAnsi agrees with ASCII in 0x20..=0x7E and with Latin-1 in 0xA0..=0xFF. It differs
-    // only in 0x80..=0x9F, where Latin-1 has C1 control codes and WinAnsi has typographic
-    // punctuation — those are spelled out below.
-    match c as u32 {
-        cp @ 0x20..=0x7E => return Some(cp as u8),
-        cp @ 0xA0..=0xFF => return Some(cp as u8),
-        _ => {}
-    }
-
-    Some(match c {
-        '\u{20AC}' => 0x80, // € euro
-        '\u{201A}' => 0x82, // ‚ single low-9 quote
-        '\u{0192}' => 0x83, // ƒ florin
-        '\u{201E}' => 0x84, // „ double low-9 quote
-        '\u{2026}' => 0x85, // … ellipsis
-        '\u{2020}' => 0x86, // † dagger
-        '\u{2021}' => 0x87, // ‡ double dagger
-        '\u{02C6}' => 0x88, // ˆ circumflex
-        '\u{2030}' => 0x89, // ‰ per mille
-        '\u{0160}' => 0x8A, // Š S caron
-        '\u{2039}' => 0x8B, // ‹ single left angle quote
-        '\u{0152}' => 0x8C, // Œ OE ligature
-        '\u{017D}' => 0x8E, // Ž Z caron
-        '\u{2018}' => 0x91, // ' left single quote
-        '\u{2019}' => 0x92, // ' right single quote
-        '\u{201C}' => 0x93, // " left double quote
-        '\u{201D}' => 0x94, // " right double quote
-        '\u{2022}' => 0x95, // • bullet
-        '\u{2013}' => 0x96, // – en dash
-        '\u{2014}' => 0x97, // — em dash
-        '\u{02DC}' => 0x98, // ˜ small tilde
-        '\u{2122}' => 0x99, // ™ trademark
-        '\u{0161}' => 0x9A, // š s caron
-        '\u{203A}' => 0x9B, // › single right angle quote
-        '\u{0153}' => 0x9C, // œ oe ligature
-        '\u{017E}' => 0x9E, // ž z caron
-        '\u{0178}' => 0x9F, // Ÿ Y diaeresis
-        _ => return None,
-    })
 }
 
 /// Encode a run of text for whichever font is currently selected.
@@ -2508,17 +2465,7 @@ fn encode_text_to_utf16be(text: &str) -> lopdf::Object {
         return lopdf::Object::string_literal("");
     }
 
-    // Byte Order Mark
-    let mut bytes = vec![0xFE, 0xFF];
-
-    // Encode as UTF-16BE
-    for c in text.encode_utf16() {
-        bytes.push((c >> 8) as u8);
-        bytes.push((c & 0xFF) as u8);
-    }
-
-    // Return as a Hex String
-    lopdf::Object::String(bytes, Hexadecimal)
+    lopdf::Object::String(crate::text_string::utf16be(text), Hexadecimal)
 }
 
 #[cfg(test)]
@@ -2600,7 +2547,7 @@ mod win_ansi_tests {
         for code in 0u8..=255 {
             let c = crate::text::win_ansi_char(code);
             if c != '\u{FFFD}' && !c.is_control() {
-                assert_eq!(super::win_ansi_byte(c), Some(code), "code {code:#04x}");
+                assert_eq!(crate::text::win_ansi_byte(c), Some(code), "code {code:#04x}");
             }
         }
         // the six undefined codes of the 0x80..=0x9F block, and the control codes

@@ -435,34 +435,9 @@ fn actual_text(operands: &[Object]) -> Option<String> {
         return None;
     }
     match properties.get(b"ActualText") {
-        Ok(Object::String(bytes, _)) => text_string(bytes),
+        Ok(Object::String(bytes, _)) => crate::text_string::decode_exact(bytes),
         _ => None,
     }
-}
-
-/// A PDF text string: UTF-16BE after its byte-order mark, UTF-8 after its (PDF 2.0), else
-/// PDFDocEncoding, of which only the printable characters it shares with Latin-1 are read
-fn text_string(bytes: &[u8]) -> Option<String> {
-    if let Some(utf16) = bytes.strip_prefix(&[0xFE, 0xFF]) {
-        if utf16.len() % 2 != 0 {
-            return None;
-        }
-        let units: Vec<u16> = utf16
-            .chunks_exact(2)
-            .filter_map(|pair| match *pair {
-                [hi, lo] => Some(u16::from_be_bytes([hi, lo])),
-                _ => None,
-            })
-            .collect();
-        return String::from_utf16(&units).ok();
-    }
-    if let Some(utf8) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
-        return String::from_utf8(utf8.to_vec()).ok();
-    }
-    bytes
-        .iter()
-        .map(|&b| matches!(b, 0x20..=0x7E | 0xA1..=0xAC | 0xAE..=0xFF).then_some(b as char))
-        .collect()
 }
 
 /// Appends what the glyphs of a `Tj` or `TJ` read as to `text`. None if they cannot be read the

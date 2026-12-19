@@ -27,6 +27,9 @@ All notable changes to printpdf are documented in this file. The format follows
 
 - The PDF readers (`PdfDocument::parse`, `forms`, the SVG import, the PDF/A checks) read numbers, references, rectangles and dictionaries through one set of functions. A real beyond the range of `f32` is clamped to it and NaN counts as no number everywhere; before, most readers passed on infinities and NaN. A rectangle needs exactly four numbers.
 
+- PDF text strings (document info, bookmarks, field values, attachment names, `/ActualText`) are read and written by one module. A string without a byte order mark is read as PDFDocEncoding, as ISO 32000-1 says; before, `parse` read it as UTF-8 and `forms::decode_text_string` and the preflight as Latin-1, which gave the wrong characters for the codes `0x18..=0x1F` and `0x7F..=0xA0`. Bytes that are valid UTF-8 with non-ASCII characters are still read as UTF-8.
+- Text strings with control characters are written as UTF-16BE, so they read back the same.
+
 ### Security
 
 - `forms::fill_form` copied the operands of the colour operator in a field's `/DA` string into the new appearance stream without checking them, so a PDF could put any operators there. The `/DA` string is now parsed as a content stream (4 KiB at most), and only a valid `g`, `rg` or `k` colour and the `Tf` size are used.

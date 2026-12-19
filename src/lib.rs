@@ -262,6 +262,8 @@ pub mod xmp;
 pub(crate) mod xml;
 // Reading numbers, references and dictionaries of lopdf objects.
 pub(crate) mod object;
+// PDF text strings: UTF-16BE, UTF-8 and PDFDocEncoding.
+pub(crate) mod text_string;
 pub use xmp::*;
 pub mod cmap;
 pub use cmap::*;

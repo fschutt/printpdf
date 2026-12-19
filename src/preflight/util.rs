@@ -146,24 +146,7 @@ pub(crate) fn name_text(n: &[u8]) -> String {
     String::from_utf8_lossy(n).into_owned()
 }
 
-/// The text of a PDF text string: UTF-16BE with a byte order mark, or one byte per character.
-pub(crate) fn text_string(s: &[u8]) -> String {
-    match s.strip_prefix(&[0xFE, 0xFF]) {
-        Some(rest) => {
-            let units: Vec<u16> = rest
-                .chunks_exact(2)
-                .map(|c| {
-                    u16::from_be_bytes([
-                        c.first().copied().unwrap_or(0),
-                        c.get(1).copied().unwrap_or(0),
-                    ])
-                })
-                .collect();
-            String::from_utf16_lossy(&units)
-        }
-        None => s.iter().map(|&b| char::from(b)).collect(),
-    }
-}
+pub(crate) use crate::text_string::decode as text_string;
 
 /// The filter names of a stream, in order. `None` when `/Filter` is not a name or an array of
 /// names.
