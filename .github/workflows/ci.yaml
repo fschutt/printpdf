@@ -389,6 +389,65 @@ jobs:
       - run: cargo test --features html --test external_tools --test font_embedding --test font
       - run: cargo test --no-default-features --test no_text_layout
 
+  # Hybrid e-invoices (feature `invoices`) checked by the tools that receivers and
+  # authorities use, none of which shares code with printpdf:
+  # - veraPDF: the file is PDF/A-3b. Run from its Docker image (pinned by digest) behind a
+  #   `verapdf` wrapper on the PATH, so the veraPDF tests in tests/pdfa_output.rs and
+  #   tests/einvoice.rs run here too (PRINTPDF_VERAPDF=1 turns a missing veraPDF into a failure).
+  # - Mustang: the ZUGFeRD / Factur-X rules (XMP vs. XML, XSD, Schematron, totals).
+  # - KoSIT with the XRechnung configuration: the XML of the XRECHNUNG profile.
+  # The jars and the configuration are pinned with SHA-256 in scripts/validate-einvoice.sh.
+  einvoice-validation:
+    name: E-invoices pass veraPDF, Mustang and KoSIT
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      VERAPDF_IMAGE: verapdf/cli@sha256:13572fba3d483b63957fa7400a8f20fe6d26352fababc06a0bc36154fc822290 # v1.30.4
+      EINVOICE_TOOLS: /home/runner/einvoice-tools
+      EINVOICE_OUT: /tmp/einvoice-out
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Fetch Mustang, the KoSIT validator and the XRechnung configuration
+        run: scripts/validate-einvoice.sh fetch "$EINVOICE_TOOLS"
+      - name: Put veraPDF (Docker) on the PATH as `verapdf`
+        run: |
+          docker pull "$VERAPDF_IMAGE"
+          mkdir -p "$HOME/bin"
+          ln -s "$GITHUB_WORKSPACE/scripts/verapdf-docker.sh" "$HOME/bin/verapdf"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+          verapdf --version
+      - name: Build the example invoices (EN 16931 and XRechnung)
+        run: |
+          mkdir -p "$EINVOICE_OUT"
+          cargo run --release --example einvoice --features invoices -- en16931 "$EINVOICE_OUT/en16931.pdf"
+          cargo run --release --example einvoice --features invoices -- xrechnung "$EINVOICE_OUT/xrechnung.pdf"
+      - name: Validate the EN 16931 invoice (veraPDF, Mustang)
+        run: scripts/validate-einvoice.sh check "$EINVOICE_TOOLS" "$EINVOICE_OUT/en16931.pdf" en16931 tests/assets/einvoice/en16931-cii.xml
+      - name: Validate the XRechnung invoice (veraPDF, Mustang, KoSIT)
+        run: scripts/validate-einvoice.sh check "$EINVOICE_TOOLS" "$EINVOICE_OUT/xrechnung.pdf" xrechnung tests/assets/einvoice/xrechnung-cii.xml
+      - name: The veraPDF tests (PDF/A-1b, 2b, 3b and the e-invoice tests)
+        env:
+          PRINTPDF_VERAPDF: "1"
+        run: cargo test --release --features invoices,include_base_fonts --test einvoice --test pdfa_output
+      - name: Upload the invoices
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: einvoices
+          path: /tmp/einvoice-out/
+          retention-days: 14
+
   generate-pdf-artifacts:
     name: Generate PDF artifacts
     runs-on: ubuntu-latest

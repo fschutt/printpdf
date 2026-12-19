@@ -301,6 +301,17 @@ pub(super) fn apply(
         catalog.set("Metadata", Reference(metadata_id));
     }
 
+    let has_extensions = pdf.metadata.xmp.as_ref().is_some_and(|x| !x.extensions.is_empty());
+    if has_extensions && !conformance.must_have_xmp_metadata() {
+        warnings.push(PdfWarnMsg::warning(
+            0,
+            0,
+            "the document has XMP extensions, but its conformance writes no XMP metadata, so they \
+             are left out. Use a PDF/A or PDF/X conformance."
+                .to_string(),
+        ));
+    }
+
     if conformance.pdfa_part() == Some(1) {
         add_cid_sets(doc);
     }

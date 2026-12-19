@@ -255,6 +255,10 @@ use serde_derive::{Deserialize, Serialize};
 
 pub mod annotation;
 pub use annotation::*;
+pub mod attachment;
+pub use attachment::*;
+pub mod xmp;
+pub use xmp::*;
 pub mod cmap;
 pub use cmap::*;
 pub mod text;
@@ -312,6 +316,10 @@ pub use optimize::*;
 pub mod html;
 #[cfg(feature = "html")]
 pub use html::*;
+#[cfg(feature = "invoices")]
+pub mod invoice;
+#[cfg(feature = "invoices")]
+pub use invoice::*;
 
 /// Re-exports of azul's text layout types, for use with [`shape`].
 #[cfg(feature = "text_layout")]
@@ -613,6 +621,9 @@ pub struct PdfDocument {
     pub bookmarks: PageAnnotMap,
     /// The pages in reading order. The first page has index 0 here.
     pub pages: Vec<PdfPage>,
+    /// Files embedded in the PDF (see [`attachment`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<FileAttachment>,
 }
 
 impl PdfDocument {
@@ -629,6 +640,7 @@ impl PdfDocument {
             resources: PdfResources::default(),
             bookmarks: PageAnnotMap::default(),
             pages: Vec::new(),
+            attachments: Vec::new(),
         }
     }
 
@@ -1300,8 +1312,14 @@ pub struct PdfMetadata {
 }
 
 impl PdfMetadata {
-    // Fills the XMP template with the fields of `info`.
+    // The XMP packet: the template filled with the fields of `info`, and the extensions.
     pub(crate) fn xmp_metadata_string(&self) -> String {
+        let extensions = self.xmp.as_ref().map(|x| x.extensions.as_slice()).unwrap_or_default();
+        crate::xmp::add_extensions(self.xmp_template_string(), extensions)
+    }
+
+    // Fills the XMP template with the fields of `info`.
+    fn xmp_template_string(&self) -> String {
         let trapping = if self.info.trapped { "True" } else { "False" };
 
         let instance_id = random_character_string_32();
@@ -1376,13 +1394,17 @@ impl PdfMetadata {
 }
 
 /// XMP fields that have no counterpart in [`PdfDocumentInfo`].
-#[derive(Debug, PartialEq, Clone, Serialize, Deserialize)]
+#[derive(Debug, Default, PartialEq, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct XmpMetadata {
     /// Value of `xmpMM:RenditionClass`: "default", "proof", a web-viewable class, or `None` to
     /// leave it empty.
     #[serde(default)]
     pub rendition_class: Option<String>,
+    /// Properties in namespaces of their own, each with the extension schema that PDF/A asks
+    /// for (see [`xmp`]), such as the Factur-X properties of an e-invoice.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extensions: Vec<XmpExtension>,
 }
 
 /// The "Info" dictionary of a PDF.

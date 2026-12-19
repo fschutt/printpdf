@@ -473,6 +473,7 @@ fn parse_pdf_from_bytes_end(
                 .collect(),
         },
         pages,
+        attachments: crate::attachment::read(&doc, warnings),
     };
 
     Ok(pdf_doc)
@@ -1479,7 +1480,7 @@ fn stream_filters(stream: &LopdfStream) -> Vec<Vec<u8>> {
 
 /// Most bytes one stream of the input document may decode to. A few kilobytes of Flate data can
 /// stand for gigabytes, so every stream that is decoded here is bounded.
-const MAX_STREAM_BYTES: usize = 256 * 1024 * 1024;
+pub(crate) const MAX_STREAM_BYTES: usize = 256 * 1024 * 1024;
 
 /// How [`decode_limited`] ended.
 enum Decoded {
@@ -1504,7 +1505,7 @@ fn decode_limited(stream: &LopdfStream, limit: usize) -> Decoded {
 /// The decoded bytes of `stream`, or its stored bytes when a filter cannot be undone. Pushes a
 /// warning that names `what` and returns `None` when the decoded data is larger than `limit`
 /// bytes.
-fn decode_stream(
+pub(crate) fn decode_stream(
     stream: &LopdfStream,
     limit: usize,
     what: &str,
@@ -6136,7 +6137,7 @@ mod parsefont {
 
 /// Decodes a PDF text string: UTF-16BE when it starts with the byte order mark `FE FF`,
 /// otherwise UTF-8 (lossy).
-fn decode_text_from_utf16be(bytes: &[u8]) -> String {
+pub(crate) fn decode_text_from_utf16be(bytes: &[u8]) -> String {
     let Some(body) = bytes.strip_prefix(&[0xFE, 0xFF]) else {
         // not UTF-16BE encoded, use UTF-8
         return String::from_utf8_lossy(bytes).into_owned();

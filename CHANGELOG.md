@@ -3,6 +3,19 @@
 All notable changes to printpdf are documented in this file. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Added
+
+- Add file attachments: `PdfDocument::attachments` (`FileAttachment`, `AfRelationship`). Saving writes `/EmbeddedFiles` and `/AF`, and parsing reads the files back.
+- Add XMP extensions: `XmpMetadata::extensions` (`XmpExtension`, `XmpProperty`), written with their PDF/A extension schema.
+- Add the feature `invoices` with `PdfDocument::add_einvoice_attachment`: adds a ZUGFeRD 2.x / Factur-X 1.0 / XRechnung XML to a document as PDF/A-3b requires (`EInvoiceOptions`, `EInvoiceProfile`).
+
+### Changed
+
+- `PdfDocument` has the new field `attachments` and `XmpMetadata` the new field `extensions`. Code that builds either with a struct literal needs `..Default::default()`; `XmpMetadata` now implements `Default`.
+- Add the CI job `einvoice-validation`: veraPDF, Mustang and the KoSIT validator check the example invoices, and the veraPDF tests run in CI.
+
 ## 0.13.4 - 2026-12-17
 
 ### Changed
