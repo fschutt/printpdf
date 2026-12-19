@@ -1,6 +1,6 @@
 [package]
 name = "printpdf"
-version = "0.13.4"
+version = "0.14.0"
 authors = [
   "Felix Schütt <felix.schuett@maps4print.com>",
   "Julien Schminke <julien.schminke@web.de>",
@@ -85,9 +85,10 @@ smallvec = { version = "1.15.1", features = ["serde"] }
 # printpdf touches only the stable surface: FcFontCache, FcPattern/FcFont,
 # FcParseFontBytes, FontBytes and UnicodeRange.
 # The range must intersect the one of azul-layout (`^5.3` in 0.0.24) on one version.
+# 5.4 is the newest release.
 # Two rust-fontconfigs in one binary are two independent FcFontCaches.
 # `only_one_allsorts_is_linked` guards the repo against a second allsorts underneath.
-rust-fontconfig = { version = ">=5.3, <6", default-features = false, features = [
+rust-fontconfig = { version = ">=5.4, <6", default-features = false, features = [
   "std",
   "parsing",
 ], optional = true }

@@ -833,7 +833,7 @@ dependencies = [
 
 [[package]]
 name = "printpdf"
-version = "0.13.4"
+version = "0.14.0"
 dependencies = [
  "allsorts-azul",
  "azul-core",
@@ -924,9 +924,9 @@ dependencies = [
 
 [[package]]
 name = "rust-fontconfig"
-version = "5.3.0"
+version = "5.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a995692b2df6d90ff159a516d8bc74d4f0ee3c211a36e0d9f2e62414ca6119cc"
+checksum = "c14ad77d3c3d3942d24449ae72887e8f5f02b4685149dc5e19c63b964f563654"
 dependencies = [
  "allsorts-azul",
  "mmapio",

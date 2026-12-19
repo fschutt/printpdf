@@ -3,7 +3,7 @@
 All notable changes to printpdf are documented in this file. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
+## 0.14.0 - 2026-12-19
 
 ### Added
 
@@ -19,6 +19,7 @@ All notable changes to printpdf are documented in this file. The format follows
 
 ### Changed
 
+- Require rust-fontconfig 5.4.
 - XMP metadata, the SVG of `PdfPage::to_svg` and `forms::fields_svg` are written through one XML writer that escapes every value and checks every name. The two XMP text templates are gone.
 - An XMP extension whose prefix, property name or value type is not an XML name is left out of the XMP metadata, with a warning.
 - The appearance streams, flattened fields and stamps of `forms::fill_form` are written as lopdf operations instead of formatted text. NaN and infinite numbers are written as 0.
