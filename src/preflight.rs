@@ -152,8 +152,11 @@
 //! - `ua-display-doc-title`: `/ViewerPreferences /DisplayDocTitle` is not true.
 //! - `ua-lang-missing` (a warning): the catalog has no `/Lang`.
 //! - `ua-role-unmapped`: a structure type that is not standard and not mapped to one by the
-//!   role map. `ua-figure-alt-missing`: a `Figure` or `Formula` without `/Alt` or
+//!   role map, or an element without `/S`. `ua-standard-type-remapped`: the role map maps a
+//!   standard type. `ua-figure-alt-missing`: a `Figure` or `Formula` without `/Alt` or
 //!   `/ActualText`.
+//! - `ua-annotation-not-tagged`, `ua-link-contents-missing` and `ua-tabs-missing` leave out
+//!   popups, printer's marks, trap networks and hidden annotations.
 //! - `ua-annotation-not-tagged`: an annotation (other than a popup) without `/StructParent`.
 //!   `ua-link-contents-missing`: a link without `/Contents`. `ua-tabs-missing`: a page with
 //!   annotations without `/Tabs /S`.
@@ -680,7 +683,8 @@ pub const RULES: &[RuleInfo] = rules! {
     "ua-suspects" => "/MarkInfo /Suspects is true",
     "ua-display-doc-title" => "PDF/UA without /ViewerPreferences /DisplayDocTitle true",
     "ua-lang-missing" => "PDF/UA without /Lang in the catalog",
-    "ua-role-unmapped" => "a structure type that is not standard and not mapped to one",
+    "ua-role-unmapped" => "a structure type that is not standard and not mapped to one, or an element without /S",
+    "ua-standard-type-remapped" => "a role map entry for a standard structure type",
     "ua-figure-alt-missing" => "a Figure or Formula element without /Alt or /ActualText",
     "ua-annotation-not-tagged" => "an annotation without /StructParent in PDF/UA",
     "ua-link-contents-missing" => "a link annotation without /Contents in PDF/UA",
@@ -939,7 +943,7 @@ fn standard_reference(profile: PreflightProfile, rule: &str) -> Option<&'static 
         return Some(match rule {
             "ua-id-missing" | "ua-id-mismatch" => "ISO 14289-1 5",
             "ua-title-missing" | "ua-not-tagged" | "ua-suspects" | "ua-display-doc-title"
-            | "ua-role-unmapped" => "ISO 14289-1 7.1",
+            | "ua-role-unmapped" | "ua-standard-type-remapped" => "ISO 14289-1 7.1",
             "ua-figure-alt-missing" => "ISO 14289-1 7.3",
             "ua-annotation-not-tagged" => "ISO 14289-1 7.18.1",
             "ua-tabs-missing" => "ISO 14289-1 7.18.3",

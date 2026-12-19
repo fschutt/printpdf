@@ -62,6 +62,11 @@ pub(super) fn check_catalog(run: &mut Run<'_>, loc: Loc, catalog: &Dictionary) {
             loc,
             "the catalog has no /Metadata (XMP), so the file has no pdfuaid:part".to_string(),
         );
+        run.sink.error(
+            "ua-title-missing",
+            loc,
+            "the catalog has no /Metadata (XMP), so the file has no dc:title".to_string(),
+        );
     }
 
     let mark_info = look(doc, catalog, "MarkInfo").dict();
@@ -119,6 +124,17 @@ pub(super) fn check_catalog(run: &mut Run<'_>, loc: Loc, catalog: &Dictionary) {
 fn check_structure(run: &mut Run<'_>, root_id: Option<ObjectId>, root: &Dictionary) {
     let doc = run.doc;
     let role_map = look(doc, root, "RoleMap").dict();
+    if let Some(map) = role_map {
+        for (key, _) in map.iter() {
+            if STANDARD_TYPES.contains(&key.as_slice()) {
+                run.sink.error(
+                    "ua-standard-type-remapped",
+                    Loc::at(None, root_id),
+                    format!("the role map maps the standard structure type /{}", name_text(key)),
+                );
+            }
+        }
+    }
     let mut seen: HashSet<ObjectId> = HashSet::new();
     let mut visited = 0usize;
     // (kids, depth)
@@ -146,9 +162,13 @@ fn check_structure(run: &mut Run<'_>, root_id: Option<ObjectId>, root: &Dictiona
             }
             Some(Object::Dictionary(element)) => {
                 // Marked-content and object references are leaves.
-                let Some(role) = look(doc, element, "S").name() else {
+                let kind = look(doc, element, "Type").name();
+                if matches!(kind, Some(b"MCR" | b"OBJR"))
+                    || element.has(b"MCID")
+                    || element.has(b"Obj")
+                {
                     continue;
-                };
+                }
                 visited = visited.saturating_add(1);
                 if visited > MAX_ELEMENTS {
                     run.sink.limit(
@@ -158,7 +178,14 @@ fn check_structure(run: &mut Run<'_>, root_id: Option<ObjectId>, root: &Dictiona
                     break;
                 }
                 let loc = Loc::at(None, found.id().or(root_id));
-                check_element(run, loc, element, role, role_map);
+                match look(doc, element, "S").name() {
+                    Some(role) => check_element(run, loc, element, role, role_map),
+                    None => run.sink.error(
+                        "ua-role-unmapped",
+                        loc,
+                        "a structure element has no /S".to_string(),
+                    ),
+                }
                 if let Ok(k) = element.get(b"K") {
                     stack.push((k, depth.saturating_add(1)));
                 }
@@ -235,7 +262,10 @@ pub(super) fn check_page(run: &mut Run<'_>, n: usize, id: Option<ObjectId>, page
         let found = resolve(doc, annot);
         let Some(d) = found.dict() else { continue };
         let subtype = look(doc, d, "Subtype").name().unwrap_or(b"");
-        if subtype == b"Popup" {
+        // Popups, printer's marks and trap networks are not part of the structure, and neither
+        // are hidden annotations (flag 2).
+        let hidden = look(doc, d, "F").integer().is_some_and(|f| f & 2 != 0);
+        if hidden || matches!(subtype, b"Popup" | b"PrinterMark" | b"TrapNet") {
             continue;
         }
         any = true;

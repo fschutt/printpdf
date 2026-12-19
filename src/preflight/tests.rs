@@ -1817,6 +1817,22 @@ fn ua_structure_elements() {
         dict_mut(&mut b.doc, root).set("RoleMap", dictionary! { "Picture" => "Figure" });
     });
     assert_eq!(ua_rules(&custom_figure), ["ua-figure-alt-missing"]);
+
+    // A standard type may not be mapped to another.
+    let remapped = ua(|b, _| {
+        let root = match b.catalog().get(b"StructTreeRoot") {
+            Ok(Object::Reference(id)) => *id,
+            _ => unreachable!(),
+        };
+        dict_mut(&mut b.doc, root).set("RoleMap", dictionary! { "P" => "Figure" });
+    });
+    assert_eq!(ua_rules(&remapped), ["ua-standard-type-remapped"]);
+    // An element without /S is reported, and the rest of the tree is still checked.
+    let no_role = ua(|b, ids| {
+        dict_mut(&mut b.doc, ids.paragraph).remove(b"S");
+        dict_mut(&mut b.doc, ids.figure).remove(b"Alt");
+    });
+    assert_eq!(ua_rules(&no_role), ["ua-role-unmapped", "ua-figure-alt-missing"]);
 }
 
 #[test]
@@ -1833,6 +1849,24 @@ fn ua_annotations() {
         b.page().remove(b"Tabs");
     });
     assert_eq!(ua_rules(&no_tabs), ["ua-tabs-missing"]);
+    // Printer's marks and hidden annotations stay out of the structure.
+    let marks = ua(|b, _| {
+        b.annot(dictionary! { "Type" => "Annot", "Subtype" => "PrinterMark", "Rect" => nums(&[0.0, 0.0, 5.0, 5.0]) });
+        b.annot(dictionary! { "Type" => "Annot", "Subtype" => "Square", "F" => 2, "Rect" => nums(&[0.0, 0.0, 5.0, 5.0]) });
+    });
+    assert_eq!(ua_rules(&marks), Vec::<&str>::new());
+}
+
+#[test]
+fn ua_metadata_that_cannot_be_read() {
+    let no_metadata = ua(|b, _| {
+        b.catalog().remove(b"Metadata");
+    });
+    let rules = ua_rules(&no_metadata);
+    assert!(rules.contains(&"ua-title-missing"), "{rules:?}");
+    let report = preflight_bytes(&ua_xmp("</pdfuaid:part>", "</pdfuaid:parts>"), PdfUa1);
+    let finding = report.findings_for_rule("xmp-not-well-formed").next().expect("finding");
+    assert_eq!(finding.severity, Severity::Error);
 }
 
 #[test]

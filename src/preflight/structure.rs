@@ -338,7 +338,8 @@ fn check_metadata(run: &mut Run<'_>, catalog: &Dictionary, loc: Loc) {
     let doc = run.doc;
     let profile = run.profile();
     let pdfa = profile.is_pdfa();
-    let bad = if pdfa {
+    // PDF/UA needs the identification and the title from the XMP metadata, as PDF/A does.
+    let bad = if pdfa || profile.is_pdfua() {
         Severity::Error
     } else {
         Severity::Warning
