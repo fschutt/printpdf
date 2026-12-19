@@ -637,20 +637,24 @@ mod panics {
         assert_eq!(parsed.links, expected, "{:?}", messages(&parsed));
     }
 
-    /// Outline titles are text strings: UTF-16BE with a byte order mark, or UTF-8.
+    /// Outline titles are text strings: UTF-16BE with a byte order mark, else PDFDocEncoding
+    /// (or UTF-8 when the bytes are valid UTF-8).
     #[test]
     fn bookmark_titles_in_odd_encodings() {
-        let titles: [(&[u8], &str); 9] = [
+        let titles: [(&[u8], &str); 10] = [
             (b"", ""),
             (b"Hello", "Hello"),
-            (b"\xFE", "\u{FFFD}"),
+            // PDFDocEncoding: 0xFE is a thorn.
+            (b"\xFE", "\u{FE}"),
             (b"\xFE\xFF", ""),
             (b"\xFE\xFF\x00\x48\x00\x69", "Hi"),
-            // An odd last byte is the high byte of a code unit.
-            (b"\xFE\xFF\x00\x41\x42", "A\u{4200}"),
+            // An odd last byte is no character.
+            (b"\xFE\xFF\x00\x41\x42", "A\u{FFFD}"),
             (b"\xFE\xFF\xD8\x00", "\u{FFFD}"),
-            (b"\xFF\xFE\x41\x00", "\u{FFFD}\u{FFFD}A\0"),
+            // A UTF-16LE byte order mark is none in a PDF: PDFDocEncoding, where 0x00 is undefined.
+            (b"\xFF\xFE\x41\x00", "\u{FF}\u{FE}A\u{FFFD}"),
             (b"\xFE\xFF\xDC\x00\x00\x41", "\u{FFFD}A"),
+            ("Gr\u{fc}\u{df}e".as_bytes(), "Gr\u{fc}\u{df}e"),
         ];
         let mut p = pdf();
         let raw: Vec<&[u8]> = titles.iter().map(|(t, _)| *t).collect();
