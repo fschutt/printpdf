@@ -18,6 +18,7 @@
 - Layers (read / write)
 - Graphics: lines, shapes, bezier curves, SVG content (read / write)
 - Gradients: axial and radial (read / write), also from CSS `linear-gradient` and `radial-gradient` in HTML
+- Patterns: tiling and shading patterns as fill and stroke colors (read / write)
 - Images encoding / decoding (read support: experimental / write supported with `image`)
 - Embedded fonts, Unicode support (read support: experimental / write)
 - Minifying file size (auto-subsetting fonts)
@@ -27,37 +28,16 @@
 
 Experimental features:
 
-- Rendering PDF pages to SVG, one standalone SVG file per page
-    - `resvg` can render the SVG to an image
-- Extracting text from PDF pages, with Unicode decoding, line breaks and text positions
-- Preflight (`preflight_bytes`, `PdfDocument::preflight`, `ppdf check`) reports structural problems and a subset of the PDF/A-1b, PDF/A-2b, PDF/X-1a and PDF/X-3 rules
-    - Each finding has a severity, a location and a rule id
-    - The preflight is not a certification and does not replace veraPDF or Acrobat Preflight
-- PDF/A-1b, PDF/A-2b and PDF/X-1a:2001 output (`PdfConformance`) writes the XMP identification, an output intent with a color profile and the header version of the standard
-    - Embedded fonts are required, and printpdf has no font files for the 14 built-in fonts
-    - Register a replacement for each built-in font the document uses with `PdfDocument::replace_builtin_font`
-    - Or turn on the feature `include_base_fonts`, which embeds the Foxit fonts of PDFium (BSD-3-Clause)
-    - PDF/X files and CMYK-only PDF/A files need a CMYK profile as output intent, and printpdf contains none
-    - Set the profile in `PdfDocumentInfo::output_intent`. The printing company supplies it, and eci.org offers the ECI profiles
-    - Without the profile the save reports an error
-    - Forbidden content, such as transparency in PDF/A-1, layers and mixed RGB and CMYK, is written as it is and the save warns
-    - The files pass printpdf's own preflight, the PDF/A-1b and PDF/A-2b test documents pass veraPDF 1.30, and the PDF/X files are not checked by veraPDF
-- File attachments (`PdfDocument::attachments`, read and write) with MIME type, description and `/AFRelationship`, listed in `/AF` and `/EmbeddedFiles`
-- XMP extensions (`XmpMetadata::extensions`): properties in a namespace of their own, written with the PDF/A extension schema
-    - Written in every conformance; a PDF without PDF/A or PDF/X gets an XMP packet with the document info
-    - `XmpExtension::tdm_rep`: the text and data mining reservation of the W3C TDMRep protocol (`tdm:reservation`, `tdm:policy`)
-- Hybrid e-invoices: `PdfDocument::add_einvoice_attachment` attaches the invoice XML to any document in the format of `EInvoiceFormat`
-    - `EInvoiceFormat::FacturX`: ZUGFeRD 2.x / Factur-X 1.0 / XRechnung as PDF/A-3b; the file name, `/AFRelationship` and the `fx` XMP extension follow the profile (`MINIMUM` to `EXTENDED`, `XRECHNUNG`), and `FacturXOptions` can change each value
-    - `EInvoiceFormat::Custom`: other national formats, with their own attachment values, XMP extension and conformance
-    - `CustomEInvoice::order_x`: Order-X 1.0 orders, order changes and responses (`order-x.xml`, `BASIC` to `EXTENDED`)
-    - printpdf does not write or check the XML, and the visible invoice is any document: build the XML with a crate such as `en16931-formats`
-    - CI checks the output of `examples/einvoice.rs` (EN 16931, XRechnung, Order-X) with veraPDF, Mustang and the KoSIT XRechnung validator (`scripts/validate-einvoice.sh`)
-- XHTML layouting for simple page layout, using `azul-layout` and `xmlparser`
-    - Good enough for basic page layouts, book rendering, reports and forms, with automatic page breaks
+- Rendering pages to SVG: only works for some files (added 0.8.0)
+- Text extraction: works, but predefined CJK CMaps and vertical text do not decode yet (added 0.8.0)
+- HTML to PDF: works well, using the [azul](https://azul.rs) layout engine, see the [reftests](https://azul.rs/ui/reftest) (added 0.8.0)
+- Output standards: PDF/A-1b, PDF/A-2b, PDF/A-3b, PDF/X-1a:2001 (added 0.13.0), PDF/UA-1 (added 0.14.0)
+- Preflight (`ppdf check`), not a certification: subsets of PDF/A-1b, PDF/A-2b, PDF/X-1a:2001, PDF/X-3:2002 (added 0.13.0) and PDF/UA-1 (added 0.14.0)
+- E-invoices (feature `invoice`): ZUGFeRD 2.x, Factur-X 1.0, XRechnung, Order-X 1.0 (added 0.14.0)
+- File attachments and XMP extensions, such as TDMRep (added 0.14.0)
 
 NOT supported are:
 
-- Patterns (tiling and shading patterns as fill or stroke colors)
 - Open Prepress Interface
 - Halftoning images
 - Full validation against PDF standards (only the subset of rules listed under preflight is checked)

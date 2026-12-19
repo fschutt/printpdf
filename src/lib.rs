@@ -324,7 +324,9 @@ pub use optimize::*;
 pub mod html;
 #[cfg(feature = "html")]
 pub use html::*;
+#[cfg(feature = "invoice")]
 pub mod einvoice;
+#[cfg(feature = "invoice")]
 pub use einvoice::*;
 
 /// Re-exports of azul's text layout types, for use with [`shape`].

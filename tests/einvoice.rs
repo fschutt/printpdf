@@ -1,3 +1,4 @@
+#![cfg(feature = "invoice")]
 //! Tests `PdfDocument::add_einvoice_attachment` by reading the output with
 //! lopdf instead of printpdf's own parser.
 //!

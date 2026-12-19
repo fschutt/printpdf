@@ -124,7 +124,7 @@ edition = "2021"
 crate-type = ["cdylib"]
 
 [dependencies]
-printpdf = { version = "0.13", default-features = false, features = ["html", "js-sys"] }
+printpdf = { version = "0.14", default-features = false, features = ["html", "js-sys"] }
 ```
 
 ```rust
