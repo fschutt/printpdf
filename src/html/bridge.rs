@@ -36,6 +36,7 @@ use azul_layout::{
 use crate::{Color, Mm, Op, Pt, Rgb, FontId, RawImage, XObjectId, XObjectTransform,
     ExtendedGraphicsState, ExtendedGraphicsStateId, XObject, PdfWarnMsg};
 use crate::shading::{GradientStop, Shading, ShadingGeometry, ShadingId};
+use super::tags::Tag;
 use azul_css::props::basic::{
     color::ColorOrSystem,
     geometry::{LayoutPoint, LayoutRect, LayoutSize},
@@ -361,6 +362,25 @@ pub fn display_list_to_printpdf_ops_with_margins<T: ParsedFontTrait + 'static>(
     images: &ResolvedImages,
     bridge_res: &mut BridgeResources,
 ) -> Result<Vec<Op>, String> {
+    display_list_ops(
+        display_list, page_size, margin_left_pt, margin_top_pt, font_manager, images, bridge_res,
+        None,
+    )
+}
+
+/// [`display_list_to_printpdf_ops_with_margins`], with each item that draws something in the
+/// structure ops of its element (or as an artifact) when `tags` is given.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn display_list_ops<T: ParsedFontTrait + 'static>(
+    display_list: &DisplayList,
+    page_size: LogicalSize,
+    margin_left_pt: f32,
+    margin_top_pt: f32,
+    font_manager: &FontManager<T>,
+    images: &ResolvedImages,
+    bridge_res: &mut BridgeResources,
+    tags: Option<&super::tags::DocumentTags>,
+) -> Result<Vec<Op>, String> {
     let mut ops = Vec::new();
     let page_height = page_size.height;
     let transform = CoordTransform::new(page_height, margin_left_pt, margin_top_pt);
@@ -373,9 +393,9 @@ pub fn display_list_to_printpdf_ops_with_margins<T: ParsedFontTrait + 'static>(
     // `Text` runs carry no glyph ids. Drawing it at the `TextLayout` would paint the backgrounds
     // over it, so the layout is held here and emitted at the first following `Text` item, or
     // before the next `TextLayout`, the next clip or opacity scope change, or the end of the list.
-    let mut pending_text: Option<(&azul_layout::text3::cache::UnifiedLayout, LogicalRect, ColorU)> = None;
+    let mut pending_text: Option<(&azul_layout::text3::cache::UnifiedLayout, LogicalRect, ColorU, Option<Tag>)> = None;
 
-    for item in display_list.items.iter() {
+    for (index, item) in display_list.items.iter().enumerate() {
         // Flush the deferred text here so that it stays inside the graphics-state scope it was
         // laid out in.
         if matches!(
@@ -387,42 +407,68 @@ pub fn display_list_to_printpdf_ops_with_margins<T: ParsedFontTrait + 'static>(
                 | DisplayListItem::PushOpacity { .. }
                 | DisplayListItem::PopOpacity
         ) {
-            if let Some((layout, bounds, color)) = pending_text.take() {
-                render_unified_layout_with_margins(
-                    &mut ops, layout, &bounds, color, &transform, font_manager, bridge_res,
-                );
+            if let Some((layout, bounds, color, tag)) = pending_text.take() {
+                tagged(&mut ops, tag, |ops| {
+                    render_unified_layout_with_margins(
+                        ops, layout, &bounds, color, &transform, font_manager, bridge_res,
+                    )
+                });
             }
         }
+
+        let node = display_list.node_mapping.get(index).copied().flatten();
+        let tag = tags.and_then(|t| t.tag(item, node));
 
         if let DisplayListItem::TextLayout { layout, bounds, color, .. } = item {
             if let Some(unified_layout) =
                 layout.downcast_ref::<azul_layout::text3::cache::UnifiedLayout>()
             {
-                pending_text = Some((unified_layout, *bounds.inner(), *color));
+                pending_text = Some((unified_layout, *bounds.inner(), *color, tag));
                 current_text_layout = Some((unified_layout, *bounds.inner()));
             }
             continue;
         }
 
-        convert_display_list_item_with_margins(
-            &mut ops,
-            item,
-            page_height,
-            margin_left_pt,
-            margin_top_pt,
-            &mut current_text_layout,
-            font_manager,
-            images,
-            bridge_res,
-        );
+        tagged(&mut ops, tag, |ops| {
+            convert_display_list_item_with_margins(
+                ops,
+                item,
+                page_height,
+                margin_left_pt,
+                margin_top_pt,
+                &mut current_text_layout,
+                font_manager,
+                images,
+                bridge_res,
+            )
+        });
     }
 
     // A `TextLayout` at the end of the list.
-    if let Some((layout, bounds, color)) = pending_text.take() {
-        render_unified_layout_with_margins(&mut ops, layout, &bounds, color, &transform, font_manager, bridge_res);
+    if let Some((layout, bounds, color, tag)) = pending_text.take() {
+        tagged(&mut ops, tag, |ops| {
+            render_unified_layout_with_margins(ops, layout, &bounds, color, &transform, font_manager, bridge_res)
+        });
     }
 
     Ok(ops)
+}
+
+/// Runs `draw` between the begin and the end op of `tag`; leaves both out when `draw` adds
+/// nothing.
+fn tagged(ops: &mut Vec<Op>, tag: Option<Tag>, draw: impl FnOnce(&mut Vec<Op>)) {
+    let Some(tag) = tag else {
+        draw(ops);
+        return;
+    };
+    let start = ops.len();
+    ops.push(tag.begin());
+    draw(ops);
+    if ops.len() == start.saturating_add(1) {
+        ops.pop();
+    } else {
+        ops.push(tag.end());
+    }
 }
 
 /// Like [`display_list_to_printpdf_ops_with_margins`] with no margins and no images.
@@ -1255,20 +1301,25 @@ fn hyperlink_annotation(
 
 /// The links of a page ([`super::links`]) in PDF terms: a link annotation over each area,
 /// and where each targeted `id` begins, as the left and the top edge in PDF points from the
-/// bottom left of the page (the coordinates of a `/XYZ` destination).
+/// bottom left of the page (the coordinates of a `/XYZ` destination). With `tags`, each
+/// annotation is in the structure ops of the `Link` element of its `<a>`.
 pub(crate) fn page_link_ops(
     links: &super::links::PageLinks,
     page_height_pt: f32,
     margin_left_pt: f32,
     margin_top_pt: f32,
+    tags: Option<&super::tags::DocumentTags>,
 ) -> (Vec<Op>, Vec<(String, f32, f32)>) {
     let transform = CoordTransform::new(page_height_pt, margin_left_pt, margin_top_pt);
-    let ops = links
-        .areas
-        .iter()
-        .filter_map(|(bounds, href)| hyperlink_annotation(bounds, href, &transform))
-        .map(|link| Op::LinkAnnotation { link })
-        .collect();
+    let mut ops = Vec::new();
+    for (bounds, area) in &links.areas {
+        let Some(link) = hyperlink_annotation(bounds, &area.href, &transform) else {
+            continue;
+        };
+        let link = link.with_contents(area.description.clone());
+        let tag = tags.and_then(|t| t.element(area.node)).map(Tag::Element);
+        tagged(&mut ops, tag, |ops| ops.push(Op::LinkAnnotation { link }));
+    }
     let targets = links
         .targets
         .iter()

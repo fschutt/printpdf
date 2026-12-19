@@ -567,8 +567,20 @@ impl<'a> Tagging<'a> {
     }
 
     /// Lists `index` among the kids of its parent, and the parent among its own, unless they
-    /// are listed already.
-    fn list(&mut self, index: usize) {
+    /// are listed already. An element is appended, as its content comes in reading order; with
+    /// `by_id` it goes before the first element with a higher id instead, for an element
+    /// without content (an empty table cell) that is listed after all pages.
+    fn list(&mut self, index: usize, by_id: bool) {
+        let place = |list: &mut Vec<Kid>, kid: Kid, id: usize| {
+            let at = if by_id {
+                list.iter()
+                    .position(|k| matches!(k, Kid::Element(other) if *other > id))
+                    .unwrap_or(list.len())
+            } else {
+                list.len()
+            };
+            list.insert(at, kid);
+        };
         let mut current = index;
         while !self.listed.get(current).copied().unwrap_or(true) {
             if let Some(l) = self.listed.get_mut(current) {
@@ -577,12 +589,17 @@ impl<'a> Tagging<'a> {
             match self.parents.get(current).copied().flatten() {
                 Some(parent) => {
                     if let Some(kids) = self.kids.get_mut(parent) {
-                        kids.push(Kid::Element(current));
+                        place(kids, Kid::Element(current), current);
                     }
                     current = parent;
                 }
                 None => {
-                    self.roots.push(current);
+                    let at = if by_id {
+                        self.roots.iter().position(|&r| r > current).unwrap_or(self.roots.len())
+                    } else {
+                        self.roots.len()
+                    };
+                    self.roots.insert(at, current);
                     break;
                 }
             }
@@ -631,7 +648,7 @@ impl<'a> Tagging<'a> {
                     None => continue,
                 },
             };
-            self.list(element);
+            self.list(element, false);
             if let (Some(kid), Some(kids)) = (kid, self.kids.get_mut(element)) {
                 kids.push(kid);
             }
@@ -639,11 +656,11 @@ impl<'a> Tagging<'a> {
     }
 
     /// Writes the elements, the structure tree root and the parent tree, and sets
-    /// `/StructTreeRoot`, `/MarkInfo`, `/Lang` and (for PDF/UA) `/ViewerPreferences` in
+    /// `/StructTreeRoot`, `/MarkInfo`, `/Lang` and (with `pdf_ua`) `/ViewerPreferences` in
     /// `catalog`.
-    pub(crate) fn write(mut self, doc: &mut Document, catalog: &mut LoDictionary) {
+    pub(crate) fn write(mut self, doc: &mut Document, catalog: &mut LoDictionary, pdf_ua: bool) {
         for index in 0..self.element_ids.len() {
-            self.list(index);
+            self.list(index, true);
         }
         for (index, element) in self.tree.elements.iter().enumerate() {
             let parent = match self.parents.get(index).copied().flatten() {
@@ -713,7 +730,7 @@ impl<'a> Tagging<'a> {
         if let Some(lang) = &self.tree.lang {
             catalog.set("Lang", crate::text_string::object(lang));
         }
-        if self.tree.pdf_ua {
+        if pdf_ua {
             catalog.set(
                 "ViewerPreferences",
                 Object::Dictionary(LoDictionary::from_iter(vec![(

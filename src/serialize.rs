@@ -533,7 +533,7 @@ pub fn to_lopdf_doc(
     );
 
     if let Some(tagging) = tagging {
-        tagging.write(&mut doc, &mut catalog);
+        tagging.write(&mut doc, &mut catalog, standards::claims_pdf_ua(pdf));
     }
 
     // Written before `standards::apply`, which warns about attachments in PDF/A-1 and PDF/A-2.
@@ -2468,6 +2468,9 @@ fn link_annotation_to_dict(la: &LinkAnnotation, page_ids: &[lopdf::ObjectId]) ->
         ),
     );
     dict.set("H", Name(la.highlighting.get_id().into()));
+    if let Some(contents) = &la.contents {
+        dict.set("Contents", crate::text_string::object(contents));
+    }
     dict
 }
 

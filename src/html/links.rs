@@ -31,7 +31,8 @@ pub(crate) struct DocumentLinks {
     /// For each node: the `href` (an index into `hrefs`) of the nearest `<a>` with a non-empty
     /// `href` that holds it or is it.
     link_of: Vec<Option<u32>>,
-    hrefs: Vec<String>,
+    /// The links, in the order of their `<a>`.
+    hrefs: Vec<Link>,
     /// For each node: the innermost element that holds it or is it and has an `id` that a link
     /// points at, as an index into `targets`.
     target_of: Vec<Option<u32>>,
@@ -39,11 +40,23 @@ pub(crate) struct DocumentLinks {
     targets: Vec<(String, Option<u32>)>,
 }
 
+/// One `<a href>`.
+#[derive(Debug, Clone)]
+pub(crate) struct Link {
+    /// The `href` as written, trimmed.
+    pub href: String,
+    /// The `<a>`.
+    pub node: NodeId,
+    /// What the link says, for readers that do not see the page: its `title`, else its text
+    /// (with the `alt` text of its images), else the `href`.
+    pub description: String,
+}
+
 /// The links of one page, in CSS px on the page.
 #[derive(Debug, Default)]
 pub(crate) struct PageLinks {
-    /// The areas of links and their `href` as written, in the order they begin.
-    pub areas: Vec<(LogicalRect, String)>,
+    /// The areas of links and their link, in the order they begin.
+    pub areas: Vec<(LogicalRect, Link)>,
     /// Where each targeted `id` that has text on this page begins: the left and the top edge
     /// of its first line on the page.
     pub targets: Vec<(String, LogicalPosition)>,
@@ -97,7 +110,7 @@ impl DocumentLinks {
                 let parent = parent_of(n).map(|p| p.index());
                 let link = match href_of(n) {
                     Some(href) => {
-                        hrefs.push(href);
+                        hrefs.push(Link { href, node: n, description: String::new() });
                         Some((hrefs.len() - 1) as u32)
                     }
                     None => parent.and_then(|p| link_of.get(p).copied().flatten()),
@@ -121,6 +134,37 @@ impl DocumentLinks {
                     *slot = true;
                 }
             }
+        }
+        // The text of each link, in the order of the nodes.
+        let mut texts = vec![String::new(); hrefs.len()];
+        for (i, link) in link_of.iter().enumerate() {
+            let Some(l) = *link else { continue };
+            let Some(text) = texts.get_mut(l as usize) else { continue };
+            let Some(data) = nodes.get(NodeId::new(i)) else { continue };
+            match data.get_node_type() {
+                NodeType::Text(t) => text.push_str(t.as_str()),
+                NodeType::Image(_) => {
+                    for a in data.attributes().iter() {
+                        if let AttributeType::Alt(alt) = a {
+                            text.push(' ');
+                            text.push_str(alt.as_str());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        for (link, text) in hrefs.iter_mut().zip(texts) {
+            let title = nodes.get(link.node).and_then(|data| {
+                data.attributes().iter().find_map(|a| match a {
+                    AttributeType::Title(t) => Some(collapse(t.as_str())),
+                    _ => None,
+                })
+            });
+            link.description = [title.unwrap_or_default(), collapse(&text)]
+                .into_iter()
+                .find(|d| !d.is_empty())
+                .unwrap_or_else(|| link.href.clone());
         }
         Self { link_of, hrefs, target_of, targets }
     }
@@ -169,9 +213,9 @@ impl DocumentLinks {
                     match area_of.get(&key).and_then(|&i| found.areas.get_mut(i)) {
                         Some(area) => area.0 = union(area.0, rect),
                         None => {
-                            if let Some(href) = self.hrefs.get(link as usize) {
+                            if let Some(link) = self.hrefs.get(link as usize) {
                                 area_of.insert(key, found.areas.len());
-                                found.areas.push((rect, href.clone()));
+                                found.areas.push((rect, link.clone()));
                             }
                         }
                     }
@@ -193,12 +237,15 @@ impl DocumentLinks {
         // The text of a box inside a link (an `inline-block` in an `<a>`) is a layout of its
         // own, inside the box that its parent's layout holds: one area for the link there.
         let areas = std::mem::take(&mut found.areas);
-        for (i, (rect, href)) in areas.iter().enumerate() {
-            let inside_another = areas.iter().enumerate().any(|(j, (outer, h))| {
-                j != i && h == href && contains(outer, rect) && (!contains(rect, outer) || j < i)
+        for (i, (rect, link)) in areas.iter().enumerate() {
+            let inside_another = areas.iter().enumerate().any(|(j, (outer, other))| {
+                j != i
+                    && other.href == link.href
+                    && contains(outer, rect)
+                    && (!contains(rect, outer) || j < i)
             });
             if !inside_another {
-                found.areas.push((*rect, href.clone()));
+                found.areas.push((*rect, link.clone()));
             }
         }
         found.targets = target_at
@@ -207,6 +254,11 @@ impl DocumentLinks {
             .collect();
         found
     }
+}
+
+/// `text` with each run of white space as one space, trimmed.
+fn collapse(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// The DOM node of an inline object: the `<img>` of an image, the element of a shape.

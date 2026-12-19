@@ -4678,6 +4678,12 @@ mod links_and_bookmarks {
                                 })
                                 .unwrap_or(HighlightingMode::Invert);
 
+                            let contents = annot_dict
+                                .get(b"Contents")
+                                .and_then(Object::as_str)
+                                .ok()
+                                .map(crate::text_string::decode);
+
                             Some((
                                 page_idx,
                                 LinkAnnotation {
@@ -4686,6 +4692,7 @@ mod links_and_bookmarks {
                                     border,
                                     color,
                                     highlighting,
+                                    contents,
                                 },
                             ))
                         })

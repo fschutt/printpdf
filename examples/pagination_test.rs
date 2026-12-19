@@ -29,6 +29,7 @@ fn main() {
         header_text: Some("Pagination Test".to_string()),
         footer_text: None,
         skip_first_page: Some(false),
+        tagged: None,
     };
     
     let mut warnings = Vec::new();

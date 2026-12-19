@@ -252,6 +252,9 @@ struct HtmlArgs {
     /// Directory of fonts for font-family (named by file stem: Roboto.ttf is "Roboto")
     #[arg(long, value_name = "DIR")]
     fonts: Option<PathBuf>,
+    /// Write a structure tree (tagged PDF) from the HTML elements
+    #[arg(long)]
+    tagged: bool,
 }
 
 fn main() -> ExitCode {
@@ -659,6 +662,7 @@ fn cmd_html(a: &HtmlArgs, w: &mut Vec<PdfWarnMsg>) -> Res<()> {
         margin_right: a.margin,
         margin_bottom: a.margin,
         margin_left: a.margin,
+        tagged: Some(a.tagged),
         ..GeneratePdfOptions::default()
     };
 

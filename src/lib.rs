@@ -391,6 +391,12 @@ pub struct GeneratePdfOptions {
     /// Leave header and footer off the first page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skip_first_page: Option<bool>,
+    /// Write a structure tree (tagged PDF) built from the HTML elements: headings, paragraphs,
+    /// lists, tables, figures with their `alt` text, links, and the language of `<html lang>`.
+    /// Backgrounds, borders and the header and footer are artifacts. Default `false`. For
+    /// PDF/UA-1, also set [`StructureTree::pdf_ua`] on [`PdfDocument::structure`] and a title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tagged: Option<bool>,
 }
 
 impl Default for GeneratePdfOptions {
@@ -407,6 +413,7 @@ impl Default for GeneratePdfOptions {
             header_text: None,
             footer_text: None,
             skip_first_page: None,
+            tagged: None,
         }
     }
 }
@@ -913,7 +920,12 @@ impl PdfDocument {
 
         xml_options.font_pool = font_pool;
 
-        match crate::html::xml_to_pdf_pages_with_images(html, &xml_options, images, warnings) {
+        let structure = if options.tagged.unwrap_or(false) {
+            Some(&mut pdf.structure)
+        } else {
+            None
+        };
+        match crate::html::xml_to_pdf_pages_with_images(html, &xml_options, images, warnings, structure) {
             Ok((pages, font_data, images, bridge_res)) => {
                 // The font id matches the one the bridge wrote into the page ops.
                 for (font_hash, parsed_font) in font_data.iter() {
