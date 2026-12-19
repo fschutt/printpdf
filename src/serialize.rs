@@ -533,7 +533,7 @@ pub fn to_lopdf_doc(
     );
 
     if let Some(tagging) = tagging {
-        tagging.write(&mut doc, &mut catalog);
+        tagging.write(&mut doc, &mut catalog, standards::claims_pdf_ua(pdf));
     }
 
     // Written before `standards::apply`, which warns about attachments in PDF/A-1 and PDF/A-2.

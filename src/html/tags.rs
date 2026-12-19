@@ -85,6 +85,10 @@ impl DocumentTags {
         // Inside `<head>` (nothing there is drawn) or inside a `<thead>`.
         let mut in_head = vec![false; count];
         let mut in_thead = vec![false; count];
+        // The language of each node (its own `lang`, else the one of its parent), and the one
+        // the structure tree gives it (the language of its element, or of the document).
+        let mut lang_of: Vec<Option<String>> = vec![None; count];
+        let mut said_of: Vec<Option<String>> = vec![None; count];
         let mut done = vec![false; count];
         let mut figure: Vec<bool> = Vec::new();
 
@@ -113,17 +117,24 @@ impl DocumentTags {
                     _ => parent.is_some_and(|p| in_thead.get(p).copied().unwrap_or(false)),
                 };
                 let attrs = attributes(n);
-                let lang = attrs.iter().find_map(|a| match a {
+                let own_lang = attrs.iter().find_map(|a| match a {
                     AttributeType::Lang(l) if !l.as_str().trim().is_empty() => {
                         Some(l.as_str().trim().to_string())
                     }
                     _ => None,
                 });
+                let language = own_lang
+                    .clone()
+                    .or_else(|| parent.and_then(|p| lang_of.get(p).cloned().flatten()));
+                let said = parent.and_then(|p| said_of.get(p).cloned().flatten());
+                // A new element says its language when it differs from the one it would be
+                // read in: the language of the element around it, or of the document.
+                let lang = language.clone().filter(|l| Some(l) != said.as_ref());
 
                 let mut element = around;
                 if !head {
                     let mut add = |tree: &mut StructureTree, mut e: StructElement| {
-                        if e.lang.is_none() && lang != tree.lang {
+                        if e.lang.is_none() {
                             e.lang.clone_from(&lang);
                         }
                         let is_figure = e.role == StructRole::Figure;
@@ -137,7 +148,7 @@ impl DocumentTags {
                         id
                     };
                     match kind {
-                        Some(NodeType::Html) => tree.lang.clone_from(&lang),
+                        Some(NodeType::Html) => tree.lang.clone_from(&own_lang),
                         Some(NodeType::Li | NodeType::MenuItem) => {
                             let item = add(tree, StructElement::new(StructRole::LI, around));
                             element = Some(add(tree, StructElement::new(StructRole::LBody, Some(item))));
@@ -215,6 +226,17 @@ impl DocumentTags {
                 }
                 if let Some(slot) = element_of.get_mut(i) {
                     *slot = if head { None } else { element };
+                }
+                let said = if matches!(kind, Some(NodeType::Html)) || element != around {
+                    language.clone()
+                } else {
+                    said
+                };
+                if let Some(slot) = said_of.get_mut(i) {
+                    *slot = said;
+                }
+                if let Some(slot) = lang_of.get_mut(i) {
+                    *slot = language;
                 }
                 if let Some(slot) = in_head.get_mut(i) {
                     *slot = head;
@@ -366,8 +388,24 @@ fn text_attribute(attrs: &[AttributeType], which: Attr) -> Option<String> {
 
 /// Removes the elements that have no content on any page and none in their descendants, and
 /// renumbers the elements in the structure ops of `pages`. The rows and cells of a table that
-/// has content stay, so its rows keep their columns.
+/// has content stay, so its rows keep their columns. A begin op followed by its end op, as
+/// around a link annotation that was removed, is removed first.
 pub(crate) fn prune(tree: &mut StructureTree, pages: &mut [PdfPage]) {
+    for page in pages.iter_mut() {
+        let ops = std::mem::take(&mut page.ops);
+        for op in ops {
+            let empty = match (page.ops.last(), &op) {
+                (Some(Op::BeginStructElement { .. }), Op::EndStructElement)
+                | (Some(Op::BeginArtifact), Op::EndArtifact) => true,
+                _ => false,
+            };
+            if empty {
+                page.ops.pop();
+            } else {
+                page.ops.push(op);
+            }
+        }
+    }
     let n = tree.elements.len();
     let mut keep = vec![false; n];
     let mark = |keep: &mut Vec<bool>, start: usize| {

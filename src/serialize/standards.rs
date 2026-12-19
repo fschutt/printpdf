@@ -244,8 +244,7 @@ pub(super) fn apply(
         doc.version = "1.4".to_string();
     }
     // PDF/UA-1 is based on PDF 1.7. A standard that fixes the version (PDF/A, PDF/X) keeps it.
-    let pdf_ua = (pdf.structure.pdf_ua || *conformance == PdfConformance::UA_2014_PDF_1_6)
-        && !pdf.structure.is_empty();
+    let pdf_ua = claims_pdf_ua(pdf);
     if pdf_ua
         && matches!(conformance, PdfConformance::Custom(_))
         && doc.version.as_str() < "1.7"
@@ -399,7 +398,16 @@ fn add_cid_sets(doc: &mut Document) {
 /// Removes the `/C` entry of annotations when it holds three numbers (an RGB colour). Returns
 /// whether it removed one.
 fn drop_rgb_annotation_colors(doc: &mut Document) -> bool {
+    let drop_rgb = |annotation: &mut LoDictionary| {
+        let rgb = matches!(annotation.get(b"C"), Ok(Array(c)) if c.len() == 3);
+        if rgb {
+            annotation.remove(b"C");
+        }
+        rgb
+    };
     let mut removed = false;
+    // Annotations that are objects of their own, as in a tagged document.
+    let mut referenced = Vec::new();
     for object in doc.objects.values_mut() {
         let Dictionary(page) = object else {
             continue;
@@ -411,16 +419,26 @@ fn drop_rgb_annotation_colors(doc: &mut Document) -> bool {
             continue;
         };
         for annotation in annotations.iter_mut() {
-            let Dictionary(annotation) = annotation else {
-                continue;
-            };
-            if matches!(annotation.get(b"C"), Ok(Array(c)) if c.len() == 3) {
-                annotation.remove(b"C");
-                removed = true;
+            match annotation {
+                Dictionary(annotation) => removed |= drop_rgb(annotation),
+                Reference(id) => referenced.push(*id),
+                _ => {}
             }
         }
     }
+    for id in referenced {
+        if let Some(Dictionary(annotation)) = doc.objects.get_mut(&id) {
+            removed |= drop_rgb(annotation);
+        }
+    }
     removed
+}
+
+/// Whether the document claims PDF/UA-1: it has a structure tree, and
+/// [`crate::StructureTree::pdf_ua`] or the conformance asks for PDF/UA.
+pub(crate) fn claims_pdf_ua(pdf: &PdfDocument) -> bool {
+    (pdf.structure.pdf_ua || pdf.metadata.info.conformance == PdfConformance::UA_2014_PDF_1_6)
+        && !pdf.structure.is_empty()
 }
 
 /// The number of glyphs of a TrueType font file (`maxp`).

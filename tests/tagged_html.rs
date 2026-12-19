@@ -25,10 +25,14 @@ const HTML: &str = r#"<html lang="en-US">
 </html>"#;
 
 fn render(options: &GeneratePdfOptions) -> (PdfDocument, Vec<PdfWarnMsg>) {
+    render_html(HTML, options)
+}
+
+fn render_html(html: &str, options: &GeneratePdfOptions) -> (PdfDocument, Vec<PdfWarnMsg>) {
     let mut fonts = BTreeMap::new();
     fonts.insert("Roboto".to_string(), Base64OrRaw::Raw(FONT.to_vec()));
     let mut warnings = Vec::new();
-    let doc = PdfDocument::from_html(HTML, &BTreeMap::new(), &fonts, options, &mut warnings)
+    let doc = PdfDocument::from_html(html, &BTreeMap::new(), &fonts, options, &mut warnings)
         .unwrap_or_else(|e| panic!("from_html failed: {e}"));
     (doc, warnings)
 }
@@ -147,6 +151,41 @@ fn the_structure_tree_follows_the_html_elements() {
     let content = String::from_utf8_lossy(&doc.get_page_content(page_id)).into_owned();
     assert!(content.contains("/Artifact BMC"), "{content}");
     assert!(content.contains("/MCID 0"), "{content}");
+}
+
+#[test]
+fn languages_empty_cells_and_removed_links() {
+    let html = r#"<html lang="en">
+<body style="font-family: Roboto">
+<div lang="de"><p lang="en">Hello</p><p>Hallo</p></div>
+<table><tbody><tr><td>A</td><td></td><td>C</td></tr></tbody></table>
+<p><a href="#nowhere">Nowhere</a></p>
+</body>
+</html>"#;
+    let (doc, _) = render_html(html, &tagged_options());
+    let bytes = save(&doc);
+    let doc = Document::load_mem(&bytes).expect("the file loads");
+    let catalog = doc.catalog().expect("catalog");
+    let root = dict(&doc, catalog.get(b"StructTreeRoot").expect("/StructTreeRoot"));
+    let document = child(&doc, root, "Document", 0);
+    assert_eq!(roles(&doc, document), ["Div", "Table", "P"]);
+    let lang = |d: &Dictionary| d.get(b"Lang").and_then(Object::as_str).ok().map(<[u8]>::to_vec);
+
+    // An element in the document language inside one in another language says so.
+    let div = child(&doc, document, "Div", 0);
+    assert_eq!(lang(div).as_deref(), Some(&b"de"[..]));
+    assert_eq!(lang(child(&doc, div, "P", 0)).as_deref(), Some(&b"en"[..]));
+    assert_eq!(lang(child(&doc, div, "P", 1)), None);
+
+    // The empty cell stays between its neighbours.
+    let table = child(&doc, document, "Table", 0);
+    let row = child(&doc, child(&doc, table, "TBody", 0), "TR", 0);
+    let cells: Vec<usize> = elements(&doc, row).iter().map(|(_, d)| kids(d).len()).collect();
+    assert_eq!(cells.len(), 3, "{cells:?}");
+    assert!(cells[0] > 0 && cells[1] == 0 && cells[2] > 0, "{cells:?}");
+
+    // A link to an id that no element has is removed, and so is its element.
+    assert!(roles(&doc, child(&doc, document, "P", 0)).is_empty());
 }
 
 #[test]
