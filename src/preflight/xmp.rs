@@ -41,6 +41,8 @@ pub(crate) struct Reader<'a> {
     /// The end of an empty-element tag, given by the next call.
     pending_end: Option<&'a str>,
     failed: bool,
+    /// Keeps a reference that is not valid (`&nbsp;`, a bare `&`) as it is instead of stopping.
+    lenient: bool,
 }
 
 impl<'a> Reader<'a> {
@@ -52,6 +54,25 @@ impl<'a> Reader<'a> {
             roots: 0,
             pending_end: None,
             failed: false,
+            lenient: false,
+        }
+    }
+
+    /// A reader that keeps invalid references as they are, for reading values out of packets
+    /// that are not quite well-formed. Tags must still nest.
+    pub(crate) fn lenient(text: &'a str) -> Self {
+        Reader {
+            lenient: true,
+            ..Reader::new(text)
+        }
+    }
+
+    /// `raw` with its references resolved; see [`unescape`]. A lenient reader keeps `raw` when it
+    /// has a reference that is not valid.
+    fn unescape(&self, raw: &str, at: usize, attribute: bool) -> Result<String, String> {
+        match unescape(raw, at, attribute) {
+            Err(_) if self.lenient => Ok(raw.to_string()),
+            other => other,
         }
     }
 
@@ -106,7 +127,7 @@ impl<'a> Reader<'a> {
                     }
                     return Err(format!("text outside of the root element at byte {at}"));
                 }
-                return unescape(raw, at, false).map(|t| Some(Event::Text(t)));
+                return self.unescape(raw, at, false).map(|t| Some(Event::Text(t)));
             }
 
             if rest.starts_with("<!--") {
@@ -249,7 +270,8 @@ impl<'a> Reader<'a> {
             if raw.contains('<') {
                 return Err(format!("the attribute value at byte {j} contains a <"));
             }
-            attributes.push((attr, unescape(raw, value_start, true)?));
+            let value = self.unescape(raw, value_start, true)?;
+            attributes.push((attr, value));
             j = value_start.saturating_add(len).saturating_add(1);
         };
 
@@ -353,7 +375,8 @@ fn namespace<'s>(
 }
 
 /// The local name of `qname` if it is in the PDF/A identification namespace. Attributes without
-/// a prefix are in no namespace.
+/// a prefix are in no namespace. The prefix `pdfaid` counts when the packet does not declare it,
+/// as some writers leave the declaration out.
 fn pdfaid_local<'n>(
     scopes: &[Vec<(Option<&str>, String)>],
     qname: &'n str,
@@ -364,14 +387,18 @@ fn pdfaid_local<'n>(
         None if attribute => return None,
         None => (None, qname),
     };
-    (namespace(scopes, prefix) == Some(PDFAID_NS)).then_some(local)
+    match namespace(scopes, prefix) {
+        Some(uri) => (uri == PDFAID_NS).then_some(local),
+        None => (prefix == Some("pdfaid")).then_some(local),
+    }
 }
 
 /// `pdfaid:part` and `pdfaid:conformance` of an XMP packet, as elements or as attributes, with
-/// any prefix bound to the PDF/A identification namespace. Values found before a
-/// well-formedness error are kept; empty values count as missing.
+/// any prefix bound to the PDF/A identification namespace. The packet is read leniently (an
+/// invalid reference such as `&nbsp;` stays as it is) and values found before an error in the
+/// nesting of the tags are kept; empty values count as missing.
 pub(crate) fn pdfa_id(text: &str) -> (Option<String>, Option<String>) {
-    let mut reader = Reader::new(text);
+    let mut reader = Reader::lenient(text);
     let mut scopes: Vec<Vec<(Option<&str>, String)>> = Vec::new();
     let mut part: Option<String> = None;
     let mut conformance: Option<String> = None;
@@ -513,12 +540,23 @@ mod tests {
             id("<r><part xmlns=\"http://www.aiim.org/pdfa/ns/id/\">1</part></r>"),
             (Some("1".to_string()), None)
         );
-        // Another namespace, a prefix that is not declared, or a name in a comment, do not count.
+        // Another namespace, or a name in a comment, do not count.
         assert_eq!(
             id("<r xmlns:pdfaid=\"urn:other\"><pdfaid:part>2</pdfaid:part></r>"),
             (None, None)
         );
-        assert_eq!(id("<r><pdfaid:part>2</pdfaid:part></r>"), (None, None));
+        // An undeclared `pdfaid` prefix counts; another undeclared prefix does not.
+        assert_eq!(
+            id("<r><pdfaid:part>2</pdfaid:part></r>"),
+            (Some("2".to_string()), None)
+        );
+        assert_eq!(id("<r><p:part>2</p:part></r>"), (None, None));
+        // Invalid references before the values do not hide them.
+        assert_eq!(
+            id("<r xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\"><t>A & B&nbsp;</t>\
+                <pdfaid:part>1</pdfaid:part></r>"),
+            (Some("1".to_string()), None)
+        );
         assert_eq!(
             id(
                 "<r xmlns:p=\"http://www.aiim.org/pdfa/ns/id/\"><!-- <p:part>1</p:part> -->\

@@ -38,12 +38,12 @@ fn tag_at(text: &str) -> Option<(bool, String, usize)> {
     {
         return None;
     }
-    // The tag ends at the first `>` outside of a quoted value. A `<` cannot be in a tag, so the
-    // scan stops there: each byte is read by at most one scan.
+    // The tag ends at the first `>` outside of a quoted value. A `<` outside of a quoted value
+    // ends the scan: no tag can contain it, so the scans stay short.
     let mut quote: Option<char> = None;
     for (i, c) in text.char_indices().skip(1) {
         match (quote, c) {
-            (_, '<') => return None,
+            (None, '<') => return None,
             (Some(q), c) if c == q => quote = None,
             (Some(_), _) => {}
             (None, '"' | '\'') => quote = Some(c),
@@ -173,6 +173,12 @@ mod tests {
         // Whole names only.
         assert_eq!(clean("<scripts>x</scripts>"), "<scripts>x</scripts>");
         assert_eq!(clean("<script\u{e9}>x"), "<script\u{e9}>x");
+        // A `<` in a quoted value is part of the value.
+        assert_eq!(clean("<script data-x=\"a<b\">if (a && b) {}</script>y"), "y");
+        assert_eq!(
+            clean("<p title=\"<script>\">x</p><p>y</p><script>z</script>"),
+            "<p title=\"<script>\">x</p><p>y</p>"
+        );
         // Comments and CDATA are copied.
         assert_eq!(
             clean("<p><!-- <script> --></p>"),
