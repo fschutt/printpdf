@@ -306,8 +306,8 @@ pub(super) fn apply(
         warnings.push(PdfWarnMsg::warning(
             0,
             0,
-            "the document has XMP extensions, but its conformance writes no XMP metadata, so they \
-             are left out. Use a PDF/A or PDF/X conformance."
+            "XMP extensions are skipped because the conformance writes no XMP metadata. Use a PDF/A \
+             or PDF/X conformance."
                 .to_string(),
         ));
     }

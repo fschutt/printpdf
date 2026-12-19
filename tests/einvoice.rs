@@ -1,10 +1,8 @@
-//! Hybrid e-invoices (feature `invoices`, `PdfDocument::add_einvoice_attachment`): the PDF/A-3
-//! container that ZUGFeRD, Factur-X and XRechnung ask for, read back with lopdf rather than with
-//! printpdf's own parser.
+//! Tests `PdfDocument::add_einvoice_attachment` (feature `invoices`) by reading the output with
+//! lopdf instead of printpdf's own parser.
 //!
-//! The reference validators (veraPDF, Mustang, KoSIT) run on the `einvoice` example in the CI job
-//! `einvoice-validation` (scripts/validate-einvoice.sh). veraPDF also runs here when it is on the
-//! PATH; `PRINTPDF_VERAPDF=1` makes a missing veraPDF a failure.
+//! - The CI job `einvoice-validation` runs veraPDF, Mustang and KoSIT on the `einvoice` example.
+//! - veraPDF also runs here when it is on the PATH; `PRINTPDF_VERAPDF=1` makes it required.
 #![cfg(feature = "invoices")]
 
 use lopdf::{Dictionary, Document, Object};
@@ -14,7 +12,7 @@ const FONT: &[u8] = include_bytes!("../examples/assets/fonts/RobotoMedium.ttf");
 const EN16931_XML: &[u8] = include_bytes!("assets/einvoice/en16931-cii.xml");
 const XRECHNUNG_XML: &[u8] = include_bytes!("assets/einvoice/xrechnung-cii.xml");
 
-/// One page with text in an embedded font, which PDF/A needs.
+/// Returns one page of text in an embedded font, as PDF/A requires.
 fn document() -> PdfDocument {
     let mut doc = PdfDocument::new("Rechnung RE-2026-0042");
     let font = ParsedFont::from_bytes(FONT, 0, &mut Vec::new()).expect("font");
@@ -58,13 +56,13 @@ fn text(object: &Object) -> String {
     String::from_utf8(object.as_str().expect("a string").to_vec()).expect("UTF-8")
 }
 
-/// What a receiver looks for, checked for one profile.
+/// Checks the attachment, catalog entries and XMP of one e-invoice.
 fn check_container(bytes: &[u8], xml: &[u8], file_name: &str, relationship: &[u8], level: &str, version: &str) {
     assert!(bytes.starts_with(b"%PDF-1.7"), "PDF/A-3 is based on PDF 1.7");
     let doc = Document::load_mem(bytes).expect("lopdf reads the file");
     let catalog = doc.catalog().expect("catalog");
 
-    // /AF: the file belongs to the document.
+    // The catalog /AF associates the file with the document.
     let af = catalog.get(b"AF").and_then(Object::as_array).expect("/AF in the catalog");
     assert_eq!(af.len(), 1);
     let filespec = dict(&doc, &af[0]);
@@ -73,7 +71,7 @@ fn check_container(bytes: &[u8], xml: &[u8], file_name: &str, relationship: &[u8
     assert_eq!(text(filespec.get(b"UF").unwrap()), file_name);
     assert_eq!(name(filespec.get(b"AFRelationship").unwrap()), relationship);
 
-    // The embedded file: MIME type, size, date, and the exact bytes.
+    // Embedded file stream with MIME type, size, date and the unchanged bytes.
     let ef = dict(&doc, filespec.get(b"EF").unwrap());
     let stream_id = ef.get(b"F").and_then(Object::as_reference).expect("/EF /F");
     let stream = doc.get_object(stream_id).and_then(Object::as_stream).expect("embedded file stream");
@@ -92,7 +90,7 @@ fn check_container(bytes: &[u8], xml: &[u8], file_name: &str, relationship: &[u8
     assert_eq!(text(&entries[0]), file_name);
     assert_eq!(entries[1], af[0]);
 
-    // XMP: PDF/A-3b, the fx properties, and the extension schema that declares them.
+    // XMP with PDF/A-3b identification, fx properties and their extension schema.
     let metadata_id = catalog.get(b"Metadata").and_then(Object::as_reference).expect("/Metadata");
     let metadata = doc.get_object(metadata_id).and_then(Object::as_stream).expect("XMP stream");
     assert!(metadata.dict.get(b"Filter").is_err(), "PDF/A: the XMP stream is not compressed");
@@ -173,7 +171,7 @@ fn parsing_reads_the_xml_back() {
     assert_eq!(a.data, XRECHNUNG_XML);
 }
 
-/// veraPDF, when installed (see tests/pdfa_output.rs for the same pattern).
+/// Runs veraPDF when installed, as tests/pdfa_output.rs does.
 #[test]
 fn verapdf_accepts_both_profiles_as_pdfa_3b() {
     for (xml, profile) in [(EN16931_XML, EInvoiceProfile::En16931), (XRECHNUNG_XML, EInvoiceProfile::XRechnung)] {

@@ -1,18 +1,19 @@
 //! Embedded files (file attachments) of a document.
 //!
-//! [`PdfDocument::attachments`](crate::PdfDocument::attachments) holds the files. Saving writes
-//! each one as an embedded file stream with its MIME type, size and date, a file specification
-//! with its `/AFRelationship`, an entry in the `/EmbeddedFiles` name tree (which viewers list)
-//! and an entry in the `/AF` array of the catalog (the files associated with the document).
+//! Saving writes each file in [`PdfDocument::attachments`](crate::PdfDocument::attachments) as:
 //!
-//! Properties that describe an attachment in the XMP metadata of the document, such as the
-//! Factur-X properties of an e-invoice, are an [`XmpExtension`](crate::XmpExtension) of
-//! [`XmpMetadata`](crate::XmpMetadata). `PdfDocument::add_einvoice_attachment` (feature
-//! `invoices`) sets both.
+//! - an embedded file stream with MIME type, size and modification date
+//! - a file specification with `/AFRelationship`
+//! - an entry in the `/EmbeddedFiles` name tree, which PDF viewers list
+//! - an entry in the catalog `/AF` array of files associated with the document
 //!
-//! Only PDF/A-3 allows arbitrary embedded files: saving a PDF/A-1 or PDF/A-2 document with
-//! attachments warns. Parsing reads the files of the `/EmbeddedFiles` name tree back, without
-//! the XMP metadata.
+//! XMP properties that describe an attachment, such as the Factur-X properties of an
+//! e-invoice, belong in [`XmpMetadata::extensions`](crate::XmpMetadata::extensions).
+//! `PdfDocument::add_einvoice_attachment` (feature `invoices`) sets both.
+//!
+//! PDF/A-3 is the only PDF/A part that allows arbitrary attachments; saving a PDF/A-1 or
+//! PDF/A-2 document with attachments warns. Parsing reads the files of the `/EmbeddedFiles`
+//! name tree.
 //!
 //! # Examples
 //!
@@ -45,29 +46,29 @@ use serde_derive::{Deserialize, Serialize};
 
 use crate::{DateTime, PdfDocument, PdfWarnMsg};
 
-/// A file embedded in the PDF.
+/// File embedded in the PDF.
 ///
-/// Serialized to JSON with camelCase field names; `data` is a base64 string (a number array is
-/// accepted on input).
+/// Serialized to JSON with camelCase field names. `data` is written as a base64 string; a number
+/// array is accepted on input.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileAttachment {
-    /// The file name (`/F` and `/UF` of the file specification), such as `factur-x.xml`.
+    /// File name (`/F` and `/UF`), such as `factur-x.xml`.
     pub name: String,
-    /// The content of the file.
+    /// File content.
     #[serde(with = "base64_bytes")]
     pub data: Vec<u8>,
-    /// The MIME type (`/Subtype` of the embedded file), such as `text/xml`. PDF/A-3 requires it.
+    /// MIME type (`/Subtype`), such as `text/xml`. Required by PDF/A-3.
     #[serde(default = "default_mime_type")]
     pub mime_type: String,
-    /// A description for people (`/Desc`).
+    /// Description shown by PDF viewers (`/Desc`).
     #[serde(default)]
     pub description: Option<String>,
-    /// How the file relates to the document (`/AFRelationship`). PDF/A-3 requires it.
+    /// Relationship to the document (`/AFRelationship`). Required by PDF/A-3.
     #[serde(default)]
     pub relationship: AfRelationship,
-    /// When the file was last changed (`/Params /ModDate`). `None` takes the modification date
-    /// of the document.
+    /// Modification date (`/Params /ModDate`); defaults to the modification date of the
+    /// document.
     #[serde(default)]
     pub modification_date: Option<DateTime>,
 }
@@ -77,8 +78,8 @@ fn default_mime_type() -> String {
 }
 
 impl FileAttachment {
-    /// A file with the MIME type `application/octet-stream`, the relationship `Unspecified` and no
-    /// description.
+    /// Creates an attachment with MIME type `application/octet-stream`, relationship
+    /// `Unspecified` and no description.
     pub fn new(name: &str, data: Vec<u8>) -> Self {
         Self {
             name: name.to_string(),
@@ -91,28 +92,27 @@ impl FileAttachment {
     }
 }
 
-/// How an embedded file relates to the document (`/AFRelationship`, ISO 32000-2, PDF/A-3).
+/// Relationship of an embedded file to the document (`/AFRelationship`, ISO 32000-2).
 ///
 /// Serialized to JSON in kebab-case (`"alternative"`).
 #[derive(Debug, Copy, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum AfRelationship {
-    /// The file is the source the document was made from.
+    /// Source the document was created from.
     Source,
-    /// The file holds data that the document uses or shows.
+    /// Data that the document uses or displays.
     Data,
-    /// The file is the content of the document in another form, such as the XML of an
-    /// e-invoice.
+    /// Same content in another format, such as the XML of an e-invoice.
     Alternative,
-    /// The file adds to what the document shows.
+    /// Supplementary content.
     Supplement,
-    /// None of the others, or not known.
+    /// Unknown or other relationship.
     #[default]
     Unspecified,
 }
 
 impl AfRelationship {
-    /// The PDF name: `Source`, `Data`, `Alternative`, `Supplement` or `Unspecified`.
+    /// Returns the PDF name, such as `Alternative`.
     pub fn name(self) -> &'static str {
         match self {
             AfRelationship::Source => "Source",
@@ -123,7 +123,7 @@ impl AfRelationship {
         }
     }
 
-    /// The relationship that `name` names; an unknown name is `Unspecified`.
+    /// Parses a PDF name; unknown names return `Unspecified`.
     pub fn from_name(name: &[u8]) -> Self {
         match name {
             b"Source" => AfRelationship::Source,
@@ -135,7 +135,7 @@ impl AfRelationship {
     }
 }
 
-/// A PDF text string: literal for ASCII, UTF-16BE with byte order mark otherwise.
+/// Encodes a PDF text string, as a literal for ASCII and as UTF-16BE with BOM otherwise.
 fn text_string(text: &str) -> Object {
     if text.is_ascii() {
         return Object::String(text.as_bytes().to_vec(), StringFormat::Literal);
@@ -199,7 +199,7 @@ pub(crate) fn write(pdf: &PdfDocument, doc: &mut Document, catalog: &mut LoDicti
         entries.push((attachment.name.as_str(), doc.add_object(filespec)));
     }
 
-    // /AF in the order of the attachments; the name tree sorted by name, as name trees are.
+    // /AF keeps the attachment order; name tree keys must be sorted.
     catalog.set("AF", Array(entries.iter().map(|(_, id)| Reference(*id)).collect()));
     let mut sorted = entries;
     sorted.sort_by(|a, b| a.0.cmp(b.0));
@@ -216,7 +216,7 @@ pub(crate) fn write(pdf: &PdfDocument, doc: &mut Document, catalog: &mut LoDicti
     catalog.set("Names", Object::Dictionary(name_dict));
 }
 
-/// Deepest `/Kids` nesting of the name tree that [`read`] follows.
+/// Maximum `/Kids` depth of the name tree that [`read`] follows.
 const MAX_NAME_TREE_DEPTH: usize = 32;
 
 /// Reads the files of the `/EmbeddedFiles` name tree of `doc`.
@@ -324,7 +324,7 @@ fn read_filespec(doc: &Document, spec: &LoDictionary, warnings: &mut Vec<PdfWarn
     })
 }
 
-/// Serde for bytes: a base64 string on output, a base64 string or a number array on input.
+/// Serializes bytes as base64 and deserializes base64 or a number array.
 mod base64_bytes {
     use base64::Engine;
     use serde::{de::Error, Deserialize, Deserializer, Serializer};

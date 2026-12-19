@@ -1,5 +1,5 @@
-//! Embedded files (`PdfDocument::attachments`) and XMP extensions (`XmpMetadata::extensions`):
-//! what saving writes, read back with lopdf, and what parsing reads back.
+//! Tests embedded files (`PdfDocument::attachments`) and XMP extensions
+//! (`XmpMetadata::extensions`) with lopdf and with a parse round trip.
 
 use lopdf::{Document, Object};
 use printpdf::*;
@@ -41,7 +41,7 @@ fn attachments_are_in_af_and_in_the_sorted_name_tree() {
         .map(|k| k.as_str().unwrap().to_vec())
         .collect();
     assert_eq!(keys, [b"a.bin".to_vec(), b"b.csv".to_vec()], "name tree keys are sorted");
-    // /AF keeps the order of the attachments: b.csv first.
+    // /AF keeps the attachment order, so b.csv is first.
     let first = pdf.get_dictionary(af[0].as_reference().unwrap()).unwrap();
     assert_eq!(first.get(b"AFRelationship").and_then(Object::as_name).unwrap(), b"Data");
 }
@@ -89,11 +89,7 @@ fn extension() -> XmpExtension {
         schema: "Example Archive Schema".to_string(),
         namespace_uri: "urn:example:archive:1#".to_string(),
         prefix: "arc".to_string(),
-        properties: vec![XmpProperty {
-            name: "RecordId".to_string(),
-            value: "A-2026-17 & more".to_string(),
-            description: "The id of the record".to_string(),
-        }],
+        properties: vec![XmpProperty::text("RecordId", "A-2026-17 & more", "The id of the record")],
     }
 }
 
@@ -134,7 +130,7 @@ fn json_keeps_attachments_and_extensions() {
     let back: PdfDocument = serde_json::from_str(&json).unwrap();
     assert_eq!(back.attachments, doc.attachments);
     assert_eq!(back.metadata.xmp, doc.metadata.xmp);
-    // Documents without the new fields still read.
+    // JSON without the new fields still deserializes.
     let old: PdfDocument = serde_json::from_str(r#"{"metadata":{"info":{}},"resources":{},"bookmarks":{},"pages":[]}"#)
         .or_else(|_| serde_json::from_str(&serde_json::to_string(&PdfDocument::new("x")).unwrap()))
         .unwrap();

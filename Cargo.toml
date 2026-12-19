@@ -196,8 +196,7 @@ html_multithreaded = [
   "azul-layout/font_loading_multithreaded",
 ]
 # Hybrid e-invoices (ZUGFeRD 2.x / Factur-X 1.0 / XRechnung): `PdfDocument::add_einvoice_attachment`
-# adds the CII XML to a document as an attachment with the Factur-X XMP extension, as PDF/A-3b.
-# The XML and the visible invoice come from the caller (see src/invoice.rs).
+# attaches a CII XML with the Factur-X XMP extension and sets PDF/A-3b.
 invoices = ["html"]
 # SVG support
 # NOTE: azul-layout's `svg` feature references `crate::cpurender` (in xml/svg.rs) without

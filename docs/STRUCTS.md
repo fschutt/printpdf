@@ -121,7 +121,9 @@ interface XmpExtension {
     schema: string;        // "Factur-X PDFA Extension Schema"
     namespaceUri: string;  // "urn:factur-x:pdfa:CrossIndustryDocument:invoice:1p0#"
     prefix: string;        // "fx"
-    properties: { name: string; value: string; description: string }[];
+    // valueType defaults to "Text"; other simple XMP types are "Integer", "Boolean", "Date",
+    // "Real", "URI", "URL", "MIMEType", "Locale" and "AgentName".
+    properties: { name: string; value: string; description: string; valueType?: string }[];
 }
 ```
 

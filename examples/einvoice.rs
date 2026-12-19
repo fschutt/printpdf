@@ -1,10 +1,8 @@
-//! A hybrid e-invoice: the invoice as HTML for people, the CII XML inside the PDF for software.
-//! The two are made separately; `add_einvoice_attachment` joins them.
+//! Builds a hybrid e-invoice from an HTML invoice and a separate CII XML file.
 //!
 //! Run: cargo run --release --example einvoice --features invoices -- [en16931|xrechnung] [out.pdf]
 //!
-//! The XML is one of the fixtures in tests/assets/einvoice. `scripts/validate-einvoice.sh` checks
-//! the output with veraPDF, Mustang and the KoSIT validator.
+//! The XML comes from tests/assets/einvoice. Validate the output with scripts/validate-einvoice.sh.
 
 use std::collections::BTreeMap;
 
@@ -63,7 +61,7 @@ fn main() {
     doc.metadata.info.creator = "printpdf einvoice example".to_string();
     doc.metadata.info.producer = "printpdf".to_string();
 
-    // The visible invoice is done; the XML is attached as the profile asks.
+    // Attach the XML to the finished visible invoice.
     if let Err(e) = doc.add_einvoice_attachment(xml.to_vec(), &EInvoiceOptions::new(profile)) {
         eprintln!("{e}");
         std::process::exit(1);

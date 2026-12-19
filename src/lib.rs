@@ -621,7 +621,7 @@ pub struct PdfDocument {
     pub bookmarks: PageAnnotMap,
     /// The pages in reading order. The first page has index 0 here.
     pub pages: Vec<PdfPage>,
-    /// Files embedded in the PDF (see [`attachment`]).
+    /// Embedded files (see [`attachment`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<FileAttachment>,
 }
@@ -1312,7 +1312,7 @@ pub struct PdfMetadata {
 }
 
 impl PdfMetadata {
-    // The XMP packet: the template filled with the fields of `info`, and the extensions.
+    // Returns the XMP packet with the fields of `info` and the extensions.
     pub(crate) fn xmp_metadata_string(&self) -> String {
         let extensions = self.xmp.as_ref().map(|x| x.extensions.as_slice()).unwrap_or_default();
         crate::xmp::add_extensions(self.xmp_template_string(), extensions)
@@ -1401,8 +1401,7 @@ pub struct XmpMetadata {
     /// leave it empty.
     #[serde(default)]
     pub rendition_class: Option<String>,
-    /// Properties in namespaces of their own, each with the extension schema that PDF/A asks
-    /// for (see [`xmp`]), such as the Factur-X properties of an e-invoice.
+    /// Custom XMP namespaces, such as the Factur-X properties of an e-invoice (see [`xmp`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extensions: Vec<XmpExtension>,
 }

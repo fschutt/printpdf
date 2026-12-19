@@ -1,21 +1,18 @@
 #!/usr/bin/env bash
-# Validates hybrid e-invoices (ZUGFeRD / Factur-X / XRechnung PDFs) with the reference tools:
+# Validates ZUGFeRD / Factur-X / XRechnung PDFs with the reference tools.
 #
-#   veraPDF   PDF/A-3b (ISO 19005-3), the container
-#   Mustang   the ZUGFeRD / Factur-X rules: XMP vs. XML (BR-HYBRID-*), XSD, EN 16931 and
-#             profile Schematron, arithmetic. Mustang only warns about PDF/A problems since
-#             2.19, which is why veraPDF runs on its own.
-#   KoSIT     the official XRechnung validator (Koordinierungsstelle für IT-Standards) with the
-#             XRechnung configuration, on the XML extracted from the PDF. Profile xrechnung only.
+# - veraPDF checks PDF/A-3b (ISO 19005-3). It runs separately because Mustang 2.19+ reports
+#   PDF/A problems as warnings only.
+# - Mustang checks XMP vs. XML (BR-HYBRID-*), XSD, EN 16931 and profile Schematron, and totals.
+# - KoSIT checks the extracted XML with the XRechnung configuration (profile xrechnung only).
 #
 # Usage:
 #   scripts/validate-einvoice.sh fetch <tools-dir>
-#       downloads the pinned Mustang CLI, KoSIT validator and XRechnung configuration and
-#       checks their SHA-256 sums
+#       Downloads Mustang, KoSIT and the XRechnung configuration and verifies their SHA-256.
 #   scripts/validate-einvoice.sh check <tools-dir> <file.pdf> <en16931|xrechnung> <expected.xml>
-#       runs the three validators; exits non-zero on the first failure
+#       Runs the validators and exits non-zero on the first failure.
 #
-# Environment: JAVA (default: java), VERAPDF (default: verapdf; CI runs the Docker image).
+# Environment: JAVA (default java), VERAPDF (default verapdf; CI uses scripts/verapdf-docker.sh).
 set -euo pipefail
 
 MUSTANG_VERSION=2.27.0
