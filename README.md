@@ -18,6 +18,7 @@
 - Layers (read / write)
 - Graphics: lines, shapes, bezier curves, SVG content (read / write)
 - Gradients: axial and radial (read / write), also from CSS `linear-gradient` and `radial-gradient` in HTML
+- Patterns: tiling and shading patterns as fill and stroke colors (read / write)
 - Images encoding / decoding (read support: experimental / write supported with `image`)
 - Embedded fonts, Unicode support (read support: experimental / write)
 - Minifying file size (auto-subsetting fonts)
