@@ -163,6 +163,18 @@ pub fn win_ansi_char(b: u8) -> char {
     }
 }
 
+/// The WinAnsi code of `c`, `None` if the encoding has no code for it. The inverse of
+/// [`win_ansi_char`] for the printable characters.
+pub(crate) fn win_ansi_byte(c: char) -> Option<u8> {
+    match u32::from(c) {
+        cp @ (0x20..=0x7E | 0xA0..=0xFF) => u8::try_from(cp).ok(),
+        // Only 0x80..=0x9F differ from Latin-1.
+        // The undefined codes decode to U+FFFD, which has no code.
+        _ if c == char::REPLACEMENT_CHARACTER => None,
+        _ => (0x80u8..=0x9F).find(|&code| win_ansi_char(code) == c),
+    }
+}
+
 /// Decodes the bytes of a text-showing operator of a simple (one byte per code) font.
 ///
 /// Each byte is looked up in the font's `/ToUnicode` CMap when there is one, and decoded as
@@ -441,10 +453,7 @@ pub fn encode_text_items(items: &[TextItem]) -> Vec<Object> {
 /// [`PdfSaveOptions::optimize`](crate::PdfSaveOptions::optimize) drops the span where the
 /// glyphs read as `text` anyway ([`crate::optimize_text`]).
 pub fn actual_text_span(text: &str) -> crate::Op {
-    let mut data = vec![0xFE, 0xFF];
-    for u in text.encode_utf16() {
-        data.extend_from_slice(&u.to_be_bytes());
-    }
+    let data = crate::text_string::utf16be(text);
     let mut map = std::collections::BTreeMap::new();
     map.insert(
         "ActualText".to_string(),
