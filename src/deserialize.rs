@@ -920,7 +920,7 @@ fn parse_shading_dict(
     doc: &LopdfDocument,
     dict: &LopdfDictionary,
 ) -> Result<crate::Shading, String> {
-    use crate::object::{dict_of, number_array, resolve};
+    use crate::object::{dict_of, number as as_f32, number_array, resolve};
 
     fn rgb(v: &[f32]) -> [f32; 3] {
         match *v {
