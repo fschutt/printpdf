@@ -34,6 +34,8 @@ use lopdf::{
     Dictionary as LopdfDictionary, Document as LopdfDocument, Object, ObjectId, Stream as LopdfStream,
 };
 
+use crate::object::{number, resolve as deref};
+
 use super::pattern::{pattern_space_names, read_scope_patterns, PatternCtx};
 use super::{
     convert_operations, decode_content, decode_limited, dictitem_from_lopdf_resolved, font_resources,
@@ -505,14 +507,6 @@ fn check_content(ops: &[Op], scope: Option<ScopeNames<'_>>) -> Result<(), String
     Ok(())
 }
 
-/// The object `object` refers to, one level deep.
-fn deref<'a>(doc: &'a LopdfDocument, object: &'a Object) -> &'a Object {
-    match object {
-        Object::Reference(id) => doc.get_object(*id).unwrap_or(object),
-        other => other,
-    }
-}
-
 /// `[a b c d e f]` as a matrix.
 fn parse_matrix(object: &Object) -> Option<CurTransMat> {
     let Object::Array(entries) = object else {
@@ -523,11 +517,7 @@ fn parse_matrix(object: &Object) -> Option<CurTransMat> {
         return None;
     }
     for (slot, entry) in matrix.iter_mut().zip(entries) {
-        *slot = match entry {
-            Object::Integer(i) => *i as f32,
-            Object::Real(r) => *r as f32,
-            _ => return None,
-        };
+        *slot = number(entry)?;
     }
     Some(CurTransMat::Raw(matrix))
 }

@@ -260,6 +260,8 @@ pub use attachment::*;
 pub mod xmp;
 // XML output with escaped values and checked names.
 pub(crate) mod xml;
+// Reading numbers, references and dictionaries of lopdf objects.
+pub(crate) mod object;
 pub use xmp::*;
 pub mod cmap;
 pub use cmap::*;

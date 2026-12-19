@@ -497,38 +497,13 @@ fn get_media_box(doc: &lopdf::Document, page_id: lopdf::ObjectId) -> Option<[f32
     let mut dict = doc.get_dictionary(page_id).ok()?;
     for _ in 0..MAX_INLINE_DEPTH {
         if let Ok(mb) = dict.get(b"MediaBox") {
-            let mb = match mb {
-                lopdf::Object::Reference(id) => doc.get_object(*id).ok()?,
-                other => other,
-            };
-            let arr = mb.as_array().ok()?;
-            if arr.len() != 4 {
-                return None;
-            }
-            let mut vals = [0.0_f32; 4];
-            for (val, obj) in vals.iter_mut().zip(arr.iter()) {
-                *val = lopdf_number(obj)?;
-            }
-            return Some([
-                vals[0].min(vals[2]),
-                vals[1].min(vals[3]),
-                vals[0].max(vals[2]),
-                vals[1].max(vals[3]),
-            ]);
+            return crate::object::rect(doc, mb);
         }
         // MediaBox is inheritable via the page tree
         let parent = dict.get(b"Parent").ok()?.as_reference().ok()?;
         dict = doc.get_dictionary(parent).ok()?;
     }
     None
-}
-
-fn lopdf_number(obj: &lopdf::Object) -> Option<f32> {
-    match obj {
-        lopdf::Object::Integer(i) => Some(*i as f32),
-        lopdf::Object::Real(r) => Some(*r as f32),
-        _ => None,
-    }
 }
 
 /// Converts an object of the svg2pdf output into a self-contained [`DictItem`], replacing every

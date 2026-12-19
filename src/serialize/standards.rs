@@ -24,7 +24,7 @@ use lopdf::{
 
 use super::icc_to_stream;
 use crate::{
-    color::IccProfile, IccProfileType, OutputIntent, PdfConformance, PdfDocument, PdfWarnMsg,
+    color::IccProfile, object::number, IccProfileType, OutputIntent, PdfConformance, PdfDocument, PdfWarnMsg,
 };
 
 /// The sRGB profile of PDF/A-2 and PDF/A-3 files (ICC version 4.2). A copy of `sRGB-v4.icc` of
@@ -116,14 +116,6 @@ fn scan_object(doc: &Document, object: &Object, key: Option<&[u8]>, usage: &mut 
         }
         Dictionary(dict) => scan_dictionary(doc, dict, usage, depth.saturating_add(1)),
         _ => {}
-    }
-}
-
-fn number(object: &Object) -> Option<f32> {
-    match object {
-        Object::Integer(i) => Some(*i as f32),
-        Object::Real(r) => Some(*r as f32),
-        _ => None,
     }
 }
 

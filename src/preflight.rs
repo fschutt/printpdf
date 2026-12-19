@@ -190,7 +190,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use lopdf::{Dictionary, Document, Object, ObjectId};
+use lopdf::{Document, ObjectId};
 use serde_derive::Serialize;
 
 use crate::{PdfConformance, PdfDocument, PdfParseErrorSeverity, PdfSaveOptions};
@@ -1003,11 +1003,4 @@ impl<'a> Run<'a> {
     }
 }
 
-/// The dictionary of an object that is a dictionary or a stream.
-pub(crate) fn dict_of(o: &Object) -> Option<&Dictionary> {
-    match o {
-        Object::Dictionary(d) => Some(d),
-        Object::Stream(s) => Some(&s.dict),
-        _ => None,
-    }
-}
+pub(crate) use crate::object::dict_of;

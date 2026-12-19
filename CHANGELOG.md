@@ -21,6 +21,10 @@ All notable changes to printpdf are documented in this file. The format follows
 - `PdfDocument` has the new field `attachments` and `XmpMetadata` the new field `extensions`. Code that builds either with a struct literal needs `..Default::default()`; `XmpMetadata` now implements `Default`.
 - Add the CI job `einvoice-validation`: veraPDF, Mustang and the KoSIT validator check the example invoices and the Order-X order, and the veraPDF tests run in CI.
 
+### Fixed
+
+- The PDF readers (`PdfDocument::parse`, `forms`, the SVG import, the PDF/A checks) read numbers, references, rectangles and dictionaries through one set of functions. A NaN, an infinite number or a real beyond the range of `f32` now counts as no number everywhere; before, some readers passed it on. A rectangle needs exactly four numbers.
+
 ### Security
 
 - `forms::fill_form` copied the operands of the colour operator in a field's `/DA` string into the new appearance stream without checking them, so a PDF could put any operators there. The `/DA` string is now parsed as a content stream (4 KiB at most), and only a valid `g`, `rg` or `k` colour and the `Tf` size are used.

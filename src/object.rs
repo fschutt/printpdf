@@ -1,0 +1,107 @@
+//! Reading lopdf objects: numbers, references, number arrays and dictionaries.
+//!
+//! The readers of the crate (`deserialize`, `forms`, the shading and pattern readers, the SVG
+//! import, the standards checks) take values from a PDF through these functions, so they all
+//! treat a malformed value the same way:
+//!
+//! - A number is an integer or a real that is finite as an `f32`. NaN, the infinities and reals
+//!   beyond the range of `f32` are no number.
+//! - References are followed through chains, with lopdf's cycle check. A dangling reference
+//!   stays the reference.
+
+use lopdf::{Dictionary, Document, Object};
+
+/// `object` as an `f32` if it is an integer or a real that is finite as an `f32`.
+pub(crate) fn number(object: &Object) -> Option<f32> {
+    let value = match object {
+        Object::Integer(i) => *i as f32,
+        Object::Real(r) => *r as f32,
+        _ => return None,
+    };
+    value.is_finite().then_some(value)
+}
+
+/// The entries of `array` that are numbers (see [`number`]), in order. Other entries are skipped.
+pub(crate) fn numbers(array: &[Object]) -> Vec<f32> {
+    array.iter().filter_map(number).collect()
+}
+
+/// `object` with its references followed, or `object` itself when a reference is dangling.
+pub(crate) fn resolve<'a>(doc: &'a Document, object: &'a Object) -> &'a Object {
+    doc.dereference(object).map_or(object, |(_, target)| target)
+}
+
+/// The `N` numbers of the array that `object` is or refers to. `None` if it is no array, or if
+/// it does not hold exactly `N` numbers.
+pub(crate) fn number_array<const N: usize>(doc: &Document, object: &Object) -> Option<[f32; N]> {
+    let array = resolve(doc, object).as_array().ok()?;
+    if array.len() != N {
+        return None;
+    }
+    <[f32; N]>::try_from(numbers(array)).ok()
+}
+
+/// The rectangle that `object` is or refers to, as `[llx, lly, urx, ury]` with the corners
+/// ordered: a PDF may give any two opposite corners.
+pub(crate) fn rect(doc: &Document, object: &Object) -> Option<[f32; 4]> {
+    let [x0, y0, x1, y1] = number_array::<4>(doc, object)?;
+    Some([x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)])
+}
+
+/// The dictionary of an object that is a dictionary or a stream.
+pub(crate) fn dict_of(object: &Object) -> Option<&Dictionary> {
+    match object {
+        Object::Dictionary(d) => Some(d),
+        Object::Stream(s) => Some(&s.dict),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use lopdf::{dictionary, Object, Stream};
+
+    use super::*;
+
+    #[test]
+    fn numbers_are_finite() {
+        assert_eq!(number(&Object::Integer(3)), Some(3.0));
+        assert_eq!(number(&Object::Real(0.5)), Some(0.5));
+        assert_eq!(number(&Object::Real(f64::NAN)), None);
+        assert_eq!(number(&Object::Real(f64::INFINITY)), None);
+        assert_eq!(number(&Object::Real(1e300)), None);
+        assert_eq!(number(&Object::Name(b"1".to_vec())), None);
+        assert_eq!(
+            numbers(&[Object::Integer(1), Object::Null, Object::Real(2.0)]),
+            vec![1.0, 2.0]
+        );
+    }
+
+    #[test]
+    fn references_are_followed() {
+        let mut doc = Document::new();
+        let array = doc.add_object(Object::Array(vec![Object::Integer(1), Object::Integer(2)]));
+        let to_array = doc.add_object(Object::Reference(array));
+        let missing = Object::Reference((999, 0));
+
+        assert_eq!(
+            number_array::<2>(&doc, &Object::Reference(to_array)),
+            Some([1.0, 2.0])
+        );
+        assert_eq!(number_array::<3>(&doc, &Object::Reference(array)), None);
+        assert_eq!(resolve(&doc, &missing), &missing);
+
+        let with_nan = Object::Array(vec![Object::Integer(1), Object::Real(f64::NAN)]);
+        assert_eq!(number_array::<2>(&doc, &with_nan), None);
+
+        let corners = Object::Array([10, 20, 0, 5].map(Object::Integer).to_vec());
+        assert_eq!(rect(&doc, &corners), Some([0.0, 5.0, 10.0, 20.0]));
+    }
+
+    #[test]
+    fn dictionaries_of_streams() {
+        let stream = Object::Stream(Stream::new(dictionary! { "A" => 1 }, Vec::new()));
+        assert!(dict_of(&stream).is_some_and(|d| d.has(b"A")));
+        assert!(dict_of(&Object::Integer(1)).is_none());
+    }
+}

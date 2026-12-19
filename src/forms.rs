@@ -55,6 +55,8 @@ use lopdf::{
     Dictionary, Document, Object, ObjectId, Stream, StringFormat,
 };
 
+use crate::object::{number, rect as rect_of};
+
 /// The kind of a form field, from its `/FT` entry and field flags (ISO 32000-1, 12.7.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FormFieldKind {
@@ -481,21 +483,6 @@ fn page_holding(doc: &Document, widget: ObjectId, pages: &BTreeMap<ObjectId, usi
             .any(|a| a.as_reference().ok() == Some(widget))
             .then_some(*index)
     })
-}
-
-fn number(object: &Object) -> Option<f32> {
-    match object {
-        Object::Integer(i) => Some(*i as f32),
-        Object::Real(r) => Some(*r as f32),
-        _ => None,
-    }
-}
-
-fn rect_of(doc: &Document, object: &Object) -> Option<[f32; 4]> {
-    let array = doc.dereference(object).ok()?.1.as_array().ok()?;
-    let v: Vec<f32> = array.iter().filter_map(number).collect();
-    let [x0, y0, x1, y1] = <[f32; 4]>::try_from(v).ok()?;
-    Some([x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)])
 }
 
 /// Decodes a PDF text string (ISO 32000-1, 7.9.2.2): UTF-16BE or UTF-8 when it starts with a
