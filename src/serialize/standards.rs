@@ -299,7 +299,7 @@ pub(super) fn apply(
     if conformance.must_have_xmp_metadata() || has_extensions {
         let xmp = Stream(LoStream::new(
             LoDictionary::from_iter(vec![("Type", "Metadata".into()), ("Subtype", "XML".into())]),
-            pdf.metadata.xmp_metadata_string().as_bytes().to_vec(),
+            crate::xmp::packet(&pdf.metadata, warnings).into_bytes(),
         )
         // PDF/A: the metadata stream has no filter.
         .with_compression(false));

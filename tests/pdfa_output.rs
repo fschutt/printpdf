@@ -318,7 +318,8 @@ fn xmp_is_well_formed_with_a_hostile_title() {
     doc.metadata.info.subject = "]]><!-- x -->".to_string();
     let (bytes, _) = save(&doc);
     let text = xmp(&load(&bytes));
-    assert!(text.contains("&lt;&amp;&quot;&gt;"), "{text}");
+    // Element text escapes `&`, `<` and `>`; quotes stay as they are.
+    assert!(text.contains("&lt;&amp;\"&gt;"), "{text}");
     assert!(text.contains("A &amp; B &lt;c&gt;"), "{text}");
     assert!(!text.contains("<&\">"), "{text}");
     let report = preflight_bytes_a1b(&bytes);

@@ -32,6 +32,12 @@
 
 use serde_derive::{Deserialize, Serialize};
 
+use crate::{
+    utils::{random_character_string_32, to_pdf_xmp_date},
+    xml::{is_ncname, XmlName, XmlWriter},
+    PdfMetadata, PdfWarnMsg,
+};
+
 /// Custom XMP namespace with its properties, written with a PDF/A extension schema.
 ///
 /// - Add it to [`XmpMetadata::extensions`](crate::XmpMetadata::extensions).
@@ -119,100 +125,286 @@ impl XmpExtension {
             properties,
         }
     }
-
-    /// Returns two `rdf:Description` elements, the extension schema and the values.
-    pub(crate) fn rdf_descriptions(&self) -> String {
-        use crate::render::escape_xml_text as esc;
-        let prefix = esc(&self.prefix);
-        let ns = esc(&self.namespace_uri);
-        let mut schema_properties = String::new();
-        let mut values = String::new();
-        for p in &self.properties {
-            let name = esc(&p.name);
-            schema_properties.push_str(&format!(
-                "
-                     <rdf:li rdf:parseType=\"Resource\">
-                        <pdfaProperty:name>{name}</pdfaProperty:name>
-                        <pdfaProperty:valueType>{}</pdfaProperty:valueType>
-                        <pdfaProperty:category>external</pdfaProperty:category>
-                        <pdfaProperty:description>{}</pdfaProperty:description>
-                     </rdf:li>",
-                esc(&p.value_type),
-                esc(&p.description)
-            ));
-            values.push_str(&format!("\n         <{prefix}:{name}>{}</{prefix}:{name}>", esc(&p.value)));
-        }
-        format!(
-            "      <rdf:Description rdf:about=\"\"
-            xmlns:pdfaExtension=\"http://www.aiim.org/pdfa/ns/extension/\"
-            xmlns:pdfaSchema=\"http://www.aiim.org/pdfa/ns/schema#\"
-            xmlns:pdfaProperty=\"http://www.aiim.org/pdfa/ns/property#\">
-         <pdfaExtension:schemas>
-            <rdf:Bag>
-               <rdf:li rdf:parseType=\"Resource\">
-                  <pdfaSchema:schema>{schema}</pdfaSchema:schema>
-                  <pdfaSchema:namespaceURI>{ns}</pdfaSchema:namespaceURI>
-                  <pdfaSchema:prefix>{prefix}</pdfaSchema:prefix>
-                  <pdfaSchema:property>
-                     <rdf:Seq>{schema_properties}
-                     </rdf:Seq>
-                  </pdfaSchema:property>
-               </rdf:li>
-            </rdf:Bag>
-         </pdfaExtension:schemas>
-      </rdf:Description>
-      <rdf:Description rdf:about=\"\" xmlns:{prefix}=\"{ns}\">{values}
-      </rdf:Description>
-",
-            schema = esc(&self.schema),
-        )
-    }
 }
 
-/// Inserts the descriptions of `extensions` into `xmp` before `</rdf:RDF>`.
-pub(crate) fn add_extensions(xmp: String, extensions: &[XmpExtension]) -> String {
-    let descriptions: String = extensions.iter().map(XmpExtension::rdf_descriptions).collect();
-    if descriptions.is_empty() {
-        return xmp;
+const RDF_NS: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+
+// Names of the XMP packet. Constants of this crate, so taken as they are.
+const N_ABOUT: XmlName<'static> = XmlName::known("rdf:about");
+const N_DESCRIPTION: XmlName<'static> = XmlName::known("rdf:Description");
+const N_LI: XmlName<'static> = XmlName::known("rdf:li");
+const N_PARSE_TYPE: XmlName<'static> = XmlName::known("rdf:parseType");
+const N_LANG: XmlName<'static> = XmlName::known("xml:lang");
+
+/// The XMP packet of `metadata`: the document info, the identification of the conformance and
+/// the extensions.
+///
+/// - PDF/A: `pdfaid` and the values of the Info dictionary (no PDF/X fields and no
+///   `pdf:Trapped`, which veraPDF does not accept in a PDF/A packet).
+/// - PDF/X: the Info values plus `GTS_PDFXVersion` and `pdf:Trapped`.
+/// - Any other conformance (written when it has extensions): the PDF/A layout without
+///   `pdfaid`.
+/// - An extension with a prefix or property name that is not an XML name is left out with a
+///   warning.
+pub(crate) fn packet(metadata: &PdfMetadata, warnings: &mut Vec<PdfWarnMsg>) -> String {
+    let info = &metadata.info;
+    let conformance = &info.conformance;
+    let xmp = metadata.xmp.as_ref();
+    let rendition = xmp.and_then(|x| x.rendition_class.clone()).unwrap_or_default();
+    let pdfx = conformance.pdfa_part().is_none() && conformance.must_have_xmp_metadata();
+
+    let mut w = XmlWriter::new();
+    w.processing_instruction(XmlName::known("xpacket"), "begin=\"\u{FEFF}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"");
+    w.newline(0);
+    w.start(
+        XmlName::known("x:xmpmeta"),
+        &[(XmlName::known("xmlns:x"), "adobe:ns:meta/"), (XmlName::known("x:xmptk"), "printpdf")],
+    );
+    w.newline(3);
+    w.start(XmlName::known("rdf:RDF"), &[(XmlName::known("xmlns:rdf"), RDF_NS)]);
+
+    if let Some(part) = conformance.pdfa_part() {
+        w.newline(6);
+        w.start(N_DESCRIPTION, &[(N_ABOUT, ""), (XmlName::known("xmlns:pdfaid"), "http://www.aiim.org/pdfa/ns/id/")]);
+        w.newline(9);
+        w.text_element(XmlName::known("pdfaid:part"), &[], &part.to_string());
+        w.newline(9);
+        // Level a (and u) needs tagged structure, which is not written: the file claims b.
+        w.text_element(XmlName::known("pdfaid:conformance"), &[], "B");
+        w.newline(6);
+        w.end();
     }
-    match xmp.rfind("</rdf:RDF>") {
-        Some(end) => {
-            let (head, tail) = xmp.split_at(end);
-            format!("{head}{descriptions}{tail}")
+
+    let mut namespaces = vec![
+        (XmlName::known("xmlns:xmp"), "http://ns.adobe.com/xap/1.0/"),
+        (XmlName::known("xmlns:dc"), "http://purl.org/dc/elements/1.1/"),
+        (XmlName::known("xmlns:xmpMM"), "http://ns.adobe.com/xap/1.0/mm/"),
+        (XmlName::known("xmlns:pdf"), "http://ns.adobe.com/pdf/1.3/"),
+    ];
+    if pdfx {
+        namespaces.push((XmlName::known("xmlns:pdfxid"), "http://www.npes.org/pdfx/ns/id/"));
+        namespaces.push((XmlName::known("xmlns:pdfx"), "http://ns.adobe.com/pdfx/1.3/"));
+    }
+    let mut about = vec![(N_ABOUT, "")];
+    about.extend(namespaces);
+    w.newline(6);
+    w.start(N_DESCRIPTION, &about);
+
+    let property = |w: &mut XmlWriter, name: &'static str, value: &str| {
+        w.newline(9);
+        w.text_element(XmlName::known(name), &[], value);
+    };
+    // An RDF container (`rdf:Alt`, `rdf:Seq`, `rdf:Bag`) with one item.
+    let container = |w: &mut XmlWriter, name: &'static str, kind: &'static str, lang: bool, value: &str| {
+        w.newline(9);
+        w.start(XmlName::known(name), &[]);
+        w.newline(12);
+        w.start(XmlName::known(kind), &[]);
+        w.newline(15);
+        if lang {
+            w.text_element(N_LI, &[(N_LANG, "x-default")], value);
+        } else {
+            w.text_element(N_LI, &[], value);
         }
-        None => xmp,
+        w.newline(12);
+        w.end();
+        w.newline(9);
+        w.end();
+    };
+
+    property(&mut w, "xmp:CreateDate", &to_pdf_xmp_date(&info.creation_date));
+    property(&mut w, "xmp:ModifyDate", &to_pdf_xmp_date(&info.modification_date));
+    property(&mut w, "xmp:MetadataDate", &to_pdf_xmp_date(&info.metadata_date));
+    if pdfx {
+        property(&mut w, "xmp:Identifier", &info.identifier);
+    } else {
+        property(&mut w, "xmp:CreatorTool", &info.creator);
     }
+    property(&mut w, "dc:format", "application/pdf");
+    container(&mut w, "dc:title", "rdf:Alt", true, &info.document_title);
+    if pdfx {
+        container(&mut w, "dc:creator", "rdf:Seq", true, &info.creator);
+        container(&mut w, "dc:subject", "rdf:Bag", true, &info.subject);
+        property(&mut w, "dc:identifier", &info.identifier);
+        container(&mut w, "dc:publisher", "rdf:Bag", true, &info.producer);
+    } else {
+        container(&mut w, "dc:creator", "rdf:Seq", false, &info.author);
+        container(&mut w, "dc:description", "rdf:Alt", true, &info.subject);
+    }
+    property(&mut w, "pdf:Producer", &info.producer);
+    property(&mut w, "pdf:Keywords", &info.keywords.join(","));
+    property(&mut w, "xmpMM:DocumentID", &format!("uuid:{}", random_character_string_32()));
+    property(&mut w, "xmpMM:InstanceID", &format!("uuid:{}", random_character_string_32()));
+    if pdfx || !rendition.is_empty() {
+        property(&mut w, "xmpMM:RenditionClass", &rendition);
+    }
+    property(&mut w, "xmpMM:VersionID", &info.version.to_string());
+    if pdfx {
+        let version = conformance.get_identifier_string();
+        property(&mut w, "pdfxid:GTS_PDFXVersion", &version);
+        property(&mut w, "pdfx:GTS_PDFXVersion", &version);
+        property(&mut w, "pdf:Trapped", if info.trapped { "True" } else { "False" });
+    }
+    w.newline(6);
+    w.end();
+
+    for extension in xmp.map(|x| x.extensions.as_slice()).unwrap_or_default() {
+        if let Err(e) = write_extension(&mut w, extension) {
+            warnings.push(PdfWarnMsg::warning(0, 0, format!("XMP extension {:?} is left out: {e}", extension.schema)));
+        }
+    }
+
+    w.newline(3);
+    w.end(); // rdf:RDF
+    w.newline(0);
+    w.end(); // x:xmpmeta
+    let mut out = w.finish();
+    // Padding, so that a tool can update the packet in place.
+    for _ in 0..20 {
+        out.push('\n');
+        out.push_str(&" ".repeat(99));
+    }
+    out.push_str("\n<?xpacket end=\"w\"?>");
+    out
+}
+
+/// Writes the extension schema and the values of `extension` as two `rdf:Description`
+/// elements. Fails, writing nothing, when a name is not an XML name.
+fn write_extension(w: &mut XmlWriter, extension: &XmpExtension) -> Result<(), String> {
+    let prefix = &extension.prefix;
+    if !is_ncname(prefix) {
+        return Err(format!("the prefix {prefix:?} is not an XML name"));
+    }
+    if matches!(prefix.as_str(), "xml" | "xmlns" | "rdf" | "x" | "pdfaExtension" | "pdfaSchema" | "pdfaProperty") {
+        return Err(format!("the prefix {prefix:?} is reserved"));
+    }
+    let mut names = Vec::with_capacity(extension.properties.len());
+    for p in &extension.properties {
+        let name = format!("{prefix}:{}", p.name);
+        if XmlName::parse(&name).is_none() {
+            return Err(format!("the property name {:?} is not an XML name", p.name));
+        }
+        if !is_ncname(&p.value_type) {
+            return Err(format!("the value type {:?} is not an XML name", p.value_type));
+        }
+        names.push(name);
+    }
+    let xmlns = format!("xmlns:{prefix}");
+
+    let text = |w: &mut XmlWriter, indent: usize, name: &'static str, value: &str| {
+        w.newline(indent);
+        w.text_element(XmlName::known(name), &[], value);
+    };
+    let resource = [(N_PARSE_TYPE, "Resource")];
+
+    w.newline(6);
+    w.start(
+        N_DESCRIPTION,
+        &[
+            (N_ABOUT, ""),
+            (XmlName::known("xmlns:pdfaExtension"), "http://www.aiim.org/pdfa/ns/extension/"),
+            (XmlName::known("xmlns:pdfaSchema"), "http://www.aiim.org/pdfa/ns/schema#"),
+            (XmlName::known("xmlns:pdfaProperty"), "http://www.aiim.org/pdfa/ns/property#"),
+        ],
+    );
+    w.newline(9);
+    w.start(XmlName::known("pdfaExtension:schemas"), &[]);
+    w.newline(12);
+    w.start(XmlName::known("rdf:Bag"), &[]);
+    w.newline(15);
+    w.start(N_LI, &resource);
+    text(w, 18, "pdfaSchema:schema", &extension.schema);
+    text(w, 18, "pdfaSchema:namespaceURI", &extension.namespace_uri);
+    text(w, 18, "pdfaSchema:prefix", prefix);
+    w.newline(18);
+    w.start(XmlName::known("pdfaSchema:property"), &[]);
+    w.newline(21);
+    w.start(XmlName::known("rdf:Seq"), &[]);
+    for p in &extension.properties {
+        w.newline(24);
+        w.start(N_LI, &resource);
+        text(w, 27, "pdfaProperty:name", &p.name);
+        text(w, 27, "pdfaProperty:valueType", &p.value_type);
+        text(w, 27, "pdfaProperty:category", "external");
+        text(w, 27, "pdfaProperty:description", &p.description);
+        w.newline(24);
+        w.end();
+    }
+    for indent in [21, 18, 15, 12, 9, 6] {
+        w.newline(indent);
+        w.end();
+    }
+
+    w.newline(6);
+    // Checked above: the prefix and the property names are NCNames.
+    w.start(N_DESCRIPTION, &[(N_ABOUT, ""), (XmlName::known(&xmlns), &extension.namespace_uri)]);
+    for (p, name) in extension.properties.iter().zip(&names) {
+        w.newline(9);
+        w.text_element(XmlName::known(name), &[], &p.value);
+    }
+    w.newline(6);
+    w.end();
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{PdfConformance, XmpMetadata};
+
+    fn with(extensions: Vec<XmpExtension>) -> (String, Vec<PdfWarnMsg>) {
+        let mut metadata = PdfMetadata::default();
+        metadata.info.conformance = PdfConformance::A2B_2011_PDF_1_7;
+        metadata.info.document_title = "a </dc:title> b".to_string();
+        metadata.xmp = Some(XmpMetadata { extensions, ..Default::default() });
+        let mut warnings = Vec::new();
+        (packet(&metadata, &mut warnings), warnings)
+    }
 
     #[test]
     fn extensions_go_inside_rdf_and_are_escaped() {
         let ext = XmpExtension {
             schema: "S".into(),
-            namespace_uri: "urn:x#".into(),
-            prefix: "x".into(),
+            namespace_uri: "urn:x#\"".into(),
+            prefix: "x1".into(),
             properties: vec![
                 XmpProperty::text("P", "a<b", "d"),
                 XmpProperty { value_type: "Integer".into(), ..XmpProperty::text("N", "2", "n") },
             ],
         };
-        let xmp = add_extensions("<rdf:RDF>\n</rdf:RDF>\n".to_string(), &[ext]);
-        assert!(xmp.contains("<x:P>a&lt;b</x:P>"), "{xmp}");
-        assert!(xmp.contains("<pdfaSchema:prefix>x</pdfaSchema:prefix>"));
+        let (xmp, warnings) = with(vec![ext]);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(xmp.contains("<x1:P>a&lt;b</x1:P>"), "{xmp}");
+        assert!(xmp.contains("xmlns:x1=\"urn:x#&quot;\""), "{xmp}");
+        assert!(xmp.contains("<pdfaSchema:prefix>x1</pdfaSchema:prefix>"));
         assert!(xmp.contains("<pdfaProperty:valueType>Integer</pdfaProperty:valueType>"));
         assert!(xmp.contains("<pdfaProperty:valueType>Text</pdfaProperty:valueType>"));
-        assert!(xmp.trim_end().ends_with("</rdf:RDF>"));
+        assert!(xmp.contains("<rdf:li xml:lang=\"x-default\">a &lt;/dc:title&gt; b</rdf:li>"));
+        assert!(xmp.find("<x1:P>").unwrap() < xmp.find("</rdf:RDF>").unwrap());
+        assert!(xmp.trim_end().ends_with("<?xpacket end=\"w\"?>"));
+    }
+
+    #[test]
+    fn names_that_are_not_xml_names_are_left_out() {
+        let bad_prefix = XmpExtension {
+            schema: "S".into(),
+            namespace_uri: "urn:x#".into(),
+            prefix: "x><evil".into(),
+            properties: vec![XmpProperty::text("P", "v", "d")],
+        };
+        let bad_property = XmpExtension {
+            prefix: "ok".into(),
+            properties: vec![XmpProperty::text("P Q", "v", "d")],
+            ..bad_prefix.clone()
+        };
+        let (xmp, warnings) = with(vec![bad_prefix, bad_property]);
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert!(!xmp.contains("evil") && !xmp.contains("P Q"), "{xmp}");
     }
 
     #[test]
     fn tdm_rep_declares_its_value_types() {
-        let xmp = add_extensions(
-            "<rdf:RDF>\n</rdf:RDF>\n".to_string(),
-            &[XmpExtension::tdm_rep(true, Some("https://example.com/tdm/policy.json"))],
-        );
+        let (xmp, _) = with(vec![XmpExtension::tdm_rep(true, Some("https://example.com/tdm/policy.json"))]);
         assert!(xmp.contains("<tdm:reservation>1</tdm:reservation>"), "{xmp}");
         assert!(xmp.contains("<tdm:policy>https://example.com/tdm/policy.json</tdm:policy>"));
         assert!(xmp.contains("<pdfaProperty:valueType>URI</pdfaProperty:valueType>"));

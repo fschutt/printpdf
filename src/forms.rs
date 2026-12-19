@@ -50,7 +50,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use lopdf::{Dictionary, Document, Object, ObjectId, Stream, StringFormat};
+use lopdf::{
+    content::{Content, Operation},
+    Dictionary, Document, Object, ObjectId, Stream, StringFormat,
+};
 
 /// The kind of a form field, from its `/FT` entry and field flags (ISO 32000-1, 12.7.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -572,30 +575,84 @@ fn option_text(doc: &Document, option: &Object) -> String {
 }
 
 /// The font size of a default appearance string (`/Helv 12 Tf 0 g`).
-fn da_font_size(da: &[u8]) -> Option<f32> {
-    let da = String::from_utf8_lossy(da);
-    let tokens: Vec<&str> = da.split_whitespace().collect();
-    let tf = tokens.iter().position(|t| *t == "Tf")?;
-    tokens.get(tf.checked_sub(1)?)?.parse().ok()
+/// Longest default appearance string that is read; a longer one counts as none. Real ones are
+/// a few dozen bytes (`/Helv 0 Tf 0 g`).
+const MAX_DA_BYTES: usize = 4096;
+
+/// `da` as content-stream operators, `None` when it is too long or does not parse.
+fn da_operations(da: &[u8]) -> Option<Vec<Operation>> {
+    if da.len() > MAX_DA_BYTES {
+        return None;
+    }
+    Content::decode(da).ok().map(|c| c.operations)
 }
 
-/// The colour operator of a default appearance string (`0 g`, `1 0 0 rg`),
-/// black when it has none.
-fn da_colour(da: &[u8]) -> String {
-    let da = String::from_utf8_lossy(da);
-    let tokens: Vec<&str> = da.split_whitespace().collect();
-    for (i, t) in tokens.iter().enumerate() {
-        let n = match *t {
-            "g" => 1,
-            "rg" => 3,
-            "k" => 4,
-            _ => continue,
+fn da_font_size(da: &[u8]) -> Option<f32> {
+    let operations = da_operations(da)?;
+    let tf = operations.iter().rev().find(|op| op.operator == "Tf")?;
+    tf.operands.get(1).and_then(number).filter(|size| size.is_finite() && *size >= 0.0)
+}
+
+/// Colour of a default appearance string (`0 g`, `1 0 0 rg`, `0 0 0 1 k`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum DaColour {
+    Gray(f32),
+    Rgb([f32; 3]),
+    Cmyk([f32; 4]),
+}
+
+impl DaColour {
+    /// The last colour operator of `da` with valid operands, black when it has none.
+    fn parse(da: &[u8]) -> Self {
+        let Some(operations) = da_operations(da) else {
+            return DaColour::Gray(0.0);
         };
-        if let Some(operands) = i.checked_sub(n).and_then(|first| tokens.get(first..=i)) {
-            return operands.join(" ");
-        }
+        operations
+            .iter()
+            .rev()
+            .find_map(|op| {
+                // Components in 0..=1; an operator with other operands is skipped.
+                let values: Vec<f32> = op
+                    .operands
+                    .iter()
+                    .map(|o| number(o).filter(|v| (0.0..=1.0).contains(v)))
+                    .collect::<Option<_>>()?;
+                match (op.operator.as_str(), values.as_slice()) {
+                    ("g", &[g]) => Some(DaColour::Gray(g)),
+                    ("rg", &[r, g, b]) => Some(DaColour::Rgb([r, g, b])),
+                    ("k", &[c, m, y, k]) => Some(DaColour::Cmyk([c, m, y, k])),
+                    _ => None,
+                }
+            })
+            .unwrap_or(DaColour::Gray(0.0))
     }
-    "0 g".to_string()
+
+    /// The operator that sets this colour for filling (`stroke` false) or stroking.
+    fn operation(self, stroke: bool) -> Operation {
+        let (operator, values) = match self {
+            DaColour::Gray(g) => (if stroke { "G" } else { "g" }, vec![g]),
+            DaColour::Rgb(c) => (if stroke { "RG" } else { "rg" }, c.to_vec()),
+            DaColour::Cmyk(c) => (if stroke { "K" } else { "k" }, c.to_vec()),
+        };
+        op(operator, values.into_iter().map(real).collect())
+    }
+}
+
+fn op(operator: &str, operands: Vec<Object>) -> Operation {
+    Operation::new(operator, operands)
+}
+
+/// `value` as a number operand: 0 for NaN and the infinities, which PDF cannot write.
+fn real(value: f32) -> Object {
+    Object::Real(if value.is_finite() { f64::from(value) } else { 0.0 })
+}
+
+fn reals<const N: usize>(values: [f32; N]) -> Vec<Object> {
+    values.into_iter().map(real).collect()
+}
+
+fn encode(operations: Vec<Operation>) -> Vec<u8> {
+    Content { operations }.encode().unwrap_or_default()
 }
 
 /// Helvetica's advance widths for the printable ASCII range (per 1000 units); a
@@ -657,18 +714,9 @@ fn win_ansi(c: char) -> u8 {
     }
 }
 
-/// `text` as a literal string of a content stream, in WinAnsiEncoding.
-fn pdf_literal(text: &str) -> Vec<u8> {
-    let mut out = vec![b'('];
-    for c in text.chars() {
-        let b = win_ansi(c);
-        if matches!(b, b'(' | b')' | b'\\') {
-            out.push(b'\\');
-        }
-        out.push(b);
-    }
-    out.push(b')');
-    out
+/// `text` as a string operand in WinAnsiEncoding.
+fn win_ansi_string(text: &str) -> Object {
+    Object::String(text.chars().map(win_ansi).collect(), StringFormat::Literal)
 }
 
 /// The name a generated appearance's font has in its resources.
@@ -687,51 +735,40 @@ fn helvetica() -> Dictionary {
 /// The content of a field's appearance, `w` x `h` points: its text (a text
 /// field or a choice) or its check mark / dot (a check box / radio button).
 fn appearance_content(field: &FormField, widget: &FormWidget, da: &[u8], w: f32, h: f32) -> Vec<u8> {
-    let mut out = Vec::new();
+    let colour = DaColour::parse(da);
+    let mut ops = Vec::new();
     match field.kind {
         FormFieldKind::CheckBox | FormFieldKind::RadioButton => {
             if !field.is_on(widget) {
-                return out;
+                return Vec::new();
             }
             let s = w.min(h);
             let (cx, cy) = (w / 2.0, h / 2.0);
+            ops.push(op("q", vec![]));
             if field.kind == FormFieldKind::RadioButton {
                 // A filled dot: four cubic arcs.
                 let r = s * 0.3;
                 let k = r * 0.552_284_8;
-                out.extend_from_slice(
-                    format!(
-                        "q {colour} {x0} {cy} m {x0} {a} {b} {y1} {cx} {y1} c {c} {y1} {x1} {a} {x1} {cy} c \
-                         {x1} {d} {c} {y0} {cx} {y0} c {b} {y0} {x0} {d} {x0} {cy} c f Q\n",
-                        colour = da_colour(da),
-                        x0 = cx - r,
-                        x1 = cx + r,
-                        y0 = cy - r,
-                        y1 = cy + r,
-                        a = cy + k,
-                        d = cy - k,
-                        b = cx - k,
-                        c = cx + k,
-                    )
-                    .as_bytes(),
-                );
+                let (x0, x1, y0, y1) = (cx - r, cx + r, cy - r, cy + r);
+                ops.push(colour.operation(false));
+                ops.push(op("m", reals([x0, cy])));
+                ops.push(op("c", reals([x0, cy + k, cx - k, y1, cx, y1])));
+                ops.push(op("c", reals([cx + k, y1, x1, cy + k, x1, cy])));
+                ops.push(op("c", reals([x1, cy - k, cx + k, y0, cx, y0])));
+                ops.push(op("c", reals([cx - k, y0, x0, cy - k, x0, cy])));
+                ops.push(op("f", vec![]));
             } else {
                 // A check mark.
-                let colour = da_colour(da).replace(" g", " G").replace(" rg", " RG").replace(" k", " K");
-                out.extend_from_slice(
-                    format!(
-                        "q {colour} {lw} w 1 J 1 j {x0} {y0} m {x1} {y1} l {x2} {y2} l S Q\n",
-                        lw = s * 0.12,
-                        x0 = cx - s * 0.3,
-                        y0 = cy,
-                        x1 = cx - s * 0.08,
-                        y1 = cy - s * 0.25,
-                        x2 = cx + s * 0.32,
-                        y2 = cy + s * 0.28,
-                    )
-                    .as_bytes(),
-                );
+                ops.push(colour.operation(true));
+                ops.push(op("w", reals([s * 0.12])));
+                ops.push(op("J", vec![1.into()]));
+                ops.push(op("j", vec![1.into()]));
+                ops.push(op("m", reals([cx - s * 0.3, cy])));
+                ops.push(op("l", reals([cx - s * 0.08, cy - s * 0.25])));
+                ops.push(op("l", reals([cx + s * 0.32, cy + s * 0.28])));
+                ops.push(op("S", vec![]));
             }
+            ops.push(op("Q", vec![]));
         }
         FormFieldKind::Text | FormFieldKind::ComboBox | FormFieldKind::ListBox => {
             let text = if field.password {
@@ -740,7 +777,7 @@ fn appearance_content(field: &FormField, widget: &FormWidget, da: &[u8], w: f32,
                 field.value.clone()
             };
             if text.is_empty() {
-                return out;
+                return Vec::new();
             }
             let lines: Vec<&str> = if field.multiline {
                 text.split('\n').collect()
@@ -756,11 +793,14 @@ fn appearance_content(field: &FormField, widget: &FormWidget, da: &[u8], w: f32,
                 ((h - 4.0) * 0.75).clamp(4.0, 12.0)
             };
             let line_height = size * 1.15;
-            out.extend_from_slice(b"/Tx BMC q 1 1 ");
-            out.extend_from_slice(format!("{} {} re W n BT ", (w - 2.0).max(0.0), (h - 2.0).max(0.0)).as_bytes());
-            out.push(b'/');
-            out.extend_from_slice(APPEARANCE_FONT);
-            out.extend_from_slice(format!(" {size} Tf {} ", da_colour(da)).as_bytes());
+            ops.push(op("BMC", vec![Object::Name(b"Tx".to_vec())]));
+            ops.push(op("q", vec![]));
+            ops.push(op("re", reals([1.0, 1.0, (w - 2.0).max(0.0), (h - 2.0).max(0.0)])));
+            ops.push(op("W", vec![]));
+            ops.push(op("n", vec![]));
+            ops.push(op("BT", vec![]));
+            ops.push(op("Tf", vec![Object::Name(APPEARANCE_FONT.to_vec()), real(size)]));
+            ops.push(colour.operation(false));
             for (i, line) in lines.iter().enumerate() {
                 let width = helvetica_width(line, size);
                 let x = match field.alignment {
@@ -774,15 +814,16 @@ fn appearance_content(field: &FormField, widget: &FormWidget, da: &[u8], w: f32,
                     // The cap height centred: Helvetica's ascent ~0.72 em.
                     (h - size * 0.72) / 2.0
                 };
-                out.extend_from_slice(format!("1 0 0 1 {x} {y} Tm ").as_bytes());
-                out.extend_from_slice(&pdf_literal(line));
-                out.extend_from_slice(b" Tj ");
+                ops.push(op("Tm", reals([1.0, 0.0, 0.0, 1.0, x, y])));
+                ops.push(op("Tj", vec![win_ansi_string(line)]));
             }
-            out.extend_from_slice(b"ET Q EMC\n");
+            ops.push(op("ET", vec![]));
+            ops.push(op("Q", vec![]));
+            ops.push(op("EMC", vec![]));
         }
         FormFieldKind::PushButton | FormFieldKind::Signature => {}
     }
-    out
+    encode(ops)
 }
 
 /// Draws the values of `fields` on `page` (starting at 0) as SVG elements, for showing a form
@@ -793,7 +834,9 @@ fn appearance_content(field: &FormField, widget: &FormWidget, da: &[u8], w: f32,
 /// Widgets of other pages, hidden widgets and empty values draw nothing.
 #[must_use]
 pub fn fields_svg(fields: &[FormField], page: usize, page_height: f32) -> String {
-    let mut svg = String::new();
+    use crate::xml::{num, XmlName as N, XmlWriter};
+    let mut svg = XmlWriter::new();
+    let black = "rgb(0, 0, 0)";
     for field in fields {
         for widget in field.widgets.iter().filter(|w| w.page == page && !w.hidden) {
             let [llx, lly, urx, ury] = widget.rect;
@@ -804,21 +847,36 @@ pub fn fields_svg(fields: &[FormField], page: usize, page_height: f32) -> String
                     let s = w.min(h);
                     let (cx, cy) = (llx + w / 2.0, top + h / 2.0);
                     if field.kind == FormFieldKind::RadioButton {
-                        svg.push_str(&format!(
-                            r#"<circle cx="{cx}" cy="{cy}" r="{}" fill="rgb(0, 0, 0)" />"#,
-                            s * 0.3
-                        ));
+                        svg.empty(
+                            N::known("circle"),
+                            &[
+                                (N::known("cx"), &num(cx)),
+                                (N::known("cy"), &num(cy)),
+                                (N::known("r"), &num(s * 0.3)),
+                                (N::known("fill"), black),
+                            ],
+                        );
                     } else {
-                        svg.push_str(&format!(
-                            r#"<path d="M{},{} L{},{} L{},{}" fill="none" stroke="rgb(0, 0, 0)" stroke-width="{}" stroke-linecap="round" stroke-linejoin="round" />"#,
-                            cx - s * 0.3,
-                            cy,
-                            cx - s * 0.08,
-                            cy + s * 0.25,
-                            cx + s * 0.32,
-                            cy - s * 0.28,
-                            s * 0.12
-                        ));
+                        let d = format!(
+                            "M{},{} L{},{} L{},{}",
+                            num(cx - s * 0.3),
+                            num(cy),
+                            num(cx - s * 0.08),
+                            num(cy + s * 0.25),
+                            num(cx + s * 0.32),
+                            num(cy - s * 0.28),
+                        );
+                        svg.empty(
+                            N::known("path"),
+                            &[
+                                (N::known("d"), &d),
+                                (N::known("fill"), "none"),
+                                (N::known("stroke"), black),
+                                (N::known("stroke-width"), &num(s * 0.12)),
+                                (N::known("stroke-linecap"), "round"),
+                                (N::known("stroke-linejoin"), "round"),
+                            ],
+                        );
                     }
                 }
                 FormFieldKind::Text | FormFieldKind::ComboBox | FormFieldKind::ListBox
@@ -852,31 +910,24 @@ pub fn fields_svg(fields: &[FormField], page: usize, page_height: f32) -> String
                         } else {
                             top + h - (h - size * 0.72) / 2.0
                         };
-                        svg.push_str(&format!(
-                            r#"<text x="{x}" y="{baseline}" font-family="Helvetica, Arial, sans-serif" font-size="{size}" fill="rgb(0, 0, 0)">{}</text>"#,
-                            xml_escape(line)
-                        ));
+                        svg.text_element(
+                            N::known("text"),
+                            &[
+                                (N::known("x"), &num(x)),
+                                (N::known("y"), &num(baseline)),
+                                (N::known("font-family"), "Helvetica, Arial, sans-serif"),
+                                (N::known("font-size"), &num(size)),
+                                (N::known("fill"), black),
+                            ],
+                            line,
+                        );
                     }
                 }
                 _ => {}
             }
         }
     }
-    svg
-}
-
-fn xml_escape(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            c => out.push(c),
-        }
-    }
-    out
+    svg.finish()
 }
 
 /// Sets form field values and draws stamps, and returns the new PDF.
@@ -921,7 +972,7 @@ pub fn fill_form(
         set_value(&mut doc, found, field, value);
     }
 
-    let mut page_content: BTreeMap<usize, Vec<u8>> = BTreeMap::new();
+    let mut page_content: BTreeMap<usize, Vec<Operation>> = BTreeMap::new();
     let mut page_xobjects: BTreeMap<usize, Vec<(Vec<u8>, ObjectId)>> = BTreeMap::new();
     if flatten {
         let mut n = 0usize;
@@ -949,9 +1000,10 @@ pub fn fill_form(
                 n += 1;
                 let name = format!("AzFlat{n}").into_bytes();
                 let content = page_content.entry(widget.page).or_default();
-                content.extend_from_slice(format!("q {placement} cm /").as_bytes());
-                content.extend_from_slice(&name);
-                content.extend_from_slice(b" Do Q\n");
+                content.push(op("q", vec![]));
+                content.push(op("cm", reals(placement)));
+                content.push(op("Do", vec![Object::Name(name.clone())]));
+                content.push(op("Q", vec![]));
                 page_xobjects.entry(widget.page).or_default().push((name, ap));
             }
         }
@@ -961,7 +1013,7 @@ pub fn fill_form(
         page_content
             .entry(stamp.page)
             .or_default()
-            .extend_from_slice(&stamp_content(stamp));
+            .extend(stamp_content(stamp));
     }
 
     for (page, content) in &page_content {
@@ -1048,7 +1100,8 @@ fn set_value(doc: &mut Document, found: &FoundField, field: &mut FormField, valu
 /// A new appearance stream (a Form XObject) for `widget` of `field`.
 fn add_appearance(doc: &mut Document, field: &FormField, widget: &FormWidget, da: &[u8]) -> ObjectId {
     let [llx, lly, urx, ury] = widget.rect;
-    let (w, h) = ((urx - llx).max(0.0), (ury - lly).max(0.0));
+    let finite = |v: f32| if v.is_finite() { v.max(0.0) } else { 0.0 };
+    let (w, h) = (finite(urx - llx), finite(ury - lly));
     let mut fonts = Dictionary::new();
     fonts.set(APPEARANCE_FONT.to_vec(), Object::Dictionary(helvetica()));
     let mut resources = Dictionary::new();
@@ -1098,7 +1151,7 @@ fn normal_appearance(doc: &Document, widget: ObjectId) -> Option<ObjectId> {
 
 /// The `cm` operands that put the appearance stream `ap` (its BBox through
 /// its Matrix) onto `rect` (PDF 32000 12.5.5).
-fn appearance_placement(doc: &Document, ap: ObjectId, rect: [f32; 4]) -> Option<String> {
+fn appearance_placement(doc: &Document, ap: ObjectId, rect: [f32; 4]) -> Option<[f32; 6]> {
     let stream = doc.get_object(ap).ok()?.as_stream().ok()?;
     let bbox = rect_of(doc, stream.dict.get(b"BBox").ok()?)?;
     let m: [f32; 6] = stream
@@ -1129,16 +1182,12 @@ fn appearance_placement(doc: &Document, ap: ObjectId, rect: [f32; 4]) -> Option<
     }
     let sx = (rect[2] - rect[0]) / bw;
     let sy = (rect[3] - rect[1]) / bh;
-    Some(format!(
-        "{sx} 0 0 {sy} {} {}",
-        rect[0] - x0 * sx,
-        rect[1] - y0 * sy
-    ))
+    Some([sx, 0.0, 0.0, sy, rect[0] - x0 * sx, rect[1] - y0 * sy])
 }
 
 /// A stamp's paths as page content, mapped from its view box (y down) onto
 /// its rect.
-fn stamp_content(stamp: &FormStamp) -> Vec<u8> {
+fn stamp_content(stamp: &FormStamp) -> Vec<Operation> {
     let [vx, vy, vw, vh] = stamp.view_box;
     let [llx, lly, urx, ury] = stamp.rect;
     if vw <= 0.0 || vh <= 0.0 {
@@ -1146,42 +1195,40 @@ fn stamp_content(stamp: &FormStamp) -> Vec<u8> {
     }
     let sx = (urx - llx) / vw;
     let sy = (ury - lly) / vh;
-    let mut out = format!(
-        "q {sx} 0 0 {} {} {} cm 1 J 1 j\n",
-        -sy,
-        llx - vx * sx,
-        ury + vy * sy
-    )
-    .into_bytes();
+    let mut ops = vec![
+        op("q", vec![]),
+        op("cm", reals([sx, 0.0, 0.0, -sy, llx - vx * sx, ury + vy * sy])),
+        op("J", vec![1.into()]),
+        op("j", vec![1.into()]),
+    ];
     for path in &stamp.paths {
         if path.segments.is_empty() || (path.stroke.is_none() && path.fill.is_none()) {
             continue;
         }
         if let Some((width, [r, g, b])) = path.stroke {
-            out.extend_from_slice(format!("{width} w {r} {g} {b} RG ").as_bytes());
+            ops.push(op("w", reals([width])));
+            ops.push(op("RG", reals([r, g, b])));
         }
         if let Some([r, g, b]) = path.fill {
-            out.extend_from_slice(format!("{r} {g} {b} rg ").as_bytes());
+            ops.push(op("rg", reals([r, g, b])));
         }
         for segment in &path.segments {
-            let op = match *segment {
-                StampSegment::MoveTo(x, y) => format!("{x} {y} m "),
-                StampSegment::LineTo(x, y) => format!("{x} {y} l "),
-                StampSegment::CubicTo(x1, y1, x2, y2, x, y) => {
-                    format!("{x1} {y1} {x2} {y2} {x} {y} c ")
-                }
-                StampSegment::Close => "h ".to_string(),
-            };
-            out.extend_from_slice(op.as_bytes());
+            ops.push(match *segment {
+                StampSegment::MoveTo(x, y) => op("m", reals([x, y])),
+                StampSegment::LineTo(x, y) => op("l", reals([x, y])),
+                StampSegment::CubicTo(x1, y1, x2, y2, x, y) => op("c", reals([x1, y1, x2, y2, x, y])),
+                StampSegment::Close => op("h", vec![]),
+            });
         }
-        out.extend_from_slice(match (path.fill.is_some(), path.stroke.is_some()) {
-            (true, true) => b"B\n",
-            (true, false) => b"f\n",
-            _ => b"S\n",
-        });
+        let paint = match (path.fill.is_some(), path.stroke.is_some()) {
+            (true, true) => "B",
+            (true, false) => "f",
+            _ => "S",
+        };
+        ops.push(op(paint, vec![]));
     }
-    out.extend_from_slice(b"Q\n");
-    out
+    ops.push(op("Q", vec![]));
+    ops
 }
 
 /// The page's resources as a dictionary of its own (inherited or shared ones
@@ -1213,7 +1260,7 @@ fn own_resources(doc: &Document, page: ObjectId) -> Dictionary {
 fn append_page_content(
     doc: &mut Document,
     page: ObjectId,
-    content: Vec<u8>,
+    content: Vec<Operation>,
     xobjects: &[(Vec<u8>, ObjectId)],
 ) {
     let mut resources = own_resources(doc, page);
@@ -1238,10 +1285,10 @@ fn append_page_content(
             other => vec![other.clone()],
         })
         .unwrap_or_default();
-    let open = doc.add_object(Stream::new(Dictionary::new(), b"q\n".to_vec()));
-    let mut close = b"\nQ\n".to_vec();
-    close.extend_from_slice(&content);
-    let close = doc.add_object(Stream::new(Dictionary::new(), close));
+    let open = doc.add_object(Stream::new(Dictionary::new(), encode(vec![op("q", vec![])])));
+    let mut close = vec![op("Q", vec![])];
+    close.extend(content);
+    let close = doc.add_object(Stream::new(Dictionary::new(), encode(close)));
     let mut contents = vec![Object::Reference(open)];
     contents.extend(old_contents);
     contents.push(Object::Reference(close));
@@ -1415,6 +1462,36 @@ mod tests {
         assert!(shown, "an appearance stream draws the new text");
     }
 
+    /// The operators of a content stream with their number operands.
+    fn operations(content: &[u8]) -> Vec<(String, Vec<f32>)> {
+        lopdf::content::Content::decode(content)
+            .expect("the content stream parses")
+            .operations
+            .iter()
+            .map(|o| (o.operator.clone(), o.operands.iter().filter_map(number).collect()))
+            .collect()
+    }
+
+    #[test]
+    fn a_default_appearance_gives_its_colour_and_size_but_no_other_operators() {
+        assert_eq!(DaColour::parse(b"/Helv 0 Tf 1 0 0 rg"), DaColour::Rgb([1.0, 0.0, 0.0]));
+        assert_eq!(DaColour::parse(b"/Helv 9 Tf"), DaColour::Gray(0.0));
+        assert_eq!(da_font_size(b"/Helv 9 Tf 0 g"), Some(9.0));
+        // Operands that are not colour components are not copied into the appearance.
+        assert_eq!(DaColour::parse(b"/X Do (a) Tj 5 g"), DaColour::Gray(0.0));
+        assert_eq!(DaColour::parse(b"/Evil Do 0.5 g"), DaColour::Gray(0.5));
+        // A string that does not parse (an unbalanced parenthesis) counts as none: black.
+        assert_eq!(DaColour::parse(b") Tj /Evil Do 0.5 g"), DaColour::Gray(0.0));
+        let field = FormField {
+            value: "a) Tj /X Do (".into(),
+            ..parse_form_fields(&form_pdf()).unwrap().into_iter().find(|f| f.kind == FormFieldKind::Text).unwrap()
+        };
+        let content = appearance_content(&field, &field.widgets[0], b"/X Do 0 g", 100.0, 20.0);
+        let ops = operations(&content);
+        assert!(!ops.iter().any(|(o, _)| o == "Do"), "{ops:?}");
+        assert_eq!(ops.iter().filter(|(o, _)| o == "Tj").count(), 1, "{ops:?}");
+    }
+
     #[test]
     fn a_flattened_form_is_drawn_into_its_page_and_has_no_fields_left() {
         let filled = fill_form(
@@ -1432,10 +1509,13 @@ mod tests {
         let contents = page.get(b"Contents").unwrap().as_array().unwrap();
         assert_eq!(contents.len(), 3, "q, the page's own content, Q + the fields");
         let last = doc.get_object(contents[2].as_reference().unwrap()).unwrap().as_stream().unwrap();
-        let text = String::from_utf8_lossy(&last.content).into_owned();
+        let ops = operations(&last.content);
         // Three visible widgets, each placed onto its rect.
-        assert_eq!(text.matches(" Do Q").count(), 3, "{text}");
-        assert!(text.contains("1 0 0 1 72 650 cm /AzFlat"), "the check box's own /AP on its rect: {text}");
+        assert_eq!(ops.iter().filter(|(o, _)| o == "Do").count(), 3, "{ops:?}");
+        let placed = ops.windows(2).any(|w| {
+            w[0] == ("cm".to_string(), vec![1.0, 0.0, 0.0, 1.0, 72.0, 650.0]) && w[1].0 == "Do"
+        });
+        assert!(placed, "the check box's own /AP on its rect: {ops:?}");
         let xobjects = page.get(b"Resources").unwrap().as_dict().unwrap().get(b"XObject").unwrap().as_dict().unwrap();
         assert_eq!(xobjects.len(), 3);
     }
@@ -1457,10 +1537,22 @@ mod tests {
         let page = *doc.get_pages().values().next().unwrap();
         let contents = doc.get_dictionary(page).unwrap().get(b"Contents").unwrap().as_array().unwrap().clone();
         let last = doc.get_object(contents.last().unwrap().as_reference().unwrap()).unwrap().as_stream().unwrap();
-        let text = String::from_utf8_lossy(&last.content).into_owned();
+        let ops = operations(&last.content);
+        let op = |o: &str, v: &[f32]| (o.to_string(), v.to_vec());
         // 400 x 100 onto 200 x 50: half scale, y flipped, top-left at (100, 150).
-        assert!(text.contains("q 0.5 0 0 -0.5 100 150 cm"), "{text}");
-        assert!(text.contains("4 w 0 0 0.5 RG 0 50 m 400 50 l S"), "{text}");
+        let expected = [
+            op("q", &[]),
+            op("cm", &[0.5, 0.0, 0.0, -0.5, 100.0, 150.0]),
+            op("J", &[1.0]),
+            op("j", &[1.0]),
+            op("w", &[4.0]),
+            op("RG", &[0.0, 0.0, 0.5]),
+            op("m", &[0.0, 50.0]),
+            op("l", &[400.0, 50.0]),
+            op("S", &[]),
+            op("Q", &[]),
+        ];
+        assert!(ops.ends_with(&expected), "{ops:?}");
         // The form itself is untouched.
         assert_eq!(parse_form_fields(&filled).unwrap().len(), 3);
     }

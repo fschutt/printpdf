@@ -28,6 +28,8 @@ use std::collections::BTreeMap;
 use base64::Engine;
 use serde_derive::{Deserialize, Serialize};
 
+use crate::xml::{matrix, num, Attrs, XmlName as N, XmlWriter};
+
 use crate::{
     form_walk::{form_in, inheriting_streams, scope_of, FormWalk},
     ops::{Op, PdfPage},
@@ -639,14 +641,6 @@ fn render_to_svg_internal(
     let width = page.media_box.width.0;
     let height = page.media_box.height.0;
 
-    let mut head = String::new();
-    head.push_str(&format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{w}px" height="{h}px" viewBox="0 0 {w} {h}">"#,
-        w = width,
-        h = height
-    ));
-    head.push('\n');
-
     // Embed the fonts as @font-face rules: the fonts of the page, and of the forms that have
     // no resources of their own and so use the ones of the document.
     let mut streams: Vec<&[Op]> = vec![page.ops.as_slice()];
@@ -675,8 +669,8 @@ fn render_to_svg_internal(
     }
 
     let mut renderer = SvgRenderer {
-        body: String::new(),
-        fixed_len: head.len() + font_faces.len(),
+        body: XmlWriter::new(),
+        fixed_len: font_faces.len(),
         gst: GraphicsStateVec::new(),
         in_text_section: false,
         warned_about_depth: false,
@@ -694,7 +688,7 @@ fn render_to_svg_internal(
         full: false,
     };
     renderer.render_ops(&page.ops, resources, "", warnings);
-    renderer.finish(head, font_faces)
+    renderer.finish(width, height, font_faces)
 }
 
 /// The `@font-face` rule that makes the font program `bytes` available as `family`.
@@ -719,17 +713,27 @@ fn qualify(tag: &str, id: &FontId) -> FontId {
 /// An image encoded in one of the formats the SVG embeds.
 type EncodedImage = (Vec<u8>, OutputImageFormat);
 
+/// Kind of an open `<g>`: an end operator closes only a group of its own kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Group {
+    Marked,
+    Layer,
+    GraphicsState,
+    Form,
+}
+
 /// What rendering a page keeps while it walks through the ops of the page and of the forms it
 /// draws.
 struct SvgRenderer<'a> {
     /// The SVG elements written so far.
-    body: String,
-    /// The bytes of the header and the font rules, which count against [`MAX_SVG_BYTES`].
+    body: XmlWriter,
+    /// The bytes of the font rules, which count against [`MAX_SVG_BYTES`].
     fixed_len: usize,
     gst: GraphicsStateVec,
     in_text_section: bool,
     warned_about_depth: bool,
-    current_svg_group: Vec<String>,
+    /// The `<g>` elements open, innermost last.
+    current_svg_group: Vec<Group>,
     glyph_outlines: GlyphOutlineDefs,
     height: f32,
     /// The resources of the document, which hold the layers.
@@ -859,7 +863,8 @@ impl<'a> SvgRenderer<'a> {
                             .get_current_font()
                             .unwrap_or(BuiltinOrExternalFontId::Builtin(BuiltinFont::default()));
                         let program = self.font_program(&current_font);
-                        let text_svg = render_show_text(
+                        render_show_text(
+                            &mut self.body,
                             items,
                             &current_font,
                             program,
@@ -867,37 +872,21 @@ impl<'a> SvgRenderer<'a> {
                             height,
                             &mut self.glyph_outlines,
                         );
-                        self.body.push_str(&text_svg);
                     }
                 }
 
-                Op::BeginMarkedContent { tag } => {
-                    self.body.push_str(&format!(
-                        "<g class=\"marked-content\" data-tag=\"{}\">",
-                        escape_xml_attr(tag)
-                    ));
-                    self.current_svg_group.push(String::from("marked"));
-                }
-                Op::BeginMarkedContentWithProperties { tag, properties: _ } => {
-                    self.body.push_str(&format!(
-                        "<g class=\"marked-content\" data-tag=\"{}\">",
-                        escape_xml_attr(tag)
-                    ));
-                    self.current_svg_group.push(String::from("marked"));
+                Op::BeginMarkedContent { tag }
+                | Op::BeginMarkedContentWithProperties { tag, properties: _ } => {
+                    let attrs = Attrs::new().with("class", "marked-content").with("data-tag", tag.as_str());
+                    self.open_group(Group::Marked, &attrs);
                 }
                 Op::DefineMarkedContentPoint { tag, properties: _ } => {
-                    self.body.push_str(&format!(
-                        "<g class=\"marked-content-point\" data-tag=\"{}\"></g>",
-                        escape_xml_attr(tag)
-                    ));
+                    let attrs = Attrs::new().with("class", "marked-content-point").with("data-tag", tag.as_str());
+                    self.body.start(N::known("g"), &attrs.pairs());
+                    self.body.end();
                 }
                 Op::EndMarkedContent | Op::EndMarkedContentWithProperties => {
-                    if let Some(group_type) = self.current_svg_group.last() {
-                        if group_type == "marked" {
-                            self.current_svg_group.pop();
-                            self.body.push_str("</g>");
-                        }
-                    }
+                    self.close_group(Group::Marked);
                 }
                 Op::BeginCompatibilitySection => {
                     self.gst.begin_compatibility_section();
@@ -906,38 +895,24 @@ impl<'a> SvgRenderer<'a> {
                     self.gst.end_compatibility_section();
                 }
                 Op::Marker { id } => {
-                    self.body.push_str(&format!(
-                        "<g class='marker' id='{}' style='display:none;'></g>",
-                        escape_xml_attr(id)
-                    ));
+                    let attrs = Attrs::new().with("class", "marker").with("id", id.as_str()).with("style", "display:none;");
+                    self.body.start(N::known("g"), &attrs.pairs());
+                    self.body.end();
                 }
                 Op::BeginLayer { layer_id } | Op::BeginOptionalContent { layer_id } => {
+                    let mut attrs = Attrs::new().with("class", "layer").with("id", layer_id.0.as_str());
                     if let Some(layer) = self.root.layers.map.get(layer_id) {
-                        self.body.push_str(&format!(
-                            "<g class=\"layer\" id=\"{}\" data-name=\"{}\">",
-                            escape_xml_attr(&layer_id.0),
-                            escape_xml_attr(&layer.name)
-                        ));
-                    } else {
-                        self.body.push_str(&format!(
-                            "<g class=\"layer\" id=\"{}\">",
-                            escape_xml_attr(&layer_id.0)
-                        ));
+                        attrs = attrs.with("data-name", layer.name.as_str());
                     }
-                    self.current_svg_group.push(String::from("layer"));
+                    self.open_group(Group::Layer, &attrs);
                 }
                 Op::EndLayer | Op::EndOptionalContent => {
-                    if let Some(group_type) = self.current_svg_group.last() {
-                        if group_type == "layer" {
-                            self.current_svg_group.pop();
-                            self.body.push_str("</g>");
-                        }
-                    }
+                    self.close_group(Group::Layer);
                 }
                 Op::SaveGraphicsState => {
                     if self.gst.save_gs().is_some() {
-                        self.body.push_str("<g>"); // Group to isolate graphics state changes
-                        self.current_svg_group.push(String::from("gs"));
+                        // A group isolates the changes of the graphics state.
+                        self.open_group(Group::GraphicsState, &Attrs::new());
                     } else if !self.warned_about_depth {
                         self.warned_about_depth = true;
                         warnings.push(PdfWarnMsg::warning(
@@ -952,12 +927,7 @@ impl<'a> SvgRenderer<'a> {
                 }
                 Op::RestoreGraphicsState => {
                     if self.gst.restore_gs().is_some() {
-                        if let Some(group_type) = self.current_svg_group.last() {
-                            if group_type == "gs" {
-                                self.current_svg_group.pop();
-                                self.body.push_str("</g>");
-                            }
-                        }
+                        self.close_group(Group::GraphicsState);
                     }
                 }
                 Op::LoadGraphicsState { gs } => {
@@ -1002,14 +972,14 @@ impl<'a> SvgRenderer<'a> {
                         let items = vec![TextItem::Text(text.clone())];
 
                         if let Some(font) = self.gst.get_current_font() {
-                            let text_svg = render_text_items_to_svg(
+                            render_text_items_to_svg(
+                                &mut self.body,
                                 &items,
                                 &font,
                                 &self.gst,
                                 height,
                                 TextLayer::Painted,
                             );
-                            self.body.push_str(&text_svg);
                         }
                     }
                 }
@@ -1033,83 +1003,66 @@ impl<'a> SvgRenderer<'a> {
                         let items = vec![TextItem::Text(text.clone())];
 
                         if let Some(font) = self.gst.get_current_font() {
-                            let text_svg = render_text_items_to_svg(
+                            render_text_items_to_svg(
+                                &mut self.body,
                                 &items,
                                 &font,
                                 &self.gst,
                                 height,
                                 TextLayer::Painted,
                             );
-                            self.body.push_str(&text_svg);
                         }
                     }
                 }
 
                 Op::DrawLine { line } => {
-                    let line_svg = render_line_to_svg(line, &self.gst, height);
-                    self.body.push_str(&line_svg);
+                    render_line_to_svg(&mut self.body, line, &self.gst, height);
                 }
                 Op::DrawPolygon { polygon } => {
-                    let polygon_svg = render_polygon_to_svg(polygon, &self.gst, height);
-                    self.body.push_str(&polygon_svg);
+                    render_polygon_to_svg(&mut self.body, polygon, &self.gst, height);
                 }
                 Op::DrawRectangle { rectangle } => {
-                    let polygon_svg =
-                        render_polygon_to_svg(&rectangle.to_polygon(), &self.gst, height);
-                    self.body.push_str(&polygon_svg);
+                    render_polygon_to_svg(&mut self.body, &rectangle.to_polygon(), &self.gst, height);
                 }
                 Op::UseXobject { id, transform } => {
                     if let Some(form) = form_in(scope, id) {
                         self.render_form(form, id, transform, scope, tag, warnings);
                     } else {
-                        let xobject_svg = self.render_image(id, transform, scope, tag);
-                        self.body.push_str(&xobject_svg);
+                        self.render_image(id, transform, scope, tag);
                     }
                 }
                 Op::LinkAnnotation { link } => {
-                    match &link.actions {
-                        Actions::Goto(destination) => {
-                            let page_num = match destination {
-                                Destination::Xyz { page, .. } => page,
-                            };
-
-                            self.body.push_str(&format!("<a href=\"#page{}\">", page_num));
-
-                            self.body.push_str(&format!(
-                                "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"none\" \
-                                 stroke=\"none\" pointer-events=\"all\"/>",
-                                link.rect.x.0,
-                                height - link.rect.y.0 - link.rect.height.0, // PDF y is up, SVG y is down
-                                link.rect.width.0,
-                                link.rect.height.0
-                            ));
-
-                            self.body.push_str("</a>");
+                    // PDF y is up, SVG y is down.
+                    let area = Attrs::new()
+                        .num("x", link.rect.x.0)
+                        .num("y", height - link.rect.y.0 - link.rect.height.0)
+                        .num("width", link.rect.width.0)
+                        .num("height", link.rect.height.0)
+                        .with("fill", "none")
+                        .with("stroke", "none")
+                        .with("pointer-events", "all");
+                    let anchor = match &link.actions {
+                        Actions::Goto(Destination::Xyz { page, .. }) => {
+                            Some(Attrs::new().with("href", format!("#page{page}")))
                         }
                         Actions::Uri(uri) => match safe_link_target(uri) {
-                            Some(href) => {
-                                self.body
-                                    .push_str(&format!("<a href=\"{}\" target=\"_blank\">", href));
-
-                                self.body.push_str(&format!(
-                                    "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"none\" \
-                                     stroke=\"none\" pointer-events=\"all\"/>",
-                                    link.rect.x.0,
-                                    height - link.rect.y.0 - link.rect.height.0,
-                                    link.rect.width.0,
-                                    link.rect.height.0
+                            Some(href) => Some(Attrs::new().with("href", href).with("target", "_blank")),
+                            None => {
+                                warnings.push(PdfWarnMsg::warning(
+                                    0,
+                                    0,
+                                    "A link whose URI is not http, https, mailto, tel or a relative \
+                                     reference is left out of the SVG"
+                                        .to_string(),
                                 ));
-
-                                self.body.push_str("</a>");
+                                None
                             }
-                            None => warnings.push(PdfWarnMsg::warning(
-                                0,
-                                0,
-                                "A link whose URI is not http, https, mailto, tel or a relative \
-                                 reference is left out of the SVG"
-                                    .to_string(),
-                            )),
                         },
+                    };
+                    if let Some(anchor) = anchor {
+                        self.body.start(N::known("a"), &anchor.pairs());
+                        self.body.empty(N::known("rect"), &area.pairs());
+                        self.body.end();
                     }
                 }
 
@@ -1125,12 +1078,23 @@ impl<'a> SvgRenderer<'a> {
                 Op::PaintShading { .. } => {}
 
                 Op::Unknown { key, value: _ } => {
-                    self.body.push_str(&format!(
-                        "<!-- Unknown PDF operator: {} -->",
-                        comment_text(key)
-                    ));
+                    self.body.comment(&format!("Unknown PDF operator: {key}"));
                 }
             }
+        }
+    }
+
+    /// Opens a `<g>` of `kind` with `attrs`.
+    fn open_group(&mut self, kind: Group, attrs: &Attrs) {
+        self.body.start(N::known("g"), &attrs.pairs());
+        self.current_svg_group.push(kind);
+    }
+
+    /// Closes the innermost `<g>` if it is of `kind`.
+    fn close_group(&mut self, kind: Group) {
+        if self.current_svg_group.last() == Some(&kind) {
+            self.current_svg_group.pop();
+            self.body.end();
         }
     }
 
@@ -1247,11 +1211,7 @@ impl<'a> SvgRenderer<'a> {
                 };
 
                 let group_base = self.current_svg_group.len();
-                self.body.push_str(&format!(
-                    "<g class=\"form\" data-name=\"{}\">",
-                    escape_xml_attr(&id.0)
-                ));
-                self.current_svg_group.push(String::from("form"));
+                self.open_group(Group::Form, &Attrs::new().with("class", "form").with("data-name", id.0.as_str()));
                 let was_in_text = std::mem::replace(&mut self.in_text_section, false);
 
                 self.render_ops(&form.ops, scope_of(form, outer), &form_tag, warnings);
@@ -1260,7 +1220,7 @@ impl<'a> SvgRenderer<'a> {
                 // Close what the form left open, and the form.
                 while self.current_svg_group.len() > group_base {
                     self.current_svg_group.pop();
-                    self.body.push_str("</g>");
+                    self.body.end();
                 }
                 self.gst.exit_form(mark);
             }
@@ -1268,15 +1228,10 @@ impl<'a> SvgRenderer<'a> {
         self.walk.leave();
     }
 
-    /// The `<image>` for the image `id` of `scope`, or nothing when it is no image that can be
-    /// shown. The images of the page are encoded already, the ones of forms are encoded here.
-    fn render_image(
-        &mut self,
-        id: &XObjectId,
-        transform: &XObjectTransform,
-        scope: &PdfResources,
-        tag: &str,
-    ) -> String {
+    /// Writes the `<image>` for the image `id` of `scope`, or nothing when it is no image that
+    /// can be shown. The images of the page are encoded already, the ones of forms are encoded
+    /// here.
+    fn render_image(&mut self, id: &XObjectId, transform: &XObjectTransform, scope: &PdfResources, tag: &str) {
         let xobject = scope.xobjects.map.get(id);
         if !self.image_map.contains_key(id) {
             let key = (tag.to_string(), id.clone());
@@ -1292,36 +1247,34 @@ impl<'a> SvgRenderer<'a> {
                 .get(&(tag.to_string(), id.clone()))
                 .and_then(|encoded| encoded.as_ref())
         });
-        render_image_to_svg(xobject, data, transform, self.height, &self.gst)
+        render_image_to_svg(&mut self.body, xobject, data, transform, self.height, &self.gst);
     }
 
-    /// The SVG: the header, the font rules of the page and of the forms, what was written, the
-    /// groups it left open and the glyph outlines.
-    fn finish(mut self, head: String, mut font_faces: String) -> String {
-        // Close the groups the page left open.
-        for _group_type in self.current_svg_group.iter().rev() {
-            self.body.push_str("</g>");
-        }
-        self.body.push_str(&self.glyph_outlines.to_svg());
-
+    /// The SVG: the root, the font rules of the page and of the forms, what was written (with the
+    /// groups it left open closed) and the glyph outlines.
+    fn finish(self, width: f32, height: f32, mut font_faces: String) -> String {
         for (font_id, font) in self.form_fonts.iter() {
             if let Some(bytes) = font.parsed_font.source_bytes() {
-                font_faces.push_str(&font_face_rule(
-                    &svg_font_family(&font_id.0),
-                    bytes.as_slice(),
-                ));
+                font_faces.push_str(&font_face_rule(&svg_font_family(&font_id.0), bytes.as_slice()));
             }
         }
-
-        let mut svg = head;
+        let (w, h) = (num(width), num(height));
+        let root = Attrs::new()
+            .with("xmlns", "http://www.w3.org/2000/svg")
+            .with("xmlns:xlink", "http://www.w3.org/1999/xlink")
+            .with("width", format!("{w}px"))
+            .with("height", format!("{h}px"))
+            .with("viewBox", format!("0 0 {w} {h}"));
+        let mut svg = XmlWriter::new();
+        svg.start(N::known("svg"), &root.pairs());
+        svg.newline(0);
         if !font_faces.is_empty() {
-            svg.push_str("<style>\n");
-            svg.push_str(&font_faces);
-            svg.push_str("</style>\n");
+            svg.text_element(N::known("style"), &[], &font_faces);
+            svg.newline(0);
         }
-        svg.push_str(&self.body);
-        svg.push_str("</svg>");
-        svg
+        svg.append(self.body);
+        self.glyph_outlines.write(&mut svg);
+        svg.finish()
     }
 }
 
@@ -1360,39 +1313,8 @@ fn color_to_svg(color: &Color) -> String {
     }
 }
 
-/// `text` for XML character data. The five markup characters become entities, and the characters
-/// XML 1.0 does not allow (most control characters) become U+FFFD, so that a string from a PDF
-/// cannot end the text it is written into or make the SVG unreadable.
-pub(crate) fn escape_xml_text(text: &str) -> String {
-    escape_xml(text, false)
-}
-
-/// `text` for the value of an XML attribute in either kind of quotes. Like [`escape_xml_text`],
-/// and tabs and line breaks become character references, which a parser would turn into spaces.
-fn escape_xml_attr(text: &str) -> String {
-    escape_xml(text, true)
-}
-
-fn escape_xml(text: &str, attribute: bool) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            '\t' | '\n' | '\r' if attribute => out.push_str(&format!("&#{};", u32::from(c))),
-            '\t' | '\n' | '\r' => out.push(c),
-            c if u32::from(c) < 0x20 || c == '\u{FFFE}' || c == '\u{FFFF}' => out.push('\u{FFFD}'),
-            c => out.push(c),
-        }
-    }
-    out
-}
-
-/// The `href` of a link to `uri`, escaped for an attribute, or `None` when a browser could run it
-/// as script or it leaves the web (`javascript:`, `data:`, `vbscript:` and every other scheme).
+/// The `href` of a link to `uri`, or `None` when a browser could run it as script or it leaves
+/// the web (`javascript:`, `data:`, `vbscript:` and every other scheme).
 ///
 /// Only `http`, `https`, `mailto` and `tel` are kept, and a reference without a scheme (a relative
 /// link or a `#fragment`). Browsers ignore leading control characters and spaces and drop tabs and
@@ -1411,7 +1333,7 @@ fn safe_link_target(uri: &str) -> Option<String> {
         is_scheme.then(|| before.to_ascii_lowercase())
     });
     match scheme.as_deref() {
-        None | Some("http" | "https" | "mailto" | "tel") => Some(escape_xml_attr(&cleaned)),
+        None | Some("http" | "https" | "mailto" | "tel") => Some(cleaned),
         Some(_) => None,
     }
 }
@@ -1430,14 +1352,6 @@ fn svg_font_family(name: &str) -> String {
         }
     }
     out
-}
-
-/// `text` for an XML comment: letters, digits and the characters of PDF operators stay, every
-/// other character becomes `_`, so the comment cannot contain `--` or end early.
-fn comment_text(text: &str) -> String {
-    text.chars()
-        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '*' | '\'' | '"') { c } else { '_' })
-        .collect()
 }
 
 /// SVG path data for `points` (PDF user space, y up) with the y axis
@@ -1482,15 +1396,7 @@ fn get_svg_transform(
     let ctm_array = ctm.as_array();
     if *ctm != CurTransMat::Identity {
         let [a, b, c, d, e, f] = ctm_array;
-        transform.push_str(&format!(
-            "matrix({} {} {} {} {} {})",
-            a,
-            -b,
-            -c,
-            d,
-            e + c * page_height,
-            page_height - d * page_height - f
-        ));
+        transform.push_str(&matrix([a, -b, -c, d, e + c * page_height, page_height - d * page_height - f]));
     }
 
     // Then apply text matrix if present
@@ -1499,15 +1405,9 @@ fn get_svg_transform(
         if !transform.is_empty() {
             transform.push(' ');
         }
-        transform.push_str(&format!(
-            "matrix({} {} {} {} {} {})",
-            tm_array[0],
-            -tm_array[1],
-            -tm_array[2],
-            tm_array[3],
-            tm_array[4],
-            -tm_array[5] // No page_height adjustment needed here
-        ));
+        let [a, b, c, d, e, f] = tm_array;
+        // No page_height adjustment needed here.
+        transform.push_str(&matrix([a, -b, -c, d, e, -f]));
     }
 
     transform
@@ -1539,16 +1439,17 @@ struct GlyphOutlineDefs {
 }
 
 impl GlyphOutlineDefs {
-    fn to_svg(&self) -> String {
-        let mut defs = String::new();
-        for (id, d) in self.paths.iter().filter(|(_, d)| !d.is_empty()) {
-            defs.push_str(&format!("<path id=\"{}\" d=\"{}\"/>", id, d));
+    /// Writes the `<defs>` with the outlines, or nothing when there are none.
+    fn write(&self, w: &mut XmlWriter) {
+        let mut paths = self.paths.iter().filter(|(_, d)| !d.is_empty()).peekable();
+        if paths.peek().is_none() {
+            return;
         }
-        if defs.is_empty() {
-            defs
-        } else {
-            format!("<defs>{}</defs>", defs)
+        w.start(N::known("defs"), &[]);
+        for (id, d) in paths {
+            w.empty(N::known("path"), &[(N::known("id"), id.as_str()), (N::known("d"), d.as_str())]);
         }
+        w.end();
     }
 }
 
@@ -1562,39 +1463,27 @@ impl GlyphOutlineDefs {
 /// Everything else (`TextItem::Text`, standard fonts, faces without outlines) is a painted
 /// `<text>`.
 fn render_show_text(
+    w: &mut XmlWriter,
     items: &[TextItem],
     font: &BuiltinOrExternalFontId,
     program: Option<&crate::ParsedFont>,
     gst: &GraphicsStateVec,
     page_height: f32,
     outlines: &mut GlyphOutlineDefs,
-) -> String {
+) {
     #[cfg(feature = "text_layout")]
     if let BuiltinOrExternalFontId::External(font_id) = font {
         if let Some(parsed_font) = program {
-            if let Some(glyphs) = render_glyph_outlines(
-                items,
-                font_id,
-                parsed_font,
-                gst,
-                page_height,
-                outlines,
-            ) {
-                return glyphs
-                    + &render_text_items_to_svg(
-                        items,
-                        font,
-                        gst,
-                        page_height,
-                        TextLayer::Unpainted,
-                    );
+            if render_glyph_outlines(w, items, font_id, parsed_font, gst, page_height, outlines) {
+                render_text_items_to_svg(w, items, font, gst, page_height, TextLayer::Unpainted);
+                return;
             }
         }
     }
     #[cfg(not(feature = "text_layout"))]
     let _ = (program, outlines); // no glyph outlines without azul's font parser
 
-    render_text_items_to_svg(items, font, gst, page_height, TextLayer::Painted)
+    render_text_items_to_svg(w, items, font, gst, page_height, TextLayer::Painted)
 }
 
 /// `id` of the outline `<path>` of `gid` in `font_id`: XML-safe, and the same on
@@ -1651,23 +1540,24 @@ fn glyph_outline_path(font: &crate::ParsedFont, gid: u16) -> Option<String> {
 /// character spacing, and the TJ adjustment after it. Word spacing does not
 /// apply: the codes are two bytes.
 ///
-/// `None` if the run is not drawable this way: it has `TextItem::Text` (no
-/// glyph ids), or none of its visible glyphs has an outline.
+/// Writes nothing and returns false if the run is not drawable this way: it has
+/// `TextItem::Text` (no glyph ids), or none of its visible glyphs has an outline.
 #[cfg(feature = "text_layout")]
 fn render_glyph_outlines(
+    w: &mut XmlWriter,
     items: &[TextItem],
     font_id: &crate::FontId,
     font: &crate::ParsedFont,
     gst: &GraphicsStateVec,
     page_height: f32,
     outlines: &mut GlyphOutlineDefs,
-) -> Option<String> {
+) -> bool {
     if items.iter().any(|i| matches!(i, TextItem::Text(_))) {
-        return None;
+        return false;
     }
     let units_per_em = f32::from(font.pdf_font_metrics.units_per_em);
     if units_per_em <= 0.0 {
-        return None;
+        return false;
     }
     let font_size = gst
         .get_font_size(&BuiltinOrExternalFontId::External(font_id.clone()))
@@ -1677,13 +1567,10 @@ fn render_glyph_outlines(
     let text_transform = text_space_to_svg(gst, page_height);
     let (fill, stroke) = text_paint(gst);
     // The stroke width is in text space; the `<use>` scales by `scale`.
-    let stroke_width = if stroke == "none" {
-        String::new()
-    } else {
-        format!(" stroke-width=\"{}\"", gst.get_stroke_width().0 / scale)
-    };
+    let stroke_width = (stroke != "none").then(|| num(gst.get_stroke_width().0 / scale));
 
-    let mut uses = String::new();
+    // The `<use>` of each glyph: the id of its outline and its matrix.
+    let mut uses: Vec<(String, [f32; 6])> = Vec::new();
     let mut painted = false;
     let mut unpaintable = false;
     let mut pen = 0.0f32;
@@ -1701,10 +1588,7 @@ fn render_glyph_outlines(
                     if has_outline {
                         let m =
                             compose_matrix(&text_transform, &[scale, 0.0, 0.0, -scale, pen, 0.0]);
-                        uses.push_str(&format!(
-                            "<use xlink:href=\"#{}\" transform=\"matrix({} {} {} {} {} {})\"{}/>",
-                            id, m[0], m[1], m[2], m[3], m[4], m[5], stroke_width
-                        ));
+                        uses.push((format!("#{id}"), m));
                         painted = true;
                     } else if g.cid.as_deref().is_some_and(|t| !t.trim().is_empty()) {
                         unpaintable = true;
@@ -1713,18 +1597,24 @@ fn render_glyph_outlines(
                     pen += (width - g.offset) / 1000.0 * font_size + char_spacing;
                 }
             }
-            TextItem::Text(_) => return None,
+            TextItem::Text(_) => return false,
         }
     }
     // A face that decodes no outlines at all (no glyf/CFF data): leave the run
     // to the browser rather than paint nothing.
     if unpaintable && !painted {
-        return None;
+        return false;
     }
-    Some(format!(
-        "<g fill=\"{}\" stroke=\"{}\">{}</g>",
-        fill, stroke, uses
-    ))
+    w.start(N::known("g"), &[(N::known("fill"), fill.as_str()), (N::known("stroke"), stroke.as_str())]);
+    for (href, m) in &uses {
+        let mut use_attrs = Attrs::new().with("xlink:href", href.as_str()).with("transform", matrix(*m));
+        if let Some(width) = &stroke_width {
+            use_attrs = use_attrs.with("stroke-width", width.as_str());
+        }
+        w.empty(N::known("use"), &use_attrs.pairs());
+    }
+    w.end();
+    true
 }
 
 // Builds the SVG `transform` matrix that maps PDF text space (y-up, origin at
@@ -1801,352 +1691,210 @@ enum TextLayer {
 }
 
 fn render_text_items_to_svg(
+    w: &mut XmlWriter,
     items: &[TextItem],
     font_id: &BuiltinOrExternalFontId,
     gst: &GraphicsStateVec,
     page_height: f32,
     layer: TextLayer,
-) -> String {
-    let mut result = String::new();
-
-    // Get font size
+) {
     let font_size = gst.get_font_size(font_id);
-
-    // Get font family name
     let font_family = match font_id {
-        BuiltinOrExternalFontId::Builtin(builtin_font) => {
-            builtin_font.get_svg_font_family().to_string()
-        }
+        BuiltinOrExternalFontId::Builtin(builtin_font) => builtin_font.get_svg_font_family().to_string(),
         // The id of an external font is its family name (see the `@font-face` rule).
         BuiltinOrExternalFontId::External(font_id) => svg_font_family(&font_id.0),
     };
-
     let text_transform = text_space_to_svg(gst, page_height);
-    let (x, y) = (0.0f32, 0.0f32);
-
-    // Get text rendering mode styling
     let (fill, stroke) = match layer {
         TextLayer::Painted => text_paint(gst),
         // Still a fill (not `none`), so the text keeps receiving pointer events
         // for selection; the `fill-opacity="0"` below hides it.
         TextLayer::Unpainted => (color_to_svg(&gst.get_fill_color()), "none".to_string()),
     };
-
-    // Get other text style properties
-    let stroke_width = gst.get_stroke_width().0;
-    let font_weight = match font_id {
-        BuiltinOrExternalFontId::Builtin(bf) => bf.get_font_weight(),
-        _ => "normal",
-    };
-    let font_style = match font_id {
-        BuiltinOrExternalFontId::Builtin(bf) => bf.get_font_style(),
-        _ => "normal",
+    let (font_weight, font_style) = match font_id {
+        BuiltinOrExternalFontId::Builtin(bf) => (bf.get_font_weight(), bf.get_font_style()),
+        _ => ("normal", "normal"),
     };
 
-    // Process text content with any offsets
-    let mut processed_text = String::new();
+    // The text in pieces, each with the shift (`dx`) before it. In PDF a positive offset moves
+    // left; offsets are in thousandths of an em.
+    let mut pieces: Vec<(f32, String)> = Vec::new();
     let mut x_offset = 0.0;
-
+    let mut push = |text: String, x_offset: &mut f32| {
+        pieces.push((*x_offset, text));
+        *x_offset = 0.0;
+    };
     for item in items {
         match item {
-            TextItem::Text(text) => {
-                // Escape text for XML
-                let escaped = escape_xml_text(text);
-
-                if x_offset != 0.0 {
-                    // Use tspan with dx for positioning if we have an offset
-                    processed_text
-                        .push_str(&format!("<tspan dx=\"{}\">{}</tspan>", x_offset, escaped));
-                    x_offset = 0.0;
-                } else {
-                    processed_text.push_str(&escaped);
-                }
-            }
+            TextItem::Text(text) => push(text.clone(), &mut x_offset),
             TextItem::GlyphIds(glyphs) => {
-                // Convert glyph IDs to Unicode text using the CID mapping
-                // Each Codepoint may carry cid: Option<String> with the Unicode character
                 for cp in glyphs {
                     // A glyph with no Unicode attached must still occupy its slot:
                     // dropping it silently un-syncs the preview from the PDF (the
                     // extraction path shows U+FFFD for the same glyph — keep the
                     // two consistent).
-                    let text = cp.cid.clone().unwrap_or_else(|| '\u{FFFD}'.to_string());
-                    let escaped = escape_xml_text(&text);
-                    if x_offset != 0.0 {
-                        processed_text.push_str(&format!(
-                            "<tspan dx=\"{}\">{}</tspan>", x_offset, escaped
-                        ));
-                        x_offset = 0.0;
-                    } else {
-                        processed_text.push_str(&escaped);
-                    }
+                    push(cp.cid.clone().unwrap_or_else(|| '\u{FFFD}'.to_string()), &mut x_offset);
                     if cp.offset != 0.0 {
                         x_offset -= cp.offset * font_size.0 / 1000.0;
                     }
                 }
             }
-            TextItem::Offset(offset) => {
-                // Convert from thousandths of an em to points
-                // In PDF, positive offset means moving LEFT (decreasing X)
-                x_offset -= *offset * font_size.0 / 1000.0;
-            }
+            TextItem::Offset(offset) => x_offset -= *offset * font_size.0 / 1000.0,
         }
     }
 
-    // Get character spacing and word spacing
     let char_spacing = gst.get_character_spacing();
     let word_spacing = gst.get_word_spacing();
-
-    // Transform combining CTM and text matrix (already y-flipped, upright, with
-    // horizontal scaling folded in): a single valid `transform` attribute.
-    let transform = format!(
-        "matrix({} {} {} {} {} {})",
-        text_transform[0],
-        text_transform[1],
-        text_transform[2],
-        text_transform[3],
-        text_transform[4],
-        text_transform[5]
-    );
-
-    // Create the SVG text element
-    result.push_str(&format!(
-        "<text x=\"{}\" y=\"{}\" font-family=\"{}\" font-size=\"{}\" font-weight=\"{}\" \
-         font-style=\"{}\" fill=\"{}\" stroke=\"{}\" stroke-width=\"{}\"",
-        x, y, font_family, font_size.0, font_weight, font_style, fill, stroke, stroke_width
-    ));
+    // The transform combines the CTM and the text matrix (already y-flipped, upright, with
+    // horizontal scaling folded in), so x and y stay 0.
+    let mut attrs = Attrs::new()
+        .num("x", 0.0)
+        .num("y", 0.0)
+        .with("font-family", font_family)
+        .num("font-size", font_size.0)
+        .with("font-weight", font_weight)
+        .with("font-style", font_style)
+        .with("fill", fill)
+        .with("stroke", stroke)
+        .num("stroke-width", gst.get_stroke_width().0);
     if layer == TextLayer::Unpainted {
-        result.push_str(" fill-opacity=\"0\"");
+        attrs = attrs.with("fill-opacity", "0");
     }
-
-    // Add optional attributes
-    if !transform.is_empty() {
-        result.push_str(&format!(" transform=\"{}\"", transform));
-    }
-
+    attrs = attrs.with("transform", matrix(text_transform));
     if char_spacing != 0.0 {
-        result.push_str(&format!(" letter-spacing=\"{}\"", char_spacing));
+        attrs = attrs.num("letter-spacing", char_spacing);
     }
-
     if word_spacing != 0.0 {
-        result.push_str(&format!(" word-spacing=\"{}\"", word_spacing));
+        attrs = attrs.num("word-spacing", word_spacing);
     }
 
-    // Close tag opening and add content
-    result.push_str(&format!(">{}</text>", processed_text));
-
-    result
+    w.start(N::known("text"), &attrs.pairs());
+    for (dx, text) in &pieces {
+        if *dx != 0.0 {
+            w.text_element(N::known("tspan"), &[(N::known("dx"), num(*dx).as_str())], text);
+        } else {
+            w.text(text);
+        }
+    }
+    w.end();
 }
 
-fn render_line_to_svg(line: &Line, gst: &GraphicsStateVec, page_height: f32) -> String {
-    if line.points.is_empty() {
-        return String::new();
-    }
-
-    // Generate SVG path data
-    let mut path_data = svg_path_data(&line.points, page_height);
-
-    if line.is_closed {
-        path_data.push_str(" Z"); // Close the path
-    }
-
-    // Get styling from graphics state
-    let stroke = color_to_svg(&gst.get_stroke_color());
-    let stroke_width = gst.get_stroke_width().0;
-    let line_join = gst.get_line_join().to_svg_string();
-    let line_cap = gst.get_line_cap().get_svg_id();
-
-    // Handle dash pattern if present
-    let dash_array = match gst.get_dash_array() {
-        Some(dash) => {
-            // Dispatch SmallVec storage only once, by taking slice.  
-            let dash_pattern = dash.pattern.as_slice(); 
-            if dash_pattern.is_empty() {
-                String::new()
-            } else {
-                format!(
-                    " stroke-dasharray=\"{}\" stroke-dashoffset=\"{}\"",
-                    dash_pattern
-                        .iter()
-                        .map(|n| n.to_string())
-                        .collect::<Vec<_>>()
-                        .join(","),
-                    dash.offset
-                )
-            }
+/// The `stroke-dasharray` and `stroke-dashoffset` of the current dash pattern, if it has one.
+fn dash_attrs(attrs: Attrs, gst: &GraphicsStateVec) -> Attrs {
+    match gst.get_dash_array() {
+        Some(dash) if !dash.pattern.is_empty() => {
+            let array: Vec<String> = dash.pattern.iter().map(|n| num(*n)).collect();
+            attrs.with("stroke-dasharray", array.join(",")).num("stroke-dashoffset", dash.offset)
         }
-        None => String::new(),
-    };
+        _ => attrs,
+    }
+}
 
-    // Get transformation if present
-    let transform = get_svg_transform(
-        &gst.get_transform_matrix(),
-        &None, // Line doesn't use text matrix
-        page_height,
-    );
-
-    let transform_attr = if !transform.is_empty() {
-        format!(" transform=\"{}\"", transform)
+/// The `transform` of the current transformation matrix, if it is not the identity.
+fn transform_attr(attrs: Attrs, gst: &GraphicsStateVec, page_height: f32) -> Attrs {
+    let transform = get_svg_transform(&gst.get_transform_matrix(), &None, page_height);
+    if transform.is_empty() {
+        attrs
     } else {
-        String::new()
-    };
-
-    // Create the SVG path element
-    format!(
-        "<path d=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{}\" stroke-linejoin=\"{}\" \
-         stroke-linecap=\"{}\"{}{} />",
-        path_data, stroke, stroke_width, line_join, line_cap, dash_array, transform_attr
-    )
+        attrs.with("transform", transform)
+    }
 }
 
-fn render_polygon_to_svg(polygon: &Polygon, gst: &GraphicsStateVec, page_height: f32) -> String {
-    if polygon.rings.is_empty() {
-        return String::new();
+fn render_line_to_svg(w: &mut XmlWriter, line: &Line, gst: &GraphicsStateVec, page_height: f32) {
+    if line.points.is_empty() {
+        return;
     }
+    let mut path_data = svg_path_data(&line.points, page_height);
+    if line.is_closed {
+        path_data.push_str(" Z");
+    }
+    let attrs = Attrs::new()
+        .with("d", path_data)
+        .with("fill", "none")
+        .with("stroke", color_to_svg(&gst.get_stroke_color()))
+        .num("stroke-width", gst.get_stroke_width().0)
+        .with("stroke-linejoin", gst.get_line_join().to_svg_string())
+        .with("stroke-linecap", gst.get_line_cap().get_svg_id());
+    let attrs = transform_attr(dash_attrs(attrs, gst), gst, page_height);
+    w.empty(N::known("path"), &attrs.pairs());
+}
 
-    // Generate SVG path data
+fn render_polygon_to_svg(w: &mut XmlWriter, polygon: &Polygon, gst: &GraphicsStateVec, page_height: f32) {
+    if polygon.rings.is_empty() {
+        return;
+    }
     let mut path_data = String::new();
-
-    for ring in &polygon.rings {
-        if ring.points.is_empty() {
-            continue;
-        }
-
+    for ring in polygon.rings.iter().filter(|r| !r.points.is_empty()) {
         if !path_data.is_empty() {
             path_data.push(' ');
         }
         path_data.push_str(&svg_path_data(&ring.points, page_height));
-
-        // Close the path for this ring
         path_data.push_str(" Z");
     }
-
-    // Get styling based on PaintMode
     let (fill, stroke) = match polygon.mode {
         PaintMode::Fill => (color_to_svg(&gst.get_fill_color()), "none".to_string()),
         PaintMode::Stroke => ("none".to_string(), color_to_svg(&gst.get_stroke_color())),
-        PaintMode::FillStroke => (
-            color_to_svg(&gst.get_fill_color()),
-            color_to_svg(&gst.get_stroke_color()),
-        ),
-        PaintMode::Clip => ("none".to_string(), "none".to_string()), /* Clip is handled
-                                                                      * differently in SVG */
+        PaintMode::FillStroke => (color_to_svg(&gst.get_fill_color()), color_to_svg(&gst.get_stroke_color())),
+        // A clip path draws nothing.
+        PaintMode::Clip => ("none".to_string(), "none".to_string()),
     };
-
-    let stroke_width = gst.get_stroke_width().0;
-    let line_join = gst.get_line_join().to_svg_string();
-    let line_cap = gst.get_line_cap().get_svg_id();
-
-    // Convert PDF winding order to SVG fill-rule
     let fill_rule = match polygon.winding_order {
         WindingOrder::NonZero => "nonzero",
         WindingOrder::EvenOdd => "evenodd",
     };
-
-    // Handle dash pattern if present
-    let dash_array = match gst.get_dash_array() {
-        Some(dash) => {
-            // Dispatch SmallVec storage only once, by taking slice.
-            let dash_pattern = dash.pattern.as_slice(); 
-            if dash_pattern.is_empty() {
-                String::new()
-            } else {
-                format!(
-                    " stroke-dasharray=\"{}\" stroke-dashoffset=\"{}\"",
-                    dash_pattern
-                        .iter()
-                        .map(|n| n.to_string())
-                        .collect::<Vec<_>>()
-                        .join(","),
-                    dash.offset
-                )
-            }
-        }
-        None => String::new(),
-    };
-
-    // Get transformation if present
-    let transform = get_svg_transform(
-        &gst.get_transform_matrix(),
-        &None, // Polygon doesn't use text matrix
-        page_height,
-    );
-
-    let transform_attr = if !transform.is_empty() {
-        format!(" transform=\"{}\"", transform)
-    } else {
-        String::new()
-    };
-
-    // Create the SVG path element
-    format!(
-        "<path d=\"{}\" fill=\"{}\" fill-rule=\"{}\" stroke=\"{}\" stroke-width=\"{}\" \
-         stroke-linejoin=\"{}\" stroke-linecap=\"{}\"{}{} />",
-        path_data,
-        fill,
-        fill_rule,
-        stroke,
-        stroke_width,
-        line_join,
-        line_cap,
-        dash_array,
-        transform_attr
-    )
+    let attrs = Attrs::new()
+        .with("d", path_data)
+        .with("fill", fill)
+        .with("fill-rule", fill_rule)
+        .with("stroke", stroke)
+        .num("stroke-width", gst.get_stroke_width().0)
+        .with("stroke-linejoin", gst.get_line_join().to_svg_string())
+        .with("stroke-linecap", gst.get_line_cap().get_svg_id());
+    let attrs = transform_attr(dash_attrs(attrs, gst), gst, page_height);
+    w.empty(N::known("path"), &attrs.pairs());
 }
 
 fn render_image_to_svg(
+    w: &mut XmlWriter,
     xobject: Option<&XObject>,
     image_data: Option<&EncodedImage>,
     transform: &XObjectTransform,
     page_height: f32,
     gst: &GraphicsStateVec,
-) -> String {
-    if let (Some(xobject), Some((bytes, fmt))) = (xobject, image_data) {
-        if let Some((width, height)) = xobject.get_width_height() {
-            let dpi = transform.dpi.unwrap_or(300.0);
-            let w_pt = width.into_pt(dpi).0;
-            let h_pt = height.into_pt(dpi).0;
+) {
+    let (Some(xobject), Some((bytes, fmt))) = (xobject, image_data) else {
+        return;
+    };
+    let Some((width, height)) = xobject.get_width_height() else {
+        return;
+    };
+    let dpi = transform.dpi.unwrap_or(300.0);
+    let data_url = format!("data:{};base64,{}", fmt.mime_type(), base64::prelude::BASE64_STANDARD.encode(bytes));
 
-            let base64_str = base64::prelude::BASE64_STANDARD.encode(bytes);
-            let data_url = format!("data:{};base64,{}", fmt.mime_type(), base64_str);
-
-            let mut transforms = Vec::new();
-
-            if let Some(scale_x) = transform.scale_x {
-                let scale_y = transform.scale_y.unwrap_or(scale_x);
-                transforms.push(format!("scale({}, {})", scale_x, scale_y));
-            }
-
-            if let Some(rotate) = &transform.rotate {
-                transforms.push(format!(
-                    "rotate({}, {}, {})",
-                    rotate.angle_ccw_degrees,
-                    rotate.rotation_center_x.into_pt(dpi).0,
-                    page_height - rotate.rotation_center_y.into_pt(dpi).0
-                ));
-            }
-
-            let tx = transform.translate_x.unwrap_or(Pt(0.0));
-            let ty = transform.translate_y.unwrap_or(Pt(0.0));
-            transforms.push(format!("translate({}, {})", tx.0, page_height - ty.0));
-
-            let ctm = gst.get_transform_matrix();
-            if ctm != CurTransMat::Identity {
-                transforms.push(ctm.as_css_val());
-            }
-
-            let transform_attr = if !transforms.is_empty() {
-                format!(" transform=\"{}\"", transforms.join(" "))
-            } else {
-                String::new()
-            };
-
-            return format!(
-                "<image width=\"{}\" height=\"{}\" href=\"{}\"{} />",
-                w_pt, h_pt, data_url, transform_attr
-            );
-        }
+    let mut transforms = Vec::new();
+    if let Some(scale_x) = transform.scale_x {
+        let scale_y = transform.scale_y.unwrap_or(scale_x);
+        transforms.push(format!("scale({}, {})", num(scale_x), num(scale_y)));
     }
-
-    String::new()
+    if let Some(rotate) = &transform.rotate {
+        transforms.push(format!(
+            "rotate({}, {}, {})",
+            num(rotate.angle_ccw_degrees),
+            num(rotate.rotation_center_x.into_pt(dpi).0),
+            num(page_height - rotate.rotation_center_y.into_pt(dpi).0)
+        ));
+    }
+    let tx = transform.translate_x.unwrap_or(Pt(0.0));
+    let ty = transform.translate_y.unwrap_or(Pt(0.0));
+    transforms.push(format!("translate({}, {})", num(tx.0), num(page_height - ty.0)));
+    let ctm = gst.get_transform_matrix();
+    if ctm != CurTransMat::Identity {
+        transforms.push(ctm.as_css_val());
+    }
+    let attrs = Attrs::new()
+        .num("width", width.into_pt(dpi).0)
+        .num("height", height.into_pt(dpi).0)
+        .with("href", data_url)
+        .with("transform", transforms.join(" "));
+    w.empty(N::known("image"), &attrs.pairs());
 }

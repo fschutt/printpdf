@@ -353,10 +353,21 @@ impl ToUnicodeCMap {
 
     /// Writes the CMap as the text of a `/ToUnicode` stream.
     ///
-    /// `font_name` becomes the CMap's `/Ordering` and name. The codespace is `<0000> <FFFF>`
-    /// (two-byte codes), and mappings are written as `bfchar` blocks of at most 100 entries,
-    /// with targets in UTF-16BE. Codes with an empty target are left out.
+    /// `font_name` becomes the CMap's `/Ordering` and name: ASCII letters, digits, `-`, `_`,
+    /// `.` and `+` stay, every other character becomes `_` and its code point in hexadecimal,
+    /// so the name cannot end the string or the name token it is written into. The codespace is
+    /// `<0000> <FFFF>` (two-byte codes), and mappings are written as `bfchar` blocks of at most
+    /// 100 entries, with targets in UTF-16BE. Codes with an empty target are left out.
     pub fn to_cmap_string(&self, font_name: &str) -> String {
+        let mut font_name_token = String::with_capacity(font_name.len());
+        for c in font_name.chars() {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '+') {
+                font_name_token.push(c);
+            } else {
+                font_name_token.push_str(&format!("_{:x}", u32::from(c)));
+            }
+        }
+        let font_name = font_name_token;
         // Header section
         let mut result = format!(
             "/CIDInit /ProcSet findresource begin\n\n12 dict begin\n\nbegincmap\n\n%!PS-Adobe-3.0 \
@@ -817,6 +828,14 @@ mod tests {
         // A hostile few-byte bfrange must not expand to millions of entries.
         let cmap = "beginbfrange\n<000000> <1FFFFF> <0041>\nendbfrange";
         if let Ok(m) = ToUnicodeCMap::parse(cmap) { assert!(m.mappings.len() <= 65_536) }
+    }
+
+    #[test]
+    fn a_font_name_cannot_leave_its_string_or_name() {
+        let cmap = ToUnicodeCMap { mappings: BTreeMap::new() };
+        let s = cmap.to_cmap_string("F) def /Evil (x");
+        assert!(s.contains("/Ordering (F_29_20def_20_2fEvil_20_28x) def"), "{s}");
+        assert!(s.contains("/CMapName /FontSpecific-F_29_20def_20_2fEvil_20_28x def"), "{s}");
     }
 
     #[test]

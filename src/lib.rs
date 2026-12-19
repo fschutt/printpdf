@@ -258,6 +258,8 @@ pub use annotation::*;
 pub mod attachment;
 pub use attachment::*;
 pub mod xmp;
+// XML output with escaped values and checked names.
+pub(crate) mod xml;
 pub use xmp::*;
 pub mod cmap;
 pub use cmap::*;
@@ -334,7 +336,6 @@ pub mod components;
 #[cfg(feature = "html")]
 pub use components::*;
 pub mod utils;
-use utils::*;
 pub mod serialize;
 /// Op clean-up the serializer runs with `PdfSaveOptions::optimize`
 mod text_merge;
@@ -1310,101 +1311,6 @@ pub struct PdfMetadata {
     /// - Written for any other conformance when it has [`extensions`](XmpMetadata::extensions).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub xmp: Option<XmpMetadata>,
-}
-
-impl PdfMetadata {
-    // Returns the XMP packet with the fields of `info` and the extensions.
-    pub(crate) fn xmp_metadata_string(&self) -> String {
-        let extensions = self.xmp.as_ref().map(|x| x.extensions.as_slice()).unwrap_or_default();
-        crate::xmp::add_extensions(self.xmp_template_string(), extensions)
-    }
-
-    // Fills the XMP template with the fields of `info`.
-    fn xmp_template_string(&self) -> String {
-        let trapping = if self.info.trapped { "True" } else { "False" };
-
-        let instance_id = random_character_string_32();
-        let create_date = to_pdf_xmp_date(&self.info.creation_date);
-        let modification_date = to_pdf_xmp_date(&self.info.modification_date);
-        let metadata_date = to_pdf_xmp_date(&self.info.metadata_date);
-
-        let pdf_x_version = self.info.conformance.get_identifier_string();
-        let document_version = self.info.version.to_string();
-        let document_id = self.info.identifier.to_string();
-
-        let rendition_class = match self.xmp.as_ref().and_then(|s| s.rendition_class.clone()) {
-            Some(class) => class,
-            None => "".to_string(),
-        };
-
-        use crate::render::escape_xml_text as esc;
-
-        // PDF/A: the identification, and the same values as the Info dictionary (title, author,
-        // subject, creator, producer, keywords, dates). PDF/X fields do not belong in it, and
-        // neither does pdf:Trapped: veraPDF does not accept it in a PDF/A packet.
-        //
-        // A conformance without XMP metadata gets this packet without the identification when
-        // it has XMP extensions.
-        let pdfa_part = self.info.conformance.pdfa_part();
-        if pdfa_part.is_some() || !self.info.conformance.must_have_xmp_metadata() {
-            let pdfa_document_id = random_character_string_32();
-            // Level a (and u) needs tagged structure, which is not written: the file claims b.
-            let identification = match pdfa_part {
-                Some(part) => format!(
-                    "      <rdf:Description rdf:about=\"\"\n            \
-                     xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\">\n         \
-                     <pdfaid:part>{part}</pdfaid:part>\n         \
-                     <pdfaid:conformance>B</pdfaid:conformance>\n      \
-                     </rdf:Description>\n"
-                ),
-                None => String::new(),
-            };
-            let rendition = if rendition_class.is_empty() {
-                String::new()
-            } else {
-                format!(
-                    "\n         <xmpMM:RenditionClass>{}</xmpMM:RenditionClass>",
-                    esc(&rendition_class)
-                )
-            };
-            return format!(
-                include_str!("./res/catalog_xmp_metadata_pdfa.txt"),
-                identification = identification,
-                create = create_date,
-                modify = modification_date,
-                mdate = metadata_date,
-                title = esc(&self.info.document_title),
-                author = esc(&self.info.author),
-                subject = esc(&self.info.subject),
-                creator = esc(&self.info.creator),
-                producer = esc(&self.info.producer),
-                keywords = esc(&self.info.keywords.join(",")),
-                id = pdfa_document_id,
-                instance = instance_id,
-                rendition = rendition,
-                version = esc(&document_version),
-            );
-        }
-
-        format!(
-            include_str!("./res/catalog_xmp_metadata.txt"),
-            create = create_date,
-            modify = modification_date,
-            mdate = metadata_date,
-            title = esc(&self.info.document_title),
-            id = esc(&document_id),
-            instance = instance_id,
-            class = esc(&rendition_class),
-            version = esc(&document_version),
-            pdfx = esc(&pdf_x_version),
-            trapping = trapping,
-            creator = esc(&self.info.creator),
-            subject = esc(&self.info.subject),
-            keywords = esc(&self.info.keywords.join(",")),
-            identifier = esc(&self.info.identifier),
-            producer = esc(&self.info.producer)
-        )
-    }
 }
 
 /// XMP fields that have no counterpart in [`PdfDocumentInfo`].
