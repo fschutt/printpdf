@@ -290,7 +290,7 @@ fn replace(mut bytes: Vec<u8>, from: &[u8], to: &[u8]) -> Vec<u8> {
     bytes
 }
 
-use PreflightProfile::{General, PdfA1b, PdfA2b, PdfX1a_2001, PdfX3_2002};
+use PreflightProfile::{General, PdfA1b, PdfA2b, PdfUa1, PdfX1a_2001, PdfX3_2002};
 
 // ---------------------------------------------------------------------------------------------
 // The base file, and the report itself
@@ -1631,4 +1631,258 @@ fn xml_well_formedness() {
     assert!(ok("<a> 1 < 2 </a>").is_err());
     assert!(ok("").is_err());
     assert!(ok(&"<a>".repeat(300)).is_err());
+}
+
+// ---------------------------------------------------------------------------------------------
+// PDF/UA-1
+
+const UA_XMP: &str = r#"<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
+<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+<rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:pdfuaid="http://www.aiim.org/pdfua/ns/id/">
+<dc:title><rdf:Alt><rdf:li xml:lang="x-default">Test</rdf:li></rdf:Alt></dc:title>
+<pdfuaid:part>1</pdfuaid:part>
+</rdf:Description></rdf:RDF></x:xmpmeta>
+<?xpacket end="w"?>"#;
+
+/// The ids of the objects of a tagged file, to change them in a test.
+struct Ua {
+    figure: ObjectId,
+    paragraph: ObjectId,
+    link: ObjectId,
+    metadata: ObjectId,
+}
+
+/// A tagged PDF/UA-1 file: a document element with a paragraph, a figure with alternative text
+/// and a link, the link annotation in the structure tree, `/Tabs /S`, `/Lang`,
+/// `/DisplayDocTitle` and XMP metadata with `pdfuaid:part` and `dc:title`.
+fn ua(f: impl FnOnce(&mut B, &Ua)) -> Vec<u8> {
+    let mut b = base();
+    b.content("/P <</MCID 0>> BDC 0 0 10 10 re f EMC /Figure <</MCID 1>> BDC 20 0 10 10 re f EMC");
+    let root = b.doc.new_object_id();
+    let document = b.doc.new_object_id();
+    let page = b.page;
+    let paragraph = b.add(dictionary! {
+        "Type" => "StructElem", "S" => "P", "P" => r(document),
+        "K" => arr(vec![Object::Dictionary(dictionary! { "Type" => "MCR", "Pg" => r(page), "MCID" => 0 })]),
+    });
+    let figure = b.add(dictionary! {
+        "Type" => "StructElem", "S" => "Figure", "P" => r(document), "Alt" => string("A square"),
+        "K" => arr(vec![Object::Dictionary(dictionary! { "Type" => "MCR", "Pg" => r(page), "MCID" => 1 })]),
+    });
+    let link_element = b.doc.new_object_id();
+    let link = b.annot(dictionary! {
+        "Type" => "Annot", "Subtype" => "Link", "Rect" => nums(&[40.0, 0.0, 60.0, 10.0]),
+        "Contents" => string("Example"), "StructParent" => 1,
+        "A" => dictionary! { "S" => "URI", "URI" => string("https://example.com/") },
+    });
+    b.doc.objects.insert(
+        link_element,
+        Object::Dictionary(dictionary! {
+            "Type" => "StructElem", "S" => "Link", "P" => r(document),
+            "K" => arr(vec![Object::Dictionary(dictionary! { "Type" => "OBJR", "Pg" => r(page), "Obj" => r(link) })]),
+        }),
+    );
+    b.doc.objects.insert(
+        document,
+        Object::Dictionary(dictionary! {
+            "Type" => "StructElem", "S" => "Document", "P" => r(root),
+            "K" => arr(vec![r(paragraph), r(figure), r(link_element)]),
+        }),
+    );
+    let parent_tree = b.add(dictionary! {
+        "Nums" => arr(vec![int(0), arr(vec![r(paragraph), r(figure)]), int(1), r(link_element)]),
+    });
+    b.doc.objects.insert(
+        root,
+        Object::Dictionary(dictionary! {
+            "Type" => "StructTreeRoot", "K" => arr(vec![r(document)]),
+            "ParentTree" => r(parent_tree), "ParentTreeNextKey" => 2,
+        }),
+    );
+    let metadata = b.stream(dictionary! { "Type" => "Metadata", "Subtype" => "XML" }, UA_XMP.as_bytes());
+    let catalog = b.catalog();
+    catalog.set("StructTreeRoot", r(root));
+    catalog.set("MarkInfo", dictionary! { "Marked" => true });
+    catalog.set("Lang", string("en"));
+    catalog.set("ViewerPreferences", dictionary! { "DisplayDocTitle" => true });
+    catalog.set("Metadata", r(metadata));
+    let page = b.page();
+    page.set("StructParents", 0);
+    page.set("Tabs", "S");
+    let ids = Ua { figure, paragraph, link, metadata };
+    f(&mut b, &ids);
+    b.bytes()
+}
+
+fn ua_rules(bytes: &[u8]) -> Vec<&'static str> {
+    preflight_bytes(bytes, PdfUa1)
+        .findings
+        .iter()
+        .map(|f| f.rule)
+        .filter(|r| r.starts_with("ua-"))
+        .collect()
+}
+
+#[test]
+fn a_tagged_file_passes_the_ua_rules() {
+    assert_eq!(ua_rules(&ua(|_, _| {})), Vec::<&str>::new());
+    // The UA rules are not applied by the other profiles.
+    let untagged = build(|_| {});
+    assert!(rules_of(&untagged, General).iter().all(|(r, _)| !r.starts_with("ua-")));
+    assert!(ua_rules(&untagged).contains(&"ua-not-tagged"));
+}
+
+/// Changes the XMP packet of a tagged file.
+fn ua_xmp(from: &str, to: &str) -> Vec<u8> {
+    ua(|b, ids| {
+        if let Some(Object::Stream(s)) = b.doc.objects.get_mut(&ids.metadata) {
+            s.set_content(UA_XMP.replace(from, to).into_bytes());
+        }
+    })
+}
+
+#[test]
+fn ua_identification_and_title() {
+    assert!(ua_rules(&ua_xmp("<pdfuaid:part>1</pdfuaid:part>", "")).contains(&"ua-id-missing"));
+    assert!(ua_rules(&ua_xmp(">1</pdfuaid:part>", ">2</pdfuaid:part>")).contains(&"ua-id-mismatch"));
+    assert!(ua_rules(&ua_xmp("dc:title", "dc:description")).contains(&"ua-title-missing"));
+    let no_metadata = ua(|b, _| {
+        b.catalog().remove(b"Metadata");
+    });
+    assert!(ua_rules(&no_metadata).contains(&"ua-id-missing"));
+}
+
+#[test]
+fn ua_catalog_entries() {
+    let cases: [(&str, fn(&mut Dictionary)); 5] = [
+        ("ua-not-tagged", |c| {
+            c.remove(b"StructTreeRoot");
+        }),
+        ("ua-not-tagged", |c| c.set("MarkInfo", dictionary! { "Marked" => false })),
+        ("ua-suspects", |c| {
+            c.set("MarkInfo", dictionary! { "Marked" => true, "Suspects" => true })
+        }),
+        ("ua-display-doc-title", |c| {
+            c.remove(b"ViewerPreferences");
+        }),
+        ("ua-lang-missing", |c| {
+            c.remove(b"Lang");
+        }),
+    ];
+    for (rule, change) in cases {
+        let bytes = ua(|b, _| change(b.catalog()));
+        assert!(ua_rules(&bytes).contains(&rule), "{rule}: {:?}", ua_rules(&bytes));
+    }
+    let report = preflight_bytes(&ua(|b, _| { b.catalog().remove(b"Lang"); }), PdfUa1);
+    let lang = report.findings_for_rule("ua-lang-missing").next().expect("finding");
+    assert_eq!(lang.severity, Severity::Warning);
+}
+
+#[test]
+fn ua_structure_elements() {
+    let no_alt = ua(|b, ids| {
+        dict_mut(&mut b.doc, ids.figure).remove(b"Alt");
+    });
+    assert_eq!(ua_rules(&no_alt), ["ua-figure-alt-missing"]);
+    let actual_text = ua(|b, ids| {
+        let figure = dict_mut(&mut b.doc, ids.figure);
+        figure.remove(b"Alt");
+        figure.set("ActualText", string("A square"));
+    });
+    assert_eq!(ua_rules(&actual_text), Vec::<&str>::new());
+
+    let unmapped = ua(|b, ids| {
+        dict_mut(&mut b.doc, ids.paragraph).set("S", "Para");
+    });
+    assert_eq!(ua_rules(&unmapped), ["ua-role-unmapped"]);
+    // A role map that maps the type to a standard one, here through another custom type.
+    let mapped = ua(|b, ids| {
+        dict_mut(&mut b.doc, ids.paragraph).set("S", "Para");
+        let root = match b.catalog().get(b"StructTreeRoot") {
+            Ok(Object::Reference(id)) => *id,
+            _ => unreachable!(),
+        };
+        dict_mut(&mut b.doc, root).set("RoleMap", dictionary! { "Para" => "Body", "Body" => "P" });
+    });
+    assert_eq!(ua_rules(&mapped), Vec::<&str>::new());
+    // A custom type mapped to a figure needs alternative text.
+    let custom_figure = ua(|b, ids| {
+        let figure = dict_mut(&mut b.doc, ids.figure);
+        figure.set("S", "Picture");
+        figure.remove(b"Alt");
+        let root = match b.catalog().get(b"StructTreeRoot") {
+            Ok(Object::Reference(id)) => *id,
+            _ => unreachable!(),
+        };
+        dict_mut(&mut b.doc, root).set("RoleMap", dictionary! { "Picture" => "Figure" });
+    });
+    assert_eq!(ua_rules(&custom_figure), ["ua-figure-alt-missing"]);
+
+    // A standard type may not be mapped to another.
+    let remapped = ua(|b, _| {
+        let root = match b.catalog().get(b"StructTreeRoot") {
+            Ok(Object::Reference(id)) => *id,
+            _ => unreachable!(),
+        };
+        dict_mut(&mut b.doc, root).set("RoleMap", dictionary! { "P" => "Figure" });
+    });
+    assert_eq!(ua_rules(&remapped), ["ua-standard-type-remapped"]);
+    // An element without /S is reported, and the rest of the tree is still checked.
+    let no_role = ua(|b, ids| {
+        dict_mut(&mut b.doc, ids.paragraph).remove(b"S");
+        dict_mut(&mut b.doc, ids.figure).remove(b"Alt");
+    });
+    assert_eq!(ua_rules(&no_role), ["ua-role-unmapped", "ua-figure-alt-missing"]);
+}
+
+#[test]
+fn ua_annotations() {
+    let untagged = ua(|b, ids| {
+        dict_mut(&mut b.doc, ids.link).remove(b"StructParent");
+    });
+    assert_eq!(ua_rules(&untagged), ["ua-annotation-not-tagged"]);
+    let no_contents = ua(|b, ids| {
+        dict_mut(&mut b.doc, ids.link).remove(b"Contents");
+    });
+    assert_eq!(ua_rules(&no_contents), ["ua-link-contents-missing"]);
+    let no_tabs = ua(|b, _| {
+        b.page().remove(b"Tabs");
+    });
+    assert_eq!(ua_rules(&no_tabs), ["ua-tabs-missing"]);
+    // Printer's marks and hidden annotations stay out of the structure.
+    let marks = ua(|b, _| {
+        b.annot(dictionary! { "Type" => "Annot", "Subtype" => "PrinterMark", "Rect" => nums(&[0.0, 0.0, 5.0, 5.0]) });
+        b.annot(dictionary! { "Type" => "Annot", "Subtype" => "Square", "F" => 2, "Rect" => nums(&[0.0, 0.0, 5.0, 5.0]) });
+    });
+    assert_eq!(ua_rules(&marks), Vec::<&str>::new());
+}
+
+#[test]
+fn ua_metadata_that_cannot_be_read() {
+    let no_metadata = ua(|b, _| {
+        b.catalog().remove(b"Metadata");
+    });
+    let rules = ua_rules(&no_metadata);
+    assert!(rules.contains(&"ua-title-missing"), "{rules:?}");
+    let report = preflight_bytes(&ua_xmp("</pdfuaid:part>", "</pdfuaid:parts>"), PdfUa1);
+    let finding = report.findings_for_rule("xmp-not-well-formed").next().expect("finding");
+    assert_eq!(finding.severity, Severity::Error);
+}
+
+#[test]
+fn ua_fonts_must_be_embedded() {
+    let bytes = build(|b| {
+        b.helvetica();
+        b.content("BT /F1 12 Tf (x) Tj ET");
+    });
+    let report = preflight_bytes(&bytes, PdfUa1);
+    let font = report.findings_for_rule("font-not-embedded").next().expect("finding");
+    assert_eq!(font.severity, Severity::Error);
+    // What PDF/A forbids is reported as in the General profile.
+    let attached = build(|b| {
+        let names = dictionary! { "EmbeddedFiles" => dictionary! { "Names" => arr(vec![]) } };
+        b.catalog().set("Names", names);
+    });
+    let rules = rules_of(&attached, PdfUa1);
+    assert!(rules.contains(&("embedded-file", Severity::Info)), "{rules:?}");
 }

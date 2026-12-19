@@ -52,6 +52,9 @@
 //!   and ISO 19005-2 that can be decided from the file.
 //! - `PdfX1a_2001` and `PdfX3_2002`: the General rules plus a subset of the requirements of
 //!   ISO 15930-1:2001 and ISO 15930-3:2002.
+//! - `PdfUa1`: the General rules, the `ua-` rules below and embedded fonts (ISO 14289-1).
+//!   What PDF/A and PDF/X forbid (JavaScript, embedded files, transparency) is reported as in
+//!   the General profile.
 //!
 //! # Rules
 //!
@@ -140,6 +143,24 @@
 //!   [`PdfConformance::is_3d_content_allowed`](crate::PdfConformance::is_3d_content_allowed)
 //!   and its siblings. The General profile reports them as information.
 //!
+//! PDF/UA-1 (`pdfua-1` only):
+//!
+//! - `ua-id-missing`, `ua-id-mismatch`: `pdfuaid:part` of the XMP metadata.
+//! - `ua-title-missing`: no `dc:title` in the XMP metadata.
+//! - `ua-not-tagged`: no structure tree, or `/MarkInfo /Marked` is not true. `ua-suspects`:
+//!   `/MarkInfo /Suspects` is true.
+//! - `ua-display-doc-title`: `/ViewerPreferences /DisplayDocTitle` is not true.
+//! - `ua-lang-missing` (a warning): the catalog has no `/Lang`.
+//! - `ua-role-unmapped`: a structure type that is not standard and not mapped to one by the
+//!   role map, or an element without `/S`. `ua-standard-type-remapped`: the role map maps a
+//!   standard type. `ua-figure-alt-missing`: a `Figure` or `Formula` without `/Alt` or
+//!   `/ActualText`.
+//! - `ua-annotation-not-tagged`, `ua-link-contents-missing` and `ua-tabs-missing` leave out
+//!   popups, printer's marks, trap networks and hidden annotations.
+//! - `ua-annotation-not-tagged`: an annotation (other than a popup) without `/StructParent`.
+//!   `ua-link-contents-missing`: a link without `/Contents`. `ua-tabs-missing`: a page with
+//!   annotations without `/Tabs /S`.
+//!
 //! Notes:
 //!
 //! - `check-limit-reached` (information): a bound on the work was reached, so the report is
@@ -152,7 +173,8 @@
 //! The list is [`NOT_CHECKED`] and appears in every report. In short: glyph coverage and widths
 //! of fonts and the validity of font programs beyond their first bytes; the content of ICC
 //! profiles beyond their header; image data; the consistency of the Info dictionary and the
-//! XMP metadata; PDF/A level A structure (tagged PDF); annotation flags and appearance streams;
+//! XMP metadata; PDF/A level A structure; for PDF/UA, whether all content is tagged or an
+//! artifact and the semantics of the structure; annotation flags and appearance streams;
 //! form fields; character procedures of Type 3 fonts; the implementation limits of the
 //! standards; overprint, halftone and transfer function rules; trapping; digital signatures;
 //! and everything that depends on rendering the page.
@@ -199,6 +221,7 @@ mod colour;
 mod content;
 mod file;
 mod structure;
+mod ua;
 mod util;
 pub(crate) mod xmp;
 
@@ -252,7 +275,7 @@ impl Severity {
 /// Which set of rules to apply. See the module documentation.
 ///
 /// Serialized as the short names that `ppdf check --profile` takes: `general`, `pdfa-1b`,
-/// `pdfa-2b`, `pdfx-1a` and `pdfx-3`.
+/// `pdfa-2b`, `pdfx-1a`, `pdfx-3` and `pdfua-1`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[allow(non_camel_case_types)]
 pub enum PreflightProfile {
@@ -271,19 +294,24 @@ pub enum PreflightProfile {
     /// PDF/X-3:2002 (ISO 15930-3).
     #[serde(rename = "pdfx-3")]
     PdfX3_2002,
+    /// PDF/UA-1 (ISO 14289-1): the General rules, the rules of PDF/UA that can be decided
+    /// without reading the content (the `ua-` rules), and embedded fonts.
+    #[serde(rename = "pdfua-1")]
+    PdfUa1,
 }
 
 impl PreflightProfile {
     /// Every profile.
-    pub const ALL: [PreflightProfile; 5] = [
+    pub const ALL: [PreflightProfile; 6] = [
         PreflightProfile::General,
         PreflightProfile::PdfA1b,
         PreflightProfile::PdfA2b,
         PreflightProfile::PdfX1a_2001,
         PreflightProfile::PdfX3_2002,
+        PreflightProfile::PdfUa1,
     ];
 
-    /// The short name: `general`, `pdfa-1b`, `pdfa-2b`, `pdfx-1a` or `pdfx-3`.
+    /// The short name: `general`, `pdfa-1b`, `pdfa-2b`, `pdfx-1a`, `pdfx-3` or `pdfua-1`.
     pub fn name(self) -> &'static str {
         match self {
             PreflightProfile::General => "general",
@@ -291,6 +319,7 @@ impl PreflightProfile {
             PreflightProfile::PdfA2b => "pdfa-2b",
             PreflightProfile::PdfX1a_2001 => "pdfx-1a",
             PreflightProfile::PdfX3_2002 => "pdfx-3",
+            PreflightProfile::PdfUa1 => "pdfua-1",
         }
     }
 
@@ -302,6 +331,7 @@ impl PreflightProfile {
             PreflightProfile::PdfA2b => "PDF/A-2b",
             PreflightProfile::PdfX1a_2001 => "PDF/X-1a:2001",
             PreflightProfile::PdfX3_2002 => "PDF/X-3:2002",
+            PreflightProfile::PdfUa1 => "PDF/UA-1",
         }
     }
 
@@ -331,6 +361,7 @@ impl PreflightProfile {
             | PdfConformance::A2U_2011_PDF_1_7 => Some(PreflightProfile::PdfA2b),
             PdfConformance::X1A_2001_PDF_1_3 => Some(PreflightProfile::PdfX1a_2001),
             PdfConformance::X3_2002_PDF_1_3 => Some(PreflightProfile::PdfX3_2002),
+            PdfConformance::UA_2014_PDF_1_6 => Some(PreflightProfile::PdfUa1),
             _ => None,
         }
     }
@@ -339,7 +370,7 @@ impl PreflightProfile {
     /// JavaScript for this profile.
     fn conformance(self) -> PdfConformance {
         match self {
-            PreflightProfile::General => PdfConformance::default(),
+            PreflightProfile::General | PreflightProfile::PdfUa1 => PdfConformance::default(),
             PreflightProfile::PdfA1b => PdfConformance::A1B_2005_PDF_1_4,
             PreflightProfile::PdfA2b => PdfConformance::A2B_2011_PDF_1_7,
             PreflightProfile::PdfX1a_2001 => PdfConformance::X1A_2001_PDF_1_3,
@@ -358,9 +389,13 @@ impl PreflightProfile {
         )
     }
 
-    /// A standard, not the General profile.
+    /// PDF/A or PDF/X. PDF/UA applies the General rules to what these profiles forbid.
     pub(crate) fn is_standard(self) -> bool {
-        self != PreflightProfile::General
+        self.is_pdfa() || self.is_pdfx()
+    }
+
+    pub(crate) fn is_pdfua(self) -> bool {
+        self == PreflightProfile::PdfUa1
     }
 
     /// Profiles that forbid transparency: PDF/A-1 and both PDF/X profiles.
@@ -386,7 +421,7 @@ impl PreflightProfile {
     /// The newest header version the standard is built on.
     pub(crate) fn base_version(self) -> Option<(u32, u32)> {
         match self {
-            PreflightProfile::General => None,
+            PreflightProfile::General | PreflightProfile::PdfUa1 => None,
             PreflightProfile::PdfA1b => Some((1, 4)),
             PreflightProfile::PdfA2b => Some((1, 7)),
             PreflightProfile::PdfX1a_2001 | PreflightProfile::PdfX3_2002 => Some((1, 3)),
@@ -518,7 +553,8 @@ pub const NOT_CHECKED: &[&str] = &[
     "image data, image resolution and the consistency of image dictionaries beyond the colour space",
     "consistency between the Info dictionary and the XMP metadata",
     "XMP metadata schemas beyond the PDF/A identification, and extension schemas",
-    "logical structure and tagged PDF (PDF/A level A, PDF/UA)",
+    "logical structure for PDF/A level A",
+    "for PDF/UA: whether all content is tagged or an artifact, the reading order, and headings, lists and tables beyond their types",
     "annotation flags, annotation appearance streams and form fields",
     "the content streams of Type 3 character procedures",
     "implementation limits of the standards (nesting depth, string and array sizes)",
@@ -640,6 +676,19 @@ pub const RULES: &[RuleInfo] = rules! {
     "video-content" => "a movie annotation or action",
     "audio-content" => "a sound annotation or action",
     "multimedia-content" => "a screen, rich media or rendition object",
+    "ua-id-missing" => "PDF/UA without pdfuaid:part in the XMP metadata",
+    "ua-id-mismatch" => "pdfuaid:part is not 1",
+    "ua-title-missing" => "PDF/UA without dc:title in the XMP metadata",
+    "ua-not-tagged" => "PDF/UA without a structure tree or with /MarkInfo /Marked not true",
+    "ua-suspects" => "/MarkInfo /Suspects is true",
+    "ua-display-doc-title" => "PDF/UA without /ViewerPreferences /DisplayDocTitle true",
+    "ua-lang-missing" => "PDF/UA without /Lang in the catalog",
+    "ua-role-unmapped" => "a structure type that is not standard and not mapped to one, or an element without /S",
+    "ua-standard-type-remapped" => "a role map entry for a standard structure type",
+    "ua-figure-alt-missing" => "a Figure or Formula element without /Alt or /ActualText",
+    "ua-annotation-not-tagged" => "an annotation without /StructParent in PDF/UA",
+    "ua-link-contents-missing" => "a link annotation without /Contents in PDF/UA",
+    "ua-tabs-missing" => "a page with annotations without /Tabs /S in PDF/UA",
     "check-limit-reached" => "a bound on the work was reached; the report is incomplete",
     "content-not-checked" => "a part of the file was not checked",
     "writer-warning" => "a warning that printpdf raised while saving the document",
@@ -887,9 +936,22 @@ impl Sink {
     }
 }
 
-/// The clause of ISO 19005-1 for a rule. Only PDF/A-1b has references, and only for clauses
-/// whose number is certain.
+/// The clause of ISO 19005-1 or ISO 14289-1 for a rule. Only PDF/A-1b and PDF/UA-1 have
+/// references, and only for clauses whose number is certain.
 fn standard_reference(profile: PreflightProfile, rule: &str) -> Option<&'static str> {
+    if profile == PreflightProfile::PdfUa1 {
+        return Some(match rule {
+            "ua-id-missing" | "ua-id-mismatch" => "ISO 14289-1 5",
+            "ua-title-missing" | "ua-not-tagged" | "ua-suspects" | "ua-display-doc-title"
+            | "ua-role-unmapped" | "ua-standard-type-remapped" => "ISO 14289-1 7.1",
+            "ua-figure-alt-missing" => "ISO 14289-1 7.3",
+            "ua-annotation-not-tagged" => "ISO 14289-1 7.18.1",
+            "ua-tabs-missing" => "ISO 14289-1 7.18.3",
+            "ua-link-contents-missing" => "ISO 14289-1 7.18.5",
+            "font-not-embedded" => "ISO 14289-1 7.21.4.1",
+            _ => return None,
+        });
+    }
     if profile != PreflightProfile::PdfA1b {
         return None;
     }

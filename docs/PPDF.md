@@ -52,7 +52,7 @@ reference may only name a plain file inside `DIR`. `ppdf fonts -o` and
 
 ## Preflight
 
-`ppdf check FILE [--profile general|pdfa-1b|pdfa-2b|pdfx-1a|pdfx-3] [--json]`
+`ppdf check FILE [--profile general|pdfa-1b|pdfa-2b|pdfx-1a|pdfx-3|pdfua-1] [--json]`
 runs the preflight of the library (`printpdf::preflight`, source in
 `src/preflight.rs` and `src/preflight/`). It reports problems with a severity
 (error, warning, info), a rule id, a page and an object. Exit code 0 means no

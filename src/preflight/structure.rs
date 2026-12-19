@@ -11,7 +11,7 @@ use super::file;
 use super::util::{
     decode, filter_names, look, name_text, resolve, text_string, Budget, Decoded, Look,
 };
-use super::xmp;
+use super::{ua, xmp};
 use super::{Loc, PreflightProfile, Run, Severity};
 
 /// The filter names that PDF defines for streams.
@@ -182,6 +182,9 @@ fn check_catalog(run: &mut Run<'_>, id: Option<ObjectId>, catalog: &Dictionary) 
 
     check_output_intents(run, catalog, loc);
     check_metadata(run, catalog, loc);
+    if profile.is_pdfua() {
+        ua::check_catalog(run, loc, catalog);
+    }
 
     if profile.forbids_layers() && !look(doc, catalog, "OCProperties").is_absent() {
         run.sink.error(
@@ -335,7 +338,8 @@ fn check_metadata(run: &mut Run<'_>, catalog: &Dictionary, loc: Loc) {
     let doc = run.doc;
     let profile = run.profile();
     let pdfa = profile.is_pdfa();
-    let bad = if pdfa {
+    // PDF/UA needs the identification and the title from the XMP metadata, as PDF/A does.
+    let bad = if pdfa || profile.is_pdfua() {
         Severity::Error
     } else {
         Severity::Warning
@@ -416,6 +420,9 @@ fn check_metadata(run: &mut Run<'_>, catalog: &Dictionary, loc: Loc) {
     }
     if pdfa {
         check_pdfa_id(run, text, mloc);
+    }
+    if profile.is_pdfua() {
+        ua::check_xmp(run, text, mloc);
     }
 }
 
@@ -501,7 +508,7 @@ fn media(run: &mut Run<'_>, rule: &'static str, loc: Loc, what: &str) {
 
 fn embedded_file(run: &mut Run<'_>, loc: Loc, what: &str) {
     let sev = match run.profile() {
-        PreflightProfile::General => Severity::Info,
+        PreflightProfile::General | PreflightProfile::PdfUa1 => Severity::Info,
         PreflightProfile::PdfA2b => Severity::Warning,
         _ => Severity::Error,
     };
@@ -1095,6 +1102,9 @@ fn check_page<'a>(
 
     check_page_contents(run, n, id, page, resources);
     check_annotations(run, n, page, resources);
+    if profile.is_pdfua() {
+        ua::check_page(run, n, id, page);
+    }
 }
 
 fn check_page_contents<'a>(

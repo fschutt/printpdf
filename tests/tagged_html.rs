@@ -264,3 +264,18 @@ fn verapdf_accepts_the_tagged_html_as_pdf_ua_1() {
     verapdf(&bytes, "ua1");
     verapdf(&bytes, "2b");
 }
+
+#[test]
+fn the_pdf_ua_preflight_finds_no_problem_in_the_tagged_html() {
+    use printpdf::preflight::{PreflightProfile, Severity};
+    let (mut doc, _) = render(&tagged_options());
+    doc.metadata.info.document_title = "Tagged HTML".to_string();
+    doc.structure.pdf_ua = true;
+    let report = doc.preflight(PreflightProfile::PdfUa1);
+    let errors: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|f| f.severity == Severity::Error || f.rule.starts_with("ua-"))
+        .collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+}
