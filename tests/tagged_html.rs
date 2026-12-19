@@ -155,13 +155,13 @@ fn the_structure_tree_follows_the_html_elements() {
 
 #[test]
 fn languages_empty_cells_and_removed_links() {
-    let html = r#"<html lang="en">
+    let html = r##"<html lang="en">
 <body style="font-family: Roboto">
 <div lang="de"><p lang="en">Hello</p><p>Hallo</p></div>
 <table><tbody><tr><td>A</td><td></td><td>C</td></tr></tbody></table>
 <p><a href="#nowhere">Nowhere</a></p>
 </body>
-</html>"#;
+</html>"##;
     let (doc, _) = render_html(html, &tagged_options());
     let bytes = save(&doc);
     let doc = Document::load_mem(&bytes).expect("the file loads");
