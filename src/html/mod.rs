@@ -107,7 +107,10 @@ pub struct SharedFontPool {
 
 pub mod bridge;
 pub mod border;
+mod clean;
 mod links;
+
+use clean::clean_html_elements;
 
 /// Page margins in millimeters.
 ///
@@ -1482,58 +1485,6 @@ pub fn apply_html_config(
             _ => {} // Ignore unknown metadata
         }
     }
-}
-
-// Removes the elements that cannot be drawn, with their content.
-fn clean_html_elements(xml: &str) -> String {
-    let mut result = xml.to_string();
-    
-    let non_renderable = [
-        "script", "noscript", "iframe", "canvas", "audio", "video", 
-        "source", "track", "embed", "object", "param", "picture",
-    ];
-    
-    for elem in non_renderable {
-        // Remove self-closing tags
-        let self_closing = format!("<{} />", elem);
-        result = result.replace(&self_closing, "");
-        
-        let self_closing2 = format!("<{}/>", elem);
-        result = result.replace(&self_closing2, "");
-        
-        // Remove paired tags with content
-        let open_tag = format!("<{}>", elem);
-        let close_tag = format!("</{}>", elem);
-        
-        while let Some(start) = result.find(&open_tag) {
-            let Some(end_pos) = result.get(start..).and_then(|rest| rest.find(&close_tag)) else {
-                break;
-            };
-            let end = start + end_pos + close_tag.len();
-            result.replace_range(start..end, "");
-        }
-        
-        // Remove tags with attributes
-        let open_tag_with_attr = format!("<{} ", elem);
-        while let Some(start) = result.find(&open_tag_with_attr) {
-            let Some(tag_end) = result.get(start..).and_then(|rest| rest.find('>')) else {
-                break;
-            };
-            let tag_close_pos = start + tag_end + 1;
-            let close_pos = result
-                .get(tag_close_pos..)
-                .and_then(|rest| rest.find(&close_tag));
-            if let Some(close_pos) = close_pos {
-                let end = tag_close_pos + close_pos + close_tag.len();
-                result.replace_range(start..end, "");
-            } else {
-                // Self-closing tag with attributes
-                result.replace_range(start..tag_close_pos, "");
-            }
-        }
-    }
-    
-    result
 }
 
 /// Preprocesses HTML and extracts its [`HtmlExtractedConfig`].

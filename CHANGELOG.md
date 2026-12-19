@@ -19,11 +19,13 @@ All notable changes to printpdf are documented in this file. The format follows
 - An XMP extension whose prefix, property name or value type is not an XML name is left out of the XMP metadata, with a warning.
 - The appearance streams, flattened fields and stamps of `forms::fill_form` are written as lopdf operations instead of formatted text. NaN and infinite numbers are written as 0.
 - `PdfDocument` has the new field `attachments` and `XmpMetadata` the new field `extensions`. Code that builds either with a struct literal needs `..Default::default()`; `XmpMetadata` now implements `Default`.
+- The preflight reads the XMP packet with an XML reader instead of a string search. `pdfaid:part` and `pdfaid:conformance` are found by their namespace URI, as elements or attributes, with any prefix; a name in a comment or in another namespace no longer counts. The well-formedness check also rejects a repeated attribute, a missing space between attributes and a character reference to a character XML does not allow.
+- `RawHtml::preprocess` finds the elements it removes by reading tags: names are compared without regard to case and as whole names, a `>` in a quoted attribute does not end a tag, comments and CDATA are left alone, and `source`, `track`, `embed` and `param` are removed as single tags.
 - Add the CI job `einvoice-validation`: veraPDF, Mustang and the KoSIT validator check the example invoices and the Order-X order, and the veraPDF tests run in CI.
 
 ### Fixed
 
-- The PDF readers (`PdfDocument::parse`, `forms`, the SVG import, the PDF/A checks) read numbers, references, rectangles and dictionaries through one set of functions. A NaN, an infinite number or a real beyond the range of `f32` now counts as no number everywhere; before, some readers passed it on. A rectangle needs exactly four numbers.
+- The PDF readers (`PdfDocument::parse`, `forms`, the SVG import, the PDF/A checks) read numbers, references, rectangles and dictionaries through one set of functions. A real beyond the range of `f32` is clamped to it and NaN counts as no number everywhere; before, most readers passed on infinities and NaN. A rectangle needs exactly four numbers.
 
 - PDF text strings (document info, bookmarks, field values, attachment names, `/ActualText`) are read and written by one module. A string without a byte order mark is read as PDFDocEncoding, as ISO 32000-1 says; before, `parse` read it as UTF-8 and `forms::decode_text_string` and the preflight as Latin-1, which gave the wrong characters for the codes `0x18..=0x1F` and `0x7F..=0xA0`. Bytes that are valid UTF-8 with non-ASCII characters are still read as UTF-8.
 - Text strings with control characters are written as UTF-16BE, so they read back the same.
