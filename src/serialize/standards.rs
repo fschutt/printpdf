@@ -122,7 +122,7 @@ fn scan_object(doc: &Document, object: &Object, key: Option<&[u8]>, usage: &mut 
 fn number(object: &Object) -> Option<f32> {
     match object {
         Object::Integer(i) => Some(*i as f32),
-        Object::Real(r) => Some(*r),
+        Object::Real(r) => Some(*r as f32),
         _ => None,
     }
 }

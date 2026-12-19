@@ -226,7 +226,7 @@ fn hex_string(bytes: &[u8]) -> Object {
 }
 
 fn numbers(values: &[f32]) -> Vec<Object> {
-    values.iter().map(|v| Object::Real(*v)).collect()
+    values.iter().map(|v| Object::from(*v)).collect()
 }
 
 /// Runs `operations` through `parse_op`, carrying `state` from one to the next, and returns the
@@ -273,7 +273,7 @@ fn operands_of_kind(kind: usize, n: usize) -> Vec<Object> {
     (0..n)
         .map(|i| match kind {
             0 => Object::Integer(i as i64 + 1),
-            1 => Object::Real(0.5 * (i as f32 + 1.0)),
+            1 => Object::from(0.5 * (i as f32 + 1.0)),
             2 => name(names[i % names.len()]),
             3 => {
                 if i % 2 == 0 {
@@ -301,7 +301,7 @@ fn operands_of_kind(kind: usize, n: usize) -> Vec<Object> {
             7 => Object::Boolean(i % 2 == 0),
             8 => Object::Reference((i as u32 + 1, 0)),
             9 => Object::Stream(Stream::new(dictionary! { "Length" => 0 }, vec![])),
-            10 => Object::Real(
+            10 => Object::from(
                 [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MAX, f32::MIN, 0.0, -0.0]
                     [i % 7],
             ),
@@ -826,7 +826,7 @@ fn show_text_strings_in_every_font_kind() {
                 operations.push(operation("Tj", vec![hex_string(s)]));
                 operations.push(operation(
                     "TJ",
-                    vec![Object::Array(vec![string(s), Object::Integer(-250), hex_string(s), Object::Real(f32::NAN)])],
+                    vec![Object::Array(vec![string(s), Object::Integer(-250), hex_string(s), Object::from(f32::NAN)])],
                 ));
                 operations.push(operation("'", vec![string(s)]));
                 operations.push(operation(

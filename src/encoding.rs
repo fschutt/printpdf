@@ -222,7 +222,7 @@ impl SimpleEncoding {
                     for item in &items {
                         match item {
                             lopdf::Object::Integer(i) => code = *i,
-                            lopdf::Object::Real(r) => code = f64::from(*r) as i64,
+                            lopdf::Object::Real(r) => code = *r as i64,
                             lopdf::Object::Name(n) => {
                                 if let Ok(c) = u8::try_from(code) {
                                     out.differences.insert(c, String::from_utf8_lossy(n).into_owned());

@@ -747,7 +747,7 @@ fn deref<'a>(doc: &'a LopdfDocument, object: &'a Object) -> &'a Object {
 fn number(object: &Object) -> Option<f32> {
     match object {
         Object::Integer(i) => Some(*i as f32),
-        Object::Real(r) => Some(*r),
+        Object::Real(r) => Some(*r as f32),
         _ => None,
     }
 }

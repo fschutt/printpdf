@@ -34,7 +34,7 @@ fn r(id: ObjectId) -> Object {
 }
 
 fn nums(v: &[f32]) -> Object {
-    Object::Array(v.iter().map(|x| Object::Real(*x)).collect())
+    Object::Array(v.iter().map(|x| Object::from(*x)).collect())
 }
 
 fn arr(v: Vec<Object>) -> Object {

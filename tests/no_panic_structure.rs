@@ -94,7 +94,7 @@ fn array(items: Vec<Object>) -> Object {
 }
 
 fn numbers(values: &[f32]) -> Object {
-    Object::Array(values.iter().map(|v| Object::Real(*v)).collect())
+    Object::Array(values.iter().map(|v| Object::from(*v)).collect())
 }
 
 fn reference(id: ObjectId) -> Object {
@@ -1366,7 +1366,7 @@ mod walks {
             }
             3 => {
                 let reals = [0.0f32, -1.5, 1e30, 1e-30, 0.5];
-                Object::Real(reals[rng.below(reals.len())])
+                Object::from(reals[rng.below(reals.len())])
             }
             4 => {
                 let names = [

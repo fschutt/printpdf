@@ -60,7 +60,7 @@ fn name(s: &str) -> Object {
 }
 
 fn numbers(values: &[f32]) -> Object {
-    Object::Array(values.iter().map(|v| Object::Real(*v)).collect())
+    Object::Array(values.iter().map(|v| Object::from(*v)).collect())
 }
 
 fn reference(id: ObjectId) -> Object {

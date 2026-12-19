@@ -151,7 +151,7 @@ fn issue_253_mediabox_survives_fractional_page_size() {
     let page_dict = parsed.get_dictionary(page_id).unwrap();
     let media_box = page_dict.get(b"MediaBox").unwrap().as_array().unwrap();
     let w = match &media_box[2] {
-        Object::Real(r) => *r,
+        Object::Real(r) => *r as f32,
         Object::Integer(i) => *i as f32,
         o => panic!("unexpected MediaBox entry: {o:?}"),
     };
@@ -349,7 +349,7 @@ fn issue_212_cff_fontbbox_is_not_zero_height() {
             .iter()
             .map(|o| match o {
                 Object::Integer(i) => *i as f64,
-                Object::Real(r) => *r as f64,
+                Object::Real(r) => *r,
                 o => panic!("unexpected FontBBox entry {o:?}"),
             })
             .collect();

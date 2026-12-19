@@ -526,7 +526,7 @@ fn get_media_box(doc: &lopdf::Document, page_id: lopdf::ObjectId) -> Option<[f32
 fn lopdf_number(obj: &lopdf::Object) -> Option<f32> {
     match obj {
         lopdf::Object::Integer(i) => Some(*i as f32),
-        lopdf::Object::Real(r) => Some(*r),
+        lopdf::Object::Real(r) => Some(*r as f32),
         _ => None,
     }
 }

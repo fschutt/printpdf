@@ -88,7 +88,7 @@ impl<'a> Look<'a> {
 pub(crate) fn number(o: &Object) -> Option<f64> {
     let v = match o {
         Object::Integer(i) => *i as f64,
-        Object::Real(r) => f64::from(*r),
+        Object::Real(r) => *r,
         _ => return None,
     };
     v.is_finite().then_some(v)

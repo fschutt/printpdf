@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use lopdf::{
     Dictionary as LoDictionary,
-    Object::{self, Array, Dictionary, Integer, Name, Real, String as LoString},
+    Object::{self, Array, Dictionary, Integer, Name, String as LoString},
     Stream as LoStream,
 };
 
@@ -233,7 +233,7 @@ fn form_dictionary(f: &FormXObject, doc: &mut lopdf::Document) -> LoDictionary {
     if let Some(matrix) = f.matrix.as_ref() {
         dict.set(
             "Matrix",
-            Array(matrix.as_array().into_iter().map(Real).collect()),
+            Array(matrix.as_array().into_iter().map(Object::from).collect()),
         );
     }
 
@@ -295,10 +295,10 @@ fn form_dictionary(f: &FormXObject, doc: &mut lopdf::Document) -> LoDictionary {
 /// `[x0 y0 x1 y1]`, the corners of the rectangle.
 pub(super) fn bbox_array(rect: &Rect) -> Object {
     Array(vec![
-        Real(rect.x.0),
-        Real(rect.y.0),
-        Real(rect.x.0 + rect.width.0),
-        Real(rect.y.0 + rect.height.0),
+        Object::from(rect.x.0),
+        Object::from(rect.y.0),
+        Object::from(rect.x.0 + rect.width.0),
+        Object::from(rect.y.0 + rect.height.0),
     ])
 }
 

@@ -386,7 +386,7 @@ fn a_form_has_patterns_of_its_own() {
 // A PDF that was not written by this crate.
 
 fn numbers(values: &[f32]) -> Object {
-    Object::Array(values.iter().map(|v| Object::Real(*v)).collect())
+    Object::Array(values.iter().map(|v| Object::from(*v)).collect())
 }
 
 /// A one-page document (200 x 200). `build` adds objects and returns the page's `/Resources`.

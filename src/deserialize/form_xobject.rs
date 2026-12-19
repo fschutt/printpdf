@@ -525,7 +525,7 @@ fn parse_matrix(object: &Object) -> Option<CurTransMat> {
     for (slot, entry) in matrix.iter_mut().zip(entries) {
         *slot = match entry {
             Object::Integer(i) => *i as f32,
-            Object::Real(r) => *r,
+            Object::Real(r) => *r as f32,
             _ => return None,
         };
     }
