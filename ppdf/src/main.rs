@@ -168,7 +168,7 @@ struct PdfArgs {
     /// Skip stream compression and the pruning of unused objects
     #[arg(long)]
     no_optimize: bool,
-    /// Re-encode images (lossy, quality 0.85). By default images are written as they are,
+    /// Re-encode images (lossy, quality 0.85, at most 2 MB of pixels). By default images are written as they are,
     /// so that a JSON round trip does not change a pixel.
     #[arg(long)]
     optimize_images: bool,
@@ -437,7 +437,11 @@ fn cmd_pdf(a: &PdfArgs, w: &mut Vec<PdfWarnMsg>) -> Res<()> {
     let opts = PdfSaveOptions {
         optimize: !a.no_optimize,
         subset_fonts: !a.no_subset_fonts,
-        image_optimization: a.optimize_images.then(ImageOptimizationOptions::default),
+        image_optimization: a.optimize_images.then(|| ImageOptimizationOptions {
+            quality: Some(0.85),
+            max_image_size: Some("2MB".to_string()),
+            ..Default::default()
+        }),
         ..PdfSaveOptions::default()
     };
     let pdf = doc.save(&opts, w);
