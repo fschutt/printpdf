@@ -3,6 +3,27 @@
 All notable changes to printpdf are documented in this file. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Added
+
+- A JPEG file is written into the PDF with its own compressed data instead of being encoded a second time. EXIF, XMP, comments, thumbnails and color profiles are left out. CMYK files, damaged files and files that are neither baseline nor progressive with 8 bits are still encoded from their pixels (#334).
+- `RawImage::jpeg`: the JPEG file an image was decoded from (`JpegSource`). It is not used once the pixels have changed (#334).
+
+### Changed
+
+- **Breaking:** `RawImage` has the new field `jpeg`. Set it to `None` in struct literals. JSON without it is still read (#334).
+- **Breaking:** `RawImage::decode_from_bytes` applies the EXIF orientation: `pixels`, `width` and `height` are those of the upright picture (#334).
+- **Breaking:** `ImageOptimizationOptions::default` has no `quality` and no `max_image_size` (before: `Some(0.85)` and `Some("2MB")`). A `quality` now asks for JPEG files to be encoded again, and no image is scaled down unless `max_image_size` is set. Images that are no JPEG files are still encoded at 0.85 (#334).
+- With `image_optimization: None`, JPEG files are written as they are, not as raw pixels (#334).
+- Require image 0.25.4 (#334).
+
+### Fixed
+
+- Photos that the camera stored turned are upright in the PDF (#334).
+- JPEG images of a parsed PDF are no longer encoded again when it is saved. An image with a soft mask still is (#334).
+- `PdfPage::to_svg` places, scales and rotates images as the PDF does (#334).
+
 ## 0.14.0 - 2026-12-19
 
 ### Added

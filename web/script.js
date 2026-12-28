@@ -893,10 +893,10 @@ on('save-pdf', 'click', () => render(async () => {
     if (!state.doc) throw new Error('Nothing to save yet.');
     const data = await api(Pdf_DocumentToBytes, {
         doc: state.doc,
-        // image_optimization re-encodes embedded images (Auto codec: JPEG for
-        // photos, alpha preserved via SMask). Without it a single photo embeds
-        // as multi-MB raw Flate pixels; the recipe example went 6 MB -> ~150 KB.
-        options: { subset_fonts: true, image_optimization: { quality: 0.85, auto_optimize: true } },
+        // The defaults of image_optimization write JPEG files as they are and encode
+        // other images (JPEG for color, alpha as a soft mask). Without it they are
+        // embedded as raw pixels of several MB.
+        options: { subset_fonts: true, image_optimization: {} },
     });
     const b64 = typeof data.bytes === 'string' ? data.bytes : null;
     const bin = b64 ? atob(b64) : String.fromCharCode(...data.bytes);

@@ -36,7 +36,7 @@ problems are collected in `warnings`.
 
 ## Options
 
-`GeneratePdfOptions`, all fields optional. Fonts are always embedded (and subset when saving, see `PdfSaveOptions::subset_fonts`); image recompression is `PdfSaveOptions::image_optimization`.
+`GeneratePdfOptions`, all fields optional. Fonts are always embedded (and subset when saving, see `PdfSaveOptions::subset_fonts`); JPEG files are embedded as they are; other images are compressed as `PdfSaveOptions::image_optimization` says.
 
 | Field | Default | Meaning |
 | --- | --- | --- |

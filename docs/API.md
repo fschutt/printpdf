@@ -170,8 +170,8 @@ interface GeneratePdfOptions {      // snake_case
 }
 
 interface ImageOptimizationOptions { // camelCase
-  quality?: number;                 // 0 to 1, default 0.85
-  maxImageSize?: string;            // for example "300kb", default "2MB"
+  quality?: number;                 // 0 to 1. Default: JPEG files stay as they are, others 0.85
+  maxImageSize?: string;            // for example "300kb": larger images are scaled down
   ditherGreyscale?: boolean;
   convertToGreyscale?: boolean;
   autoOptimize?: boolean;           // default true: drop unused alpha, detect greyscale
@@ -320,6 +320,10 @@ interface DecodeImageInput {
   bytes: string;                  // base64
 }
 ```
+
+The pixels of a photo are upright. For a JPEG file, `image.jpeg` holds the file
+without its metadata. `Pdf_DocumentToBytes` writes it as it is, unless the pixels
+have changed or `image_optimization` asks for something else.
 
 The result is `{ image: RawImage, warnings: PdfWarnMsg[] }`. Without an image
 format feature the call fails with status 2.
