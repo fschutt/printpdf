@@ -271,6 +271,7 @@ fn images_from_html_are_extracted_as_png() {
         height: 2,
         data_format: RawImageFormat::RGB8,
         tag: Vec::new(),
+        jpeg: None,
     };
     let (png, _) = picture.encode_to_bytes(&[OutputImageFormat::Png]).unwrap();
     std::fs::create_dir_all(dir.join("pics")).unwrap();
@@ -319,6 +320,7 @@ fn a_json_round_trip_does_not_change_images() {
         height: 128,
         data_format: RawImageFormat::RGB8,
         tag: Vec::new(),
+        jpeg: None,
     };
     let (png, _) = picture.encode_to_bytes(&[OutputImageFormat::Png]).unwrap();
     std::fs::create_dir_all(dir.join("pics")).unwrap();

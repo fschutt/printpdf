@@ -170,8 +170,8 @@ interface GeneratePdfOptions {      // snake_case
 }
 
 interface ImageOptimizationOptions { // camelCase
-  quality?: number;                 // 0 to 1, default 0.85
-  maxImageSize?: string;            // for example "300kb", default "2MB"
+  quality?: number;                 // 0 to 1. Default: JPEG files are not re-encoded, others use 0.85
+  maxImageSize?: string;            // for example "300kb": larger images are scaled down. Default: no limit
   ditherGreyscale?: boolean;
   convertToGreyscale?: boolean;
   autoOptimize?: boolean;           // default true: drop unused alpha, detect greyscale
@@ -320,6 +320,11 @@ interface DecodeImageInput {
   bytes: string;                  // base64
 }
 ```
+
+The EXIF orientation of photos is already applied to the pixels. For a JPEG file,
+`image.jpeg` contains the original file without its metadata. `Pdf_DocumentToBytes`
+embeds that file without re-encoding it, unless the pixels were modified or
+`image_optimization` requires it (for example because `quality` is set).
 
 The result is `{ image: RawImage, warnings: PdfWarnMsg[] }`. Without an image
 format feature the call fails with status 2.

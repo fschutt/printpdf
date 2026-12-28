@@ -207,7 +207,7 @@ fn write_tiling(
     let content = translate_operations(
         ops,
         &local_scope.font_infos,
-        &local.xobjects.map,
+        &local_scope.xobjects,
         opts.secure,
         warnings,
     );

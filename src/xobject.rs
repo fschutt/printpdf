@@ -622,6 +622,9 @@ pub struct PostScriptXObject {
 /// Where and how large an XObject is painted. All fields are optional; the default paints it at
 /// the bottom left corner of the page, at its pixel size at 300 dpi.
 ///
+/// For a photo with an EXIF orientation, all values refer to the upright image, i.e. to the `width`
+/// and `height` of the [`RawImage`].
+///
 /// The matrices are applied in this order: scale the unit square to the pixel size of the
 /// XObject (at `dpi`), `scale_x` and `scale_y`, rotate around `rotate`'s center, then move by
 /// `translate_x` and `translate_y`. Only the XObject is affected, the rest of the page is not.
@@ -638,6 +641,7 @@ pub struct PostScriptXObject {
 ///     height: 64,
 ///     data_format: RawImageFormat::R8,
 ///     tag: Vec::new(),
+///     jpeg: None,
 /// };
 /// let mut doc = PdfDocument::new("Placing an image");
 /// let id = doc.add_image(&image);

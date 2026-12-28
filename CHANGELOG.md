@@ -3,6 +3,27 @@
 All notable changes to printpdf are documented in this file. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Added
+
+- JPEG files are embedded in the PDF without re-encoding them, so they do not lose quality. Their metadata (EXIF, XMP, comments, thumbnails and color profiles) is removed. CMYK files, damaged files, files with more than 8 bits per sample and unusual JPEG variants (neither baseline nor progressive) are still re-encoded (#334).
+- `RawImage::jpeg` (type `JpegSource`): the JPEG file that an image was decoded from. It is ignored if the image was modified after decoding (#334).
+
+### Changed
+
+- **Breaking:** `RawImage` has a new public field `jpeg`. Set it to `None` if you create a `RawImage` yourself. JSON without this field can still be read (#334).
+- **Breaking:** `RawImage::decode_from_bytes` applies the EXIF orientation: `pixels`, `width` and `height` are now those of the upright image (#334).
+- **Breaking:** In `ImageOptimizationOptions::default()`, `quality` and `max_image_size` are now `None` (before: `Some(0.85)` and `Some("2MB")`). Large images are therefore no longer scaled down by default. If you set `quality`, JPEG files are re-encoded with it. Images in other formats are still encoded with quality 0.85 by default (#334).
+- With `image_optimization: None`, JPEG files are embedded without re-encoding them, instead of as uncompressed pixels (#334).
+- The minimum version of the `image` crate is now 0.25.4 (#334).
+
+### Fixed
+
+- Photos with an EXIF orientation are now displayed upright in the PDF. Before, photos taken with a rotated camera appeared sideways or upside down (#334).
+- Parsing a PDF and saving it again no longer re-encodes its JPEG images, except for images with a soft mask (#334).
+- `PdfPage::to_svg` draws images with the same position, size and rotation as the PDF (#334).
+
 ## 0.14.0 - 2026-12-19
 
 ### Added

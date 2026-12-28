@@ -106,6 +106,7 @@ use crate::{
     conformance::PdfConformance,
     date::{parse_pdf_date, OffsetDateTime},
     font::ParsedFont,
+    image_types::ExifOrientation,
     xobject::{ExternalStream, ExternalXObject},
     BuiltinFont, BuiltinOrExternalFontId, Color, DictItem, ExtendedGraphicsState,
     ExtendedGraphicsStateId, ExtendedGraphicsStateMap, FontId, LayerInternalId, Line,
@@ -793,7 +794,7 @@ fn process_xobjects(
                     0,
                     format!("process XObject {} ({} bytes)", xobject_id.0, bytes.len()),
                 ));
-                match RawImage::decode_from_bytes(&bytes, warnings) {
+                match RawImage::decode(&bytes, warnings, ExifOrientation::AsStored) {
                     Ok(mut o) => {
                         if let Some(sm) = smask {
                             o = apply_smask_to_rawimage(o, sm);
@@ -1148,7 +1149,7 @@ async fn process_xobjects_async(
                 bytes,
                 smask,
                 fallback,
-            } => match RawImage::decode_from_bytes_async(&bytes, warnings).await {
+            } => match RawImage::decode_async(&bytes, warnings, ExifOrientation::AsStored).await {
                 Ok(mut o) => {
                     if let Some(sm) = smask {
                         o = apply_smask_to_rawimage(o, sm);
@@ -1623,6 +1624,7 @@ fn raw_bitmap_from_stream_in(
                 height,
                 data_format: format,
                 tag: Vec::new(),
+                jpeg: None,
             };
             if let Some(smask) = extract_smask(doc, stream, page_num, warnings) {
                 img = apply_smask_to_rawimage(img, smask);
@@ -1648,6 +1650,7 @@ fn raw_bitmap_from_stream_in(
                 height,
                 data_format: format,
                 tag: Vec::new(),
+                jpeg: None,
             })
         }
         _ => None,

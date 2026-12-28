@@ -11,9 +11,13 @@
 use core::fmt;
 use std::io::Cursor;
 
-use image::{DynamicImage, GenericImageView};
+use image::{metadata::Orientation, DynamicImage, GenericImageView, ImageDecoder};
 
-use crate::{ColorBits, ColorSpace, PdfWarnMsg};
+use crate::{
+    image_types::ExifOrientation,
+    jpeg::{ImageOrientation, JpegFile, JpegSource},
+    ColorBits, ColorSpace, PdfWarnMsg,
+};
 
 pub use crate::image_types::{
     ImageCompression, ImageOptimizationOptions, OutputImageFormat, RawImage, RawImageData,
@@ -30,6 +34,9 @@ const MAX_IMAGE_SIDE: u32 = 1 << 20;
 // years. A side of 2^20 and 2^28 pixels are far above a printable page.
 const MAX_OPERATION_IMAGE_SIDE: usize = 1 << 20;
 const MAX_OPERATION_IMAGE_PIXELS: usize = 1 << 28;
+
+// The JPEG quality if `ImageOptimizationOptions::quality` is not set.
+const DEFAULT_JPEG_QUALITY: f32 = 0.85;
 
 struct RawImageU8 {
     pub pixels: Vec<u8>,
@@ -174,6 +181,7 @@ impl RawImage {
             data_format: format,
             pixels: RawImageData::empty(format),
             tag: Vec::new(),
+            jpeg: None,
         }
     }
 
@@ -207,12 +215,11 @@ impl RawImage {
         Ok(())
     }
 
-    /// Like [`RawImage::decode_from_bytes`]. In a browser (`wasm32` with the `js-sys` feature) it
-    /// tries the browser's own decoder first, which reads more formats, and falls back to
-    /// [`RawImage::decode_from_bytes`].
-    pub async fn decode_from_bytes_async(
+    /// Like [`RawImage::decode`], but tries the decoder of the browser first when running in one.
+    pub(crate) async fn decode_async(
         bytes: &[u8],
         warnings: &mut Vec<PdfWarnMsg>,
+        exif: ExifOrientation,
     ) -> Result<Self, String> {
         // WASI (p1/p2) is excluded: the browser path would import `window` and canvas functions
         // that no WASI runtime provides.
@@ -227,7 +234,7 @@ impl RawImage {
                 0,
                 "Attempting browser-native image decoding".to_string(),
             ));
-            if let Ok(image) = browser_image::decode_image_with_browser(bytes, warnings).await {
+            if let Ok(image) = browser_image::decode(bytes, warnings, exif).await {
                 warnings.push(PdfWarnMsg::info(
                     0,
                     0,
@@ -242,7 +249,7 @@ impl RawImage {
             ));
         }
 
-        Self::decode_from_bytes(bytes, warnings)
+        Self::decode(bytes, warnings, exif)
     }
 
     /// Converts an 8-bit grey, grey-alpha, RGB or RGBA image of the `image` crate.
@@ -274,43 +281,19 @@ impl RawImage {
             height: h as usize,
             data_format,
             tag: Vec::new(),
+            jpeg: None,
         })
     }
 
-    /// Decodes an image file (the format is detected from the bytes) into pixels.
+    /// Decodes an image file into pixels.
     ///
-    /// The result is 8-bit, 16-bit or float, with or without alpha, as the file has it.
-    /// `warnings` receives info messages (page 0, operation 0) about the detected format and
-    /// size, and a warning when the decoder fails.
-    ///
-    /// Requires the feature of the file format (`png`, `jpeg`, `gif`, `bmp`, `tiff`, `webp`, ...).
-    ///
-    /// # Errors
-    ///
-    /// Returns a message when the format is not recognized or its feature is not enabled, when
-    /// decoding fails, when the picture needs more than 512 MiB decoded or has a side longer
-    /// than 1,048,576 pixels, or for a color type that has no [`RawImageFormat`].
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # #[cfg(feature = "png")] {
-    /// use printpdf::*;
-    ///
-    /// let image = RawImage {
-    ///     pixels: RawImageData::U8(vec![255, 0, 0, 0, 255, 0]),
-    ///     width: 2,
-    ///     height: 1,
-    ///     data_format: RawImageFormat::RGB8,
-    ///     tag: Vec::new(),
-    /// };
-    /// // Normally these bytes come from a file: std::fs::read("picture.png")
-    /// let (png, _) = image.encode_to_bytes(&[OutputImageFormat::Png]).unwrap();
-    /// let decoded = RawImage::decode_from_bytes(&png, &mut Vec::new()).unwrap();
-    /// assert_eq!((decoded.width, decoded.height), (2, 1));
-    /// # }
-    /// ```
-    pub fn decode_from_bytes(bytes: &[u8], warnings: &mut Vec<PdfWarnMsg>) -> Result<Self, String> {
+    /// Used by [`RawImage::decode_from_bytes`], which applies the EXIF orientation, and by the PDF
+    /// parser, which does not.
+    pub(crate) fn decode(
+        bytes: &[u8],
+        warnings: &mut Vec<PdfWarnMsg>,
+        exif: ExifOrientation,
+    ) -> Result<Self, String> {
         use image::DynamicImage::*;
 
         let im = match image::guess_format(bytes) {
@@ -387,10 +370,19 @@ impl RawImage {
         limits.max_alloc = Some(MAX_DECODED_IMAGE_BYTES);
         limits.max_image_width = Some(MAX_IMAGE_SIDE);
         limits.max_image_height = Some(MAX_IMAGE_SIDE);
-        reader.limits(limits);
+        reader.limits(limits.clone());
 
-        let im = match reader.decode() {
-            Ok(img) => img,
+        let decoded = reader.into_decoder().and_then(|mut decoder| {
+            // `into_decoder` does not check the memory limit, unlike `ImageReader::decode`.
+            limits.reserve(decoder.total_bytes())?;
+            decoder.set_limits(limits)?;
+            let orientation = orientation_to_apply(&mut decoder, exif);
+            let mut im = DynamicImage::from_decoder(decoder)?;
+            im.apply_orientation(orientation);
+            Ok((im, orientation))
+        });
+        let (im, orientation) = match decoded {
+            Ok(decoded) => decoded,
             Err(e) => {
                 let err_msg = e.to_string();
                 warnings.push(PdfWarnMsg::warning(
@@ -624,13 +616,27 @@ impl RawImage {
             "Image decoded successfully".to_string(),
         ));
 
-        Ok(RawImage {
+        let image = RawImage {
             pixels,
             width: w as usize,
             height: h as usize,
             data_format: ct,
             tag: Vec::new(),
+            jpeg: None,
+        };
+        // `parse` returns `None` if the file is not a JPEG or cannot be embedded unchanged.
+        Ok(match JpegFile::parse(bytes) {
+            Some(file) => image.with_jpeg(file, orientation),
+            None => image,
         })
+    }
+
+    /// Stores the JPEG file that this image was decoded from. `orientation` is the EXIF orientation
+    /// that was applied to the pixels.
+    fn with_jpeg(mut self, file: JpegFile, orientation: Orientation) -> Self {
+        self.jpeg = ImageOrientation::from_exif(orientation.to_exif())
+            .and_then(|orientation| JpegSource::new(file, orientation, &self));
+        self
     }
 
     /// Like [`RawImage::encode_to_bytes`]. In a browser (`wasm32` with the `js-sys` feature) it
@@ -1088,6 +1094,7 @@ impl RawImage {
                     height: self.height,
                     data_format: RawImageFormat::R8,
                     tag: Vec::new(),
+                    jpeg: None,
                 };
 
                 temp_img.apply_dithering()?;
@@ -1116,6 +1123,7 @@ impl RawImage {
                     height: self.height,
                     data_format: RawImageFormat::R8,
                     tag: Vec::new(),
+                    jpeg: None,
                 };
 
                 temp_img.apply_dithering()?;
@@ -1208,6 +1216,50 @@ impl RawImage {
     }
 }
 
+// The orientation to apply to the decoded pixels. Invalid EXIF data is ignored.
+fn orientation_to_apply(decoder: &mut impl ImageDecoder, exif: ExifOrientation) -> Orientation {
+    match exif {
+        ExifOrientation::Apply => decoder.orientation().unwrap_or(Orientation::NoTransforms),
+        ExifOrientation::AsStored => Orientation::NoTransforms,
+    }
+}
+
+impl ImageOptimizationOptions {
+    /// Returns whether these options require `image` to be encoded from its pixels, instead of
+    /// embedding `jpeg`, the file it was decoded from.
+    pub(crate) fn needs_encoding(&self, image: &RawImage, jpeg: &JpegSource) -> bool {
+        let other_format = match self.format.unwrap_or_default() {
+            // There is no JPEG 2000 encoder, so `Jpeg2000` means JPEG.
+            ImageCompression::Auto | ImageCompression::Jpeg | ImageCompression::Jpeg2000 => false,
+            ImageCompression::Flate
+            | ImageCompression::Lzw
+            | ImageCompression::RunLength
+            | ImageCompression::None => true,
+        };
+        if other_format || self.quality.is_some() {
+            return true;
+        }
+        if self
+            .max_image_size
+            .as_deref()
+            .and_then(|size| parse_size_string(size).ok())
+            .is_some_and(|max_size| jpeg.uncompressed_size() > max_size)
+        {
+            return true;
+        }
+        // Keep these conditions in sync with `RawImage::optimize`. `auto_optimize` would also
+        // convert a nearly grey photo to greyscale. That is no reason to re-encode a JPEG file,
+        // because it would lose quality for little gain, and `auto_optimize` is on by default.
+        let auto_optimize = self.auto_optimize.unwrap_or_default();
+        let to_greyscale = auto_optimize
+            && self.convert_to_greyscale.unwrap_or_default()
+            && image.is_color_format();
+        let dithers = self.dither_greyscale.unwrap_or_default()
+            && (image.is_greyscale_format() || (auto_optimize && image.is_actually_greyscale()));
+        to_greyscale || dithers
+    }
+}
+
 // Adds `weight / 16` of a dithering error to the pixel at `index`, if there is one.
 fn spread_error(grid: &mut [i16], index: Option<usize>, error: i16, weight: i16) {
     if let Some(pixel) = index.and_then(|i| grid.get_mut(i)) {
@@ -1294,7 +1346,7 @@ pub(crate) fn image_to_stream(
             match filter {
                 #[cfg(feature = "jpeg")]
                 "DCTDecode" => {
-                    let quality = opts.quality.unwrap_or(0.85);
+                    let quality = opts.quality.unwrap_or(DEFAULT_JPEG_QUALITY);
                     if let Some(jpeg_data) = jpeg_encode(&rgb8, quality) {
                         compressed_pixels = jpeg_data;
                         dict.set("Filter", Name(filter.into()));
@@ -1737,10 +1789,62 @@ mod browser_image {
         ImageBitmap,
     };
 
-    use super::{OutputImageFormat, RawImage, RawImageData, RawImageFormat};
+    use image::{metadata::Orientation, DynamicImage, ImageReader, RgbaImage};
+
+    use super::{
+        orientation_to_apply, ExifOrientation, JpegFile, OutputImageFormat, RawImage, RawImageData,
+        RawImageFormat,
+    };
     use crate::PdfWarnMsg;
 
-    pub async fn decode_image_with_browser(
+    /// Decodes an image file with the decoder of the browser.
+    ///
+    /// The browser function `createImageBitmap` always applies the EXIF orientation, and web-sys
+    /// has no option to turn that off. For JPEG files, the metadata is therefore removed before
+    /// the file is passed to the browser, and the orientation is applied here if `exif` asks for
+    /// it.
+    ///
+    /// The metadata of other files cannot be removed. They return an error if `exif` is
+    /// [`ExifOrientation::AsStored`], and the caller falls back to the decoder of this crate.
+    pub async fn decode(
+        bytes: &[u8],
+        warnings: &mut Vec<PdfWarnMsg>,
+        exif: ExifOrientation,
+    ) -> Result<RawImage, String> {
+        let Some(file) = JpegFile::parse(bytes) else {
+            return match exif {
+                ExifOrientation::Apply => decode_image_with_browser(bytes, warnings).await,
+                ExifOrientation::AsStored => {
+                    Err("the browser cannot return the pixels as they are stored".to_string())
+                }
+            };
+        };
+        let orientation = ImageReader::new(std::io::Cursor::new(bytes))
+            .with_guessed_format()
+            .ok()
+            .and_then(|reader| reader.into_decoder().ok())
+            .map_or(Orientation::NoTransforms, |mut decoder| {
+                orientation_to_apply(&mut decoder, exif)
+            });
+        let image = decode_image_with_browser(file.data(), warnings).await?;
+        Ok(turn(image, orientation)?.with_jpeg(file, orientation))
+    }
+
+    fn turn(image: RawImage, orientation: Orientation) -> Result<RawImage, String> {
+        if orientation == Orientation::NoTransforms {
+            return Ok(image);
+        }
+        let RawImageData::U8(pixels) = image.pixels else {
+            return Err("The browser returns 8-bit pixels".to_string());
+        };
+        let mut turned = RgbaImage::from_raw(image.width as u32, image.height as u32, pixels)
+            .map(DynamicImage::ImageRgba8)
+            .ok_or("The pixels do not match the size of the image")?;
+        turned.apply_orientation(orientation);
+        RawImage::from_dynamic_image(turned)
+    }
+
+    async fn decode_image_with_browser(
         bytes: &[u8],
         _warnings: &mut Vec<PdfWarnMsg>,
     ) -> Result<RawImage, String> {
@@ -1810,6 +1914,7 @@ mod browser_image {
             height,
             data_format: RawImageFormat::RGBA8,
             tag: Vec::new(),
+            jpeg: None,
         })
     }
 

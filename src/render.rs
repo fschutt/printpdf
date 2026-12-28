@@ -1871,36 +1871,27 @@ fn render_image_to_svg(
     let (Some(xobject), Some((bytes, fmt))) = (xobject, image_data) else {
         return;
     };
-    let Some((width, height)) = xobject.get_width_height() else {
-        return;
+    let size = if transform.no_auto_scale {
+        None
+    } else {
+        xobject.get_width_height()
     };
-    let dpi = transform.dpi.unwrap_or(300.0);
     let data_url = format!("data:{};base64,{}", fmt.mime_type(), base64::prelude::BASE64_STANDARD.encode(bytes));
 
-    let mut transforms = Vec::new();
-    if let Some(scale_x) = transform.scale_x {
-        let scale_y = transform.scale_y.unwrap_or(scale_x);
-        transforms.push(format!("scale({}, {})", num(scale_x), num(scale_y)));
-    }
-    if let Some(rotate) = &transform.rotate {
-        transforms.push(format!(
-            "rotate({}, {}, {})",
-            num(rotate.angle_ccw_degrees),
-            num(rotate.rotation_center_x.into_pt(dpi).0),
-            num(page_height - rotate.rotation_center_y.into_pt(dpi).0)
-        ));
-    }
-    let tx = transform.translate_x.unwrap_or(Pt(0.0));
-    let ty = transform.translate_y.unwrap_or(Pt(0.0));
-    transforms.push(format!("translate({}, {})", num(tx.0), num(page_height - ty.0)));
-    let ctm = gst.get_transform_matrix();
-    if ctm != CurTransMat::Identity {
-        transforms.push(ctm.as_css_val());
-    }
+    // PDF draws an image into the unit square and then applies a matrix. Do the same here: draw the
+    // image with a size of 1 x 1 and use the PDF matrix as the SVG transform.
+    //
+    // The y axis points up in PDF, but down in SVG, so y has to be flipped twice: in the unit square
+    // (y -> 1 - y) before the PDF matrix, and on the page (y -> page_height - y) after it.
+    let [a, b, c, d, e, f] = CurTransMat::combine_matrix(
+        transform.placement_matrix(size),
+        gst.get_transform_matrix().as_array(),
+    );
     let attrs = Attrs::new()
-        .num("width", width.into_pt(dpi).0)
-        .num("height", height.into_pt(dpi).0)
+        .num("width", 1.0)
+        .num("height", 1.0)
+        .with("preserveAspectRatio", "none")
         .with("href", data_url)
-        .with("transform", transforms.join(" "));
+        .with("transform", matrix([a, -b, -c, d, c + e, page_height - d - f]));
     w.empty(N::known("image"), &attrs.pairs());
 }

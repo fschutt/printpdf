@@ -137,6 +137,8 @@ fn main() {
 - Images only get compressed in release mode. You might get huge PDFs (6 or more MB) in debug mode.
 -  To make this process faster, use `BufReader` instead of directly reading from the file.
 - Scaling of images is implicitly done to fit one pixel = one dot at 300 dpi.
+- JPEG files are embedded without re-encoding them, so they do not lose quality. Their metadata (EXIF, GPS position, ...) is removed. Other images are compressed when saving.
+- Photos with an EXIF orientation are displayed upright.
 
 ```rust
 use printpdf::*;

@@ -26,6 +26,7 @@
 //!     height: 64,
 //!     data_format: RawImageFormat::R8,
 //!     tag: Vec::new(),
+//!     jpeg: None,
 //! };
 //! let mut doc = PdfDocument::new("Big image");
 //! let id = doc.add_image(&image);
@@ -490,7 +491,7 @@ fn read(
 ///
 /// Whether this is lossy depends on `options`: JPEG (the default for color images with the
 /// `jpeg` feature), `max_image_size` scaling and greyscale conversion lose information,
-/// Flate with `max_image_size: None` does not. `warnings` gets one info message per replaced
+/// Flate without `max_image_size` does not. `warnings` gets one info message per replaced
 /// bitmap.
 ///
 /// Only bitmaps that this crate reads and writes the same way are considered: 8-bit

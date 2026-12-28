@@ -187,14 +187,14 @@ jobs:
           # Consumers rarely have a fresh lockfile, so the published crate must build
           # at its declared dependency FLOORS — a floor that doesn't compile is exactly
           # how #279 shipped (every time <= 0.3.47 broke inside lopdf's `time` feature).
-          # time 0.3.36 and image 0.25.2 are printpdf's declared floors.
+          # time 0.3.36 and image 0.25.4 are printpdf's declared floors.
           # Unpinnable (floors moved) = skip; the scenario is then inexpressible.
           PINNED=false
           if cargo update -p time --precise 0.3.36; then PINNED=true; else
             echo "::notice::time 0.3.36 no longer pinnable in this graph — skipping that scenario."
           fi
-          if cargo update -p image --precise 0.25.2; then PINNED=true; else
-            echo "::notice::image 0.25.2 no longer pinnable in this graph — skipping that scenario."
+          if cargo update -p image --precise 0.25.4; then PINNED=true; else
+            echo "::notice::image 0.25.4 no longer pinnable in this graph — skipping that scenario."
           fi
           if [ "$PINNED" = true ]; then
             cargo check

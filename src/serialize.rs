@@ -65,8 +65,10 @@ use serde_derive::{Deserialize, Serialize};
 
 mod form_xobject;
 mod pattern;
+mod scope_xobjects;
 mod standards;
 use form_xobject::{write_xobjects, SaveScope};
+use scope_xobjects::ScopeXObjects;
 use pattern::{pattern_color_space_dict, write_patterns};
 
 use crate::{
@@ -104,10 +106,14 @@ pub struct PdfSaveOptions {
     /// are written back as they were.
     #[serde(default = "default_secure")]
     pub secure: bool,
-    /// How images are re-encoded when written. `Some` by default, with the defaults of
-    /// [`ImageOptimizationOptions`]; `None` writes images as they are. Needs the `images`
-    /// feature; without it images are written as plain Flate-compressed pixels and this field is
-    /// ignored.
+    /// How images are encoded when the document is saved. The default is `Some` with the defaults of
+    /// [`ImageOptimizationOptions`]; `None` writes the pixels uncompressed.
+    ///
+    /// In both cases, JPEG files are embedded without re-encoding them, unless the image was
+    /// modified or the options require it (see [`RawImage::jpeg`](crate::RawImage::jpeg)).
+    ///
+    /// Needs the `images` feature. Without it, this field is ignored and pixels are compressed with
+    /// Flate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image_optimization: Option<ImageOptimizationOptions>,
 }
@@ -148,7 +154,13 @@ pub fn init_doc_and_resources(
     );
     let (font_infos, _) =
         prepare_fonts_for_streams(&fonts, &streams, opts.subset_fonts, &mut warnings);
-    write_document_xobjects(pdf, opts, &font_infos, &mut warnings)
+    let xobjects = document_xobjects(pdf, opts);
+    write_document_xobjects(pdf, &xobjects, opts, &font_infos, &mut warnings)
+}
+
+/// The XObjects in the resources of the document, which are shared by all pages.
+fn document_xobjects<'a>(pdf: &'a PdfDocument, opts: &PdfSaveOptions) -> ScopeXObjects<'a> {
+    ScopeXObjects::new(&pdf.resources.xobjects.map, opts.image_optimization.as_ref())
 }
 
 /// The content streams that name the fonts of the document: the pages, and the forms that have
@@ -163,6 +175,7 @@ fn document_streams(pdf: &PdfDocument) -> Vec<&[Op]> {
 /// A form that has no resources of its own writes its text with `font_infos`.
 fn write_document_xobjects(
     pdf: &PdfDocument,
+    xobjects: &ScopeXObjects<'_>,
     opts: &PdfSaveOptions,
     font_infos: &BTreeMap<FontId, RuntimeFontInfo>,
     warnings: &mut Vec<PdfWarnMsg>,
@@ -172,12 +185,12 @@ fn write_document_xobjects(
 
     let scope = SaveScope {
         font_infos,
-        xobjects: &pdf.resources.xobjects.map,
+        xobjects,
         depth: 0,
         must_embed_fonts: pdf.metadata.info.conformance.must_embed_fonts(),
     };
     let global_xobject_dict =
-        write_xobjects(&mut doc, &pdf.resources.xobjects.map, &scope, opts, warnings);
+        write_xobjects(&mut doc, xobjects, &scope, opts, warnings);
 
     (doc, global_xobject_dict)
 }
@@ -222,8 +235,9 @@ pub fn to_lopdf_doc(
     for (font_id, font_info) in &font_infos {
         warnings.extend(crate::variable_font::unresolved_variation_warning(font_id, &font_info.parsed_font));
     }
+    let xobjects = document_xobjects(pdf, opts);
     let (mut doc, global_xobject_dict) =
-        write_document_xobjects(pdf, opts, &font_infos, warnings);
+        write_document_xobjects(pdf, &xobjects, opts, &font_infos, warnings);
     let pages_id = doc.new_object_id();
     let mut catalog = LoDictionary::from_iter(vec![
         ("Type", "Catalog".into()),
@@ -305,7 +319,7 @@ pub fn to_lopdf_doc(
         &pdf.resources.patterns.map,
         &SaveScope {
             font_infos: &font_infos,
-            xobjects: &pdf.resources.xobjects.map,
+            xobjects: &xobjects,
             depth: 0,
             must_embed_fonts: pdf.metadata.info.conformance.must_embed_fonts(),
         },
@@ -428,7 +442,7 @@ pub fn to_lopdf_doc(
             let layer_stream = translate_operations(
                 ops,
                 &font_infos,
-                &pdf.resources.xobjects.map,
+                &xobjects,
                 opts.secure,
                 warnings,
             ); // Vec<u8>
@@ -757,7 +771,7 @@ fn flush_pending_tm(tm: &mut Option<[f32; 6]>, content: &mut Vec<LoOp>) {
 pub(crate) fn translate_operations(
     ops: &[Op],
     font_infos: &BTreeMap<FontId, RuntimeFontInfo>,
-    xobjects: &BTreeMap<XObjectId, XObject>,
+    xobjects: &ScopeXObjects<'_>,
     secure: bool,
     warnings: &mut Vec<PdfWarnMsg>,
 ) -> Vec<u8> {
@@ -1134,24 +1148,12 @@ pub(crate) fn translate_operations(
             }
             Op::LinkAnnotation { link: _ } => {}
             Op::UseXobject { id, transform } => {
-                use crate::matrix::CurTransMat;
-                let mut t = CurTransMat::Identity;
-                // `no_auto_scale`: parsed content already carries its placement
-                // in its own matrix ops — suppress the unit-square → pixel-size
-                // convenience scale instead of forcing callers to cancel it.
-                let wh = if transform.no_auto_scale {
-                    None
-                } else {
-                    xobjects.get(id).and_then(|xobj| xobj.get_width_height())
-                };
-                for q in transform.get_ctms(wh) {
-                    t = CurTransMat::Raw(CurTransMat::combine_matrix(t.as_array(), q.as_array()));
-                }
+                let matrix = xobjects.placement_matrix(id, transform);
 
                 content.push(LoOp::new("q", vec![]));
                 content.push(LoOp::new(
                     "cm",
-                    t.as_array().into_iter().map(Object::from).collect(),
+                    matrix.into_iter().map(Object::from).collect(),
                 ));
                 content.push(LoOp::new("Do", vec![Name(id.0.as_bytes().to_vec())]));
                 content.push(LoOp::new("Q", vec![]));

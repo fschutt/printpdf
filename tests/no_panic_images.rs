@@ -67,6 +67,7 @@ fn image(format: RawImageFormat, width: usize, height: usize, samples: usize) ->
         height,
         data_format: format,
         tag: Vec::new(),
+        jpeg: None,
     }
 }
 
@@ -372,6 +373,7 @@ mod with_images {
             height: 2,
             data_format: RawImageFormat::R8,
             tag: Vec::new(),
+            jpeg: None,
         };
         im.apply_dithering().unwrap();
         match &im.pixels {
@@ -423,6 +425,7 @@ mod with_images {
             height: 4,
             data_format: RawImageFormat::R8,
             tag: Vec::new(),
+            jpeg: None,
         };
         im.resize_to_fit_size(4).unwrap();
         assert_eq!((im.width, im.height), (2, 2));
@@ -485,6 +488,7 @@ mod with_images {
             height: 1,
             data_format: RawImageFormat::RGBA8,
             tag: Vec::new(),
+            jpeg: None,
         }
     }
 
@@ -519,6 +523,7 @@ mod with_images {
             height: 1,
             data_format: RawImageFormat::RGBA16,
             tag: Vec::new(),
+            jpeg: None,
         };
         assert!(im.is_fully_opaque());
         im.remove_alpha_channel().unwrap();
@@ -530,6 +535,7 @@ mod with_images {
             height: 1,
             data_format: RawImageFormat::RGB8,
             tag: Vec::new(),
+            jpeg: None,
         };
         assert!(rgb(&[10, 12, 9, 200, 200, 203]).is_actually_greyscale());
         assert!(!rgb(&[10, 12, 9, 200, 200, 204]).is_actually_greyscale());
@@ -546,6 +552,7 @@ mod with_images {
                 height: 1,
                 data_format: format,
                 tag: Vec::new(),
+                jpeg: None,
             };
             im.convert_to_greyscale().unwrap();
             (im.data_format, u8_pixels(&im).to_vec())
@@ -579,6 +586,7 @@ mod with_images {
             height: 1,
             data_format: RawImageFormat::RGBA16,
             tag: Vec::new(),
+            jpeg: None,
         };
         im.convert_to_greyscale().unwrap();
         assert_eq!(im.data_format, RawImageFormat::RG16);
@@ -590,6 +598,7 @@ mod with_images {
             height: 1,
             data_format: RawImageFormat::RGB16,
             tag: Vec::new(),
+            jpeg: None,
         };
         im.convert_to_greyscale().unwrap();
         assert_eq!(im.data_format, RawImageFormat::R16);
@@ -604,6 +613,7 @@ mod with_images {
             height: 1,
             data_format: RawImageFormat::RG8,
             tag: Vec::new(),
+            jpeg: None,
         };
         im.apply_dithering().unwrap();
         assert_eq!(u8_pixels(&im), &[0, 10, 255, 20]);
@@ -614,6 +624,7 @@ mod with_images {
             height: 1,
             data_format: RawImageFormat::R16,
             tag: Vec::new(),
+            jpeg: None,
         };
         im.apply_dithering().unwrap();
         assert_eq!(u16_pixels(&im), &[0, 0xFFFF]);
@@ -967,6 +978,7 @@ mod with_images {
                 height: side,
                 data_format: RawImageFormat::R8,
                 tag: Vec::new(),
+                jpeg: None,
             };
             let started = std::time::Instant::now();
             im.encode_to_bytes(&[OutputImageFormat::Png]).unwrap();
