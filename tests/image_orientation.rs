@@ -30,6 +30,7 @@ fn jpeg() -> Vec<u8> {
         height: 32,
         data_format: RawImageFormat::RGB8,
         tag: Vec::new(),
+        jpeg: None,
     };
     image.encode_to_bytes(&[OutputImageFormat::Jpeg]).unwrap().0
 }
@@ -144,4 +145,188 @@ fn a_jpeg_inside_a_pdf_keeps_its_stored_pixels() {
     assert_eq!(images.len(), 1);
     assert_eq!((images[0].width, images[0].height), (48, 32));
     assert_eq!(quarters(images[0]), [RED, GREEN, BLUE, WHITE]);
+}
+
+/// The page colors at the middle of the four quarters of the 96 x 96 pt box at (100, 200) that
+/// `pdf` paints its only image into, as a viewer computes them: the stored pixels of the image
+/// stream, placed by the `cm` before its `Do`.
+fn painted_quarters(pdf: &[u8]) -> [[u8; 3]; 4] {
+    let doc = Document::load_mem(pdf).unwrap();
+    let page = *doc.get_pages().get(&1).unwrap();
+    let content = doc.get_and_decode_page_content(page).unwrap();
+    let at = content.operations.iter().position(|op| op.operator == "Do").unwrap();
+    let cm = &content.operations[at - 1];
+    assert_eq!(cm.operator, "cm");
+    let m: Vec<f32> = cm.operands.iter().map(|n| n.as_float().unwrap() as f32).collect();
+    let det = m[0] * m[3] - m[1] * m[2];
+
+    let image = the_image(&doc);
+    let stored = decode_stored(image);
+    let RawImageData::U8(pixels) = &stored.pixels else {
+        panic!("not an 8-bit image");
+    };
+    [(1, 3), (3, 3), (1, 1), (3, 1)].map(|(x, y)| {
+        // From the page back into the unit square of the image.
+        let (x, y) = (100.0 + 24.0 * x as f32 - m[4], 200.0 + 24.0 * y as f32 - m[5]);
+        let u = (m[3] * x - m[2] * y) / det;
+        let v = (m[0] * y - m[1] * x) / det;
+        assert!((0.0..1.0).contains(&u) && (0.0..1.0).contains(&v), "({u}, {v}) is outside");
+        let column = (u * stored.width as f32) as usize;
+        let row = ((1.0 - v) * stored.height as f32) as usize;
+        let i = (row * stored.width + column) * 3;
+        [0, 1, 2].map(|c| if pixels[i + c] > 127 { 255 } else { 0 })
+    })
+}
+
+fn the_image(doc: &Document) -> &Stream {
+    let mut images = doc.objects.values().filter_map(|o| o.as_stream().ok()).filter(|s| {
+        s.dict.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Image")
+    });
+    let image = images.next().expect("an image");
+    assert!(images.next().is_none(), "only one image");
+    image
+}
+
+/// The pixels in an image stream, JPEG or Flate, in the order they are stored.
+fn decode_stored(image: &Stream) -> RawImage {
+    let int = |key: &[u8]| image.dict.get(key).unwrap().as_i64().unwrap() as usize;
+    let decoded = if image.dict.get(b"Filter").unwrap().as_name().unwrap() == b"DCTDecode" {
+        assert!(!image.content.windows(4).any(|w| w == b"Exif"));
+        RawImage::decode_from_bytes(&image.content, &mut Vec::new()).unwrap()
+    } else {
+        RawImage {
+            pixels: RawImageData::U8(image.decompressed_content().unwrap()),
+            width: int(b"Width"),
+            height: int(b"Height"),
+            data_format: RawImageFormat::RGB8,
+            tag: Vec::new(),
+            jpeg: None,
+        }
+    };
+    assert_eq!((decoded.width, decoded.height), (int(b"Width"), int(b"Height")));
+    decoded
+}
+
+/// A PDF that paints `image` as a 96 x 96 pt box at (100, 200), whatever its shape.
+fn pdf_with(image: &RawImage, optimization: Option<ImageOptimizationOptions>) -> Vec<u8> {
+    let mut doc = PdfDocument::new("orientation");
+    let id = doc.add_image(image);
+    let transform = XObjectTransform {
+        dpi: Some(72.0),
+        scale_x: Some(96.0 / image.width as f32),
+        scale_y: Some(96.0 / image.height as f32),
+        translate_x: Some(Pt(100.0)),
+        translate_y: Some(Pt(200.0)),
+        ..Default::default()
+    };
+    let page = PdfPage::new(Mm(210.0), Mm(297.0), vec![Op::UseXobject { id, transform }]);
+    let options = PdfSaveOptions { image_optimization: optimization, ..Default::default() };
+    doc.with_pages(vec![page]).save(&options, &mut Vec::new())
+}
+
+#[test]
+fn every_orientation_is_painted_upright() {
+    let jpeg = jpeg();
+    let expected = [
+        (1, [RED, GREEN, BLUE, WHITE]),
+        (2, [GREEN, RED, WHITE, BLUE]),
+        (3, [WHITE, BLUE, GREEN, RED]),
+        (4, [BLUE, WHITE, RED, GREEN]),
+        (5, [RED, BLUE, GREEN, WHITE]),
+        (6, [BLUE, RED, WHITE, GREEN]),
+        (7, [WHITE, GREEN, BLUE, RED]),
+        (8, [GREEN, WHITE, RED, BLUE]),
+        (0, [RED, GREEN, BLUE, WHITE]),
+        (9, [RED, GREEN, BLUE, WHITE]),
+    ];
+    for (orientation, colors) in expected {
+        let file = with_orientation(&jpeg, orientation);
+        let image = RawImage::decode_from_bytes(&file, &mut Vec::new()).unwrap();
+
+        // The stored picture, turned by the matrix.
+        let pdf = pdf_with(&image, Some(ImageOptimizationOptions::default()));
+        let doc = Document::load_mem(&pdf).unwrap();
+        assert_eq!(the_image(&doc).content, jpeg, "orientation {orientation}");
+        assert_eq!(painted_quarters(&pdf), colors, "orientation {orientation}");
+
+        // Turned pixels.
+        let flate = ImageOptimizationOptions {
+            format: Some(ImageCompression::Flate),
+            ..Default::default()
+        };
+        let pdf = pdf_with(&image, Some(flate));
+        assert_eq!(painted_quarters(&pdf), colors, "encoded, orientation {orientation}");
+    }
+}
+
+/// The rotation center is measured on the upright picture.
+#[test]
+fn an_image_is_rotated_around_a_point_of_the_upright_picture() {
+    let image = RawImage::decode_from_bytes(&with_orientation(&jpeg(), 6), &mut Vec::new()).unwrap();
+    let mut pixels_only = image.clone();
+    pixels_only.jpeg = None;
+    let corners = [image, pixels_only].map(|image| {
+        let mut doc = PdfDocument::new("rotation");
+        let turned = image.jpeg.is_some();
+        let id = doc.add_image(&image);
+        let transform = XObjectTransform {
+            dpi: Some(72.0),
+            rotate: Some(XObjectRotation {
+                angle_ccw_degrees: 90.0,
+                rotation_center_x: Px(32),
+                rotation_center_y: Px(0),
+            }),
+            ..Default::default()
+        };
+        let page = PdfPage::new(Mm(210.0), Mm(297.0), vec![Op::UseXobject { id, transform }]);
+        let pdf = doc.with_pages(vec![page]).save(&PdfSaveOptions::default(), &mut Vec::new());
+        let doc = Document::load_mem(&pdf).unwrap();
+        let page = *doc.get_pages().get(&1).unwrap();
+        let content = doc.get_and_decode_page_content(page).unwrap();
+        let cm = content.operations.iter().find(|op| op.operator == "cm").unwrap();
+        let m: Vec<f32> = cm.operands.iter().map(|n| n.as_float().unwrap() as f32).collect();
+        // The top left corner of the scene: at the bottom left of the stored picture.
+        let (x, y) = if turned { (0.0, 0.0) } else { (0.0, 1.0) };
+        [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]
+    });
+    for (a, b) in corners[0].iter().zip(corners[1]) {
+        assert!((a - b).abs() < 0.01, "{corners:?}");
+    }
+    // The 32 x 48 picture turned a quarter to the left around its bottom right corner.
+    assert!((corners[0][0] + 16.0).abs() < 0.01 && (corners[0][1] + 32.0).abs() < 0.01, "{corners:?}");
+}
+
+/// The preview shows the upright pixels at the place where the PDF paints them, also after the
+/// PDF was read again and the matrix of the page turns the stored pixels.
+#[test]
+fn the_svg_preview_places_the_image_like_the_pdf() {
+    let image = RawImage::decode_from_bytes(&with_orientation(&jpeg(), 6), &mut Vec::new()).unwrap();
+    let mut doc = PdfDocument::new("preview");
+    let id = doc.add_image(&image);
+    let transform = XObjectTransform {
+        dpi: Some(72.0),
+        translate_x: Some(Pt(100.0)),
+        translate_y: Some(Pt(200.0)),
+        ..Default::default()
+    };
+    let page = PdfPage::new(Mm(210.0), Mm(297.0), vec![Op::UseXobject { id, transform }]);
+    let pdf = doc.with_pages(vec![page]).save(&PdfSaveOptions::default(), &mut Vec::new());
+    let parsed = PdfDocument::parse(&pdf, &PdfParseOptions::default(), &mut Vec::new()).unwrap();
+
+    // Where the top left corner of the pixels is, and the width and height of the box.
+    let corner = |doc: &PdfDocument| {
+        let page = &doc.pages[0];
+        let svg = page.to_svg(&doc.resources, &PdfToSvgOptions::default(), &mut Vec::new());
+        let tag = &svg[svg.find("<image").expect("an image")..];
+        let matrix = &tag[tag.find("matrix(").unwrap() + 7..];
+        let m: Vec<f32> = matrix[..matrix.find(')').unwrap()]
+            .split(' ')
+            .map(|n| n.parse().unwrap())
+            .collect();
+        let height = page.media_box.height.0;
+        m.iter().enumerate().map(|(i, v)| if i == 5 { height - v } else { *v }.round()).collect::<Vec<_>>()
+    };
+    assert_eq!(corner(&doc), [32.0, 0.0, 0.0, 48.0, 100.0, 248.0]);
+    // Stored: the first row runs down the right side.
+    assert_eq!(corner(&parsed), [0.0, 48.0, -32.0, 0.0, 132.0, 248.0]);
 }

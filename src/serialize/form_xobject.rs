@@ -15,6 +15,7 @@ use lopdf::{
 };
 
 use super::{
+    scope_xobjects::ScopeXObjects,
     extgstate_dict, fonts_to_save,
     pattern::{pattern_color_space_dict, write_patterns},
     prepare_fonts_for_streams, shading_dict, translate_operations, used_builtin_fonts,
@@ -31,7 +32,7 @@ pub(crate) struct SaveScope<'a> {
     /// The fonts of the scope as they are written (glyph ids, subsetting), to encode text.
     pub font_infos: &'a BTreeMap<FontId, RuntimeFontInfo>,
     /// The XObjects of the scope, to size an image that is drawn with `Do`.
-    pub xobjects: &'a BTreeMap<XObjectId, XObject>,
+    pub xobjects: &'a ScopeXObjects<'a>,
     /// How many forms enclose the content, so that a model nested too deeply is not written.
     pub depth: usize,
     /// Whether the standard requires every font to be embedded, so that a standard font that the
@@ -42,15 +43,19 @@ pub(crate) struct SaveScope<'a> {
 /// Writes every XObject of a scope as an object of `doc` and returns the `/XObject` dictionary.
 pub(crate) fn write_xobjects(
     doc: &mut lopdf::Document,
-    xobjects: &BTreeMap<XObjectId, XObject>,
+    xobjects: &ScopeXObjects<'_>,
     scope: &SaveScope<'_>,
     opts: &PdfSaveOptions,
     warnings: &mut Vec<PdfWarnMsg>,
 ) -> LoDictionary {
     let mut dict = LoDictionary::new();
-    for (id, xobject) in xobjects.iter() {
+    for (id, xobject) in xobjects.map.iter() {
         let object_id = match xobject {
             XObject::Image(_image) => {
+                if let Some(jpeg) = xobjects.jpeg(id) {
+                    dict.set(id.0.clone(), Object::Reference(doc.add_object(jpeg.to_stream())));
+                    continue;
+                }
                 #[cfg(feature = "images")]
                 {
                     let stream = crate::image::image_to_stream(
@@ -138,7 +143,7 @@ fn write_form(
             translate_operations(
                 ops,
                 &local_scope.font_infos,
-                &local.xobjects.map,
+                &local_scope.xobjects,
                 opts.secure,
                 warnings,
             )
@@ -162,37 +167,40 @@ fn write_form(
 }
 
 /// A resource scope of a form or a pattern, written.
-pub(crate) struct LocalScope {
+pub(crate) struct LocalScope<'a> {
     /// The `/Resources` dictionary: the categories of the scope that are not empty.
     pub resources: LoDictionary,
     /// The fonts of the scope as they are written, to encode the text of the ops.
     pub font_infos: BTreeMap<FontId, RuntimeFontInfo>,
+    /// The XObjects of the scope as they are written, to place them.
+    pub xobjects: ScopeXObjects<'a>,
 }
 
 /// Writes the resources of `local`, the scope of the content stream `ops` (a form's, or a tiling
 /// pattern's), as objects of `doc`. `depth` is how many forms and patterns enclose the content.
 /// The glyphs of `ops` decide which part of each font is written.
-pub(crate) fn write_local_scope(
+pub(crate) fn write_local_scope<'a>(
     doc: &mut lopdf::Document,
-    local: &PdfResources,
+    local: &'a PdfResources,
     ops: &[Op],
     depth: usize,
     must_embed_fonts: bool,
     opts: &PdfSaveOptions,
     warnings: &mut Vec<PdfWarnMsg>,
-) -> LocalScope {
+) -> LocalScope<'a> {
     let mut streams: Vec<&[Op]> = vec![ops];
     streams.extend(inheriting_streams(local));
     let fonts = fonts_to_save(&local.fonts.map, &streams, must_embed_fonts);
     let (font_infos, subset_fonts) =
         prepare_fonts_for_streams(&fonts, &streams, opts.subset_fonts, warnings);
+    let xobjects = ScopeXObjects::new(&local.xobjects.map, opts.image_optimization.as_ref());
     let scope = SaveScope {
         font_infos: &font_infos,
-        xobjects: &local.xobjects.map,
+        xobjects: &xobjects,
         depth,
         must_embed_fonts,
     };
-    let xobject_dict = write_xobjects(doc, &local.xobjects.map, &scope, opts, warnings);
+    let xobject_dict = write_xobjects(doc, &xobjects, &scope, opts, warnings);
     let pattern_dict = write_patterns(doc, &local.patterns.map, &scope, opts, warnings);
     let font_dict = write_font_dict(
         doc,
@@ -218,6 +226,7 @@ pub(crate) fn write_local_scope(
     LocalScope {
         resources,
         font_infos,
+        xobjects,
     }
 }
 

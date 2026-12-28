@@ -308,6 +308,7 @@ pub mod color;
 pub use color::*;
 pub mod xobject;
 pub use xobject::*;
+mod jpeg;
 pub mod image_types;
 pub use image_types::*;
 #[cfg(feature = "svg")]

@@ -57,6 +57,7 @@ fn image(rgb: bool) -> RawImage {
             height: 2,
             data_format: RawImageFormat::R8,
             tag: Vec::new(),
+            jpeg: None,
         };
     }
     RawImage {
@@ -68,6 +69,7 @@ fn image(rgb: bool) -> RawImage {
         height: 2,
         data_format: RawImageFormat::RGB8,
         tag: Vec::new(),
+        jpeg: None,
     }
 }
 
@@ -905,6 +907,7 @@ fn an_rgba_image_is_transparency_in_pdfa1() {
         height: 2,
         data_format: RawImageFormat::RGBA8,
         tag: Vec::new(),
+        jpeg: None,
     };
     let id = doc.add_image(&rgba);
     if let Some(page) = doc.pages.first_mut() {
@@ -1140,6 +1143,7 @@ fn verapdf_accepts_a2b_with_transparency_and_an_alpha_image() {
         height: 2,
         data_format: RawImageFormat::RGBA8,
         tag: Vec::new(),
+        jpeg: None,
     };
     let id = doc.add_image(&rgba);
     if let Some(page) = doc.pages.first_mut() {

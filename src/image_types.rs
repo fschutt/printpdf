@@ -25,7 +25,12 @@
 //! [`PdfDocument::add_image`](crate::PdfDocument::add_image), place it with
 //! [`Op::UseXobject`](crate::Op::UseXobject).
 //!
-//! The pixels are encoded when the document is saved: the alpha channel becomes a soft mask and
+//! A JPEG file is written into the PDF as it is, without its metadata, as long as nobody changes
+//! its pixels (see [`RawImage::jpeg`]). When the photo was taken with the camera turned (EXIF
+//! orientation), the pixels of the [`RawImage`] are upright, and the PDF turns the stored picture
+//! when it draws it.
+//!
+//! Other pixels are encoded when the document is saved: the alpha channel becomes a soft mask and
 //! [`PdfSaveOptions::image_optimization`](crate::PdfSaveOptions::image_optimization)
 //! ([`ImageOptimizationOptions`]) chooses the filter and whether the image is shrunk. Without
 //! the `images` feature, pixels are written as 8-bit samples with `FlateDecode`.
@@ -33,29 +38,33 @@
 
 use serde_derive::{Deserialize, Serialize};
 
+pub use crate::jpeg::JpegSource;
+
 /// How images are encoded when a document is saved: compression, quality and shrinking.
 ///
+/// A JPEG file ([`RawImage::jpeg`]) is written as it is, unless a field asks for something it
+/// is not: a `quality`, another `format`, a `max_image_size` that it exceeds, greyscale or
+/// dithering. All other images are encoded from their pixels.
+///
 /// [`PdfSaveOptions::default`](crate::PdfSaveOptions) uses the defaults of this type, which are
-/// lossy: color images are written as JPEG at quality 0.85 (`jpeg` feature) and an image whose
-/// uncompressed size exceeds 2 MB is scaled down. For lossless output set `format` to
-/// [`ImageCompression::Flate`] and `max_image_size` to `None`. Without options
-/// (`image_optimization: None`) the pixels are written unfiltered.
+/// lossy for color images that are no JPEG files: they are written as JPEG at quality 0.85 (`jpeg`
+/// feature). For lossless output set `format` to [`ImageCompression::Flate`]. Without options
+/// (`image_optimization: None`) the pixels are written unfiltered, and JPEG files as they are.
 ///
 /// A field that is missing in JSON takes its default, and a `None` field is left out of the JSON.
 #[derive(Debug, Clone, Serialize, PartialOrd, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImageOptimizationOptions {
-    /// JPEG quality from 0.0 (smallest) to 1.0 (best), default 0.85. Only used for JPEG.
-    #[serde(default = "default_quality", skip_serializing_if = "Option::is_none")]
+    /// JPEG quality from 0.0 (smallest) to 1.0 (best). Only used for JPEG. With `None`, the
+    /// default, a JPEG file is written as it is and other images are encoded at 0.85. A value
+    /// encodes JPEG files again too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quality: Option<f32>,
     /// Largest uncompressed size of one image, as text: a number and a unit of `b`, `kb`, `mb`
-    /// or `gb` (1024 based), such as `"300kb"`. Default `"2MB"`. A larger image is scaled down,
-    /// keeping its aspect ratio, with nearest-neighbour sampling. Text that does not parse
-    /// disables the limit.
-    #[serde(
-        default = "default_max_img_size",
-        skip_serializing_if = "Option::is_none"
-    )]
+    /// or `gb` (1024 based), such as `"300kb"`. A larger image is scaled down, keeping its aspect
+    /// ratio, with nearest-neighbour sampling. Text that does not parse disables the limit.
+    /// Default `None` (no limit).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_image_size: Option<String>,
     /// Turns greyscale images into pure black and white with Floyd-Steinberg dithering, so they
     /// are written with 1 bit per pixel. For scans of line art. Default `None` (off).
@@ -72,7 +81,8 @@ pub struct ImageOptimizationOptions {
     )]
     pub convert_to_greyscale: Option<bool>,
     /// Drops the alpha channel of fully opaque images and converts color images whose channels
-    /// differ by at most 3 of 255 (about 1%) everywhere to greyscale. Default `Some(true)`.
+    /// differ by at most 3 of 255 (about 1%) everywhere to greyscale. A JPEG file is not encoded
+    /// again for that alone. Default `Some(true)`.
     #[serde(
         default = "default_auto_optimize",
         skip_serializing_if = "Option::is_none"
@@ -81,14 +91,6 @@ pub struct ImageOptimizationOptions {
     /// Compression to use, default [`ImageCompression::Auto`].
     #[serde(default = "default_format", skip_serializing_if = "Option::is_none")]
     pub format: Option<ImageCompression>,
-}
-
-const fn default_quality() -> Option<f32> {
-    Some(0.85)
-}
-
-fn default_max_img_size() -> Option<String> {
-    Some("2MB".to_string())
 }
 
 const fn default_convert_to_greyscale() -> Option<bool> {
@@ -110,9 +112,9 @@ const fn default_format() -> Option<ImageCompression> {
 impl Default for ImageOptimizationOptions {
     fn default() -> Self {
         ImageOptimizationOptions {
-            quality: default_quality(),
+            quality: None,
             convert_to_greyscale: default_convert_to_greyscale(),
-            max_image_size: default_max_img_size(),
+            max_image_size: None,
             dither_greyscale: default_dither_greyscale(),
             auto_optimize: default_auto_optimize(),
             format: default_format(),
@@ -125,11 +127,12 @@ impl Default for ImageOptimizationOptions {
 #[derive(Debug, Copy, Clone, Serialize, PartialOrd, PartialEq, Default, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ImageCompression {
-    /// Lossy JPEG for color images (needs the `jpeg` feature, else Flate), lossless Flate for
-    /// greyscale images.
+    /// JPEG files as they are, lossy JPEG for other color images (needs the `jpeg` feature, else
+    /// Flate), lossless Flate for other greyscale images.
     #[default]
     Auto,
-    /// Lossy JPEG (`DCTDecode`). Needs the `jpeg` feature, else Flate is used.
+    /// JPEG files as they are, lossy JPEG (`DCTDecode`) for other images. Encoding needs the `jpeg`
+    /// feature, else Flate is used.
     Jpeg,
     /// Written as JPEG (`DCTDecode`), as there is no JPEG 2000 encoder.
     Jpeg2000,
@@ -347,6 +350,7 @@ mod pixel_wire_tests {
 ///     height: 2,
 ///     data_format: RawImageFormat::RGB8,
 ///     tag: Vec::new(),
+///     jpeg: None,
 /// };
 /// let mut doc = PdfDocument::new("Image");
 /// let id = doc.add_image(&image);
@@ -375,29 +379,100 @@ pub struct RawImage {
     pub data_format: RawImageFormat,
     /// Free bytes for the caller to label the image. Not written to the PDF.
     pub tag: Vec<u8>,
+    /// The JPEG file that `pixels` were decoded from, which is written into the PDF instead of
+    /// them. Set by [`RawImage::decode_from_bytes`]; `None` for an image made in another way.
+    ///
+    /// Changing the pixels needs no care: the file is only used while the image is exactly what it
+    /// was decoded to. Set it to `None` to have the pixels encoded in any case.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jpeg: Option<JpegSource>,
+}
+
+/// What to do with the orientation that the EXIF data of a photo asks for.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub(crate) enum ExifOrientation {
+    /// Turn the picture upright, as image viewers do.
+    Apply,
+    /// Leave the pixels as they are stored: PDF viewers ignore the EXIF data of an image.
+    AsStored,
 }
 
 impl RawImage {
-    /// Without the `images` feature: always returns an error.
-    #[cfg(not(feature = "images"))]
-    pub fn decode_from_bytes(_bytes: &[u8], _warnings: &mut Vec<crate::PdfWarnMsg>) -> Result<Self, String> {
-        Err("RawImage::decode_from_bytes requires the 'images' feature".to_string())
+    /// Decodes an image file (the format is detected from the bytes) into pixels.
+    ///
+    /// The result is 8-bit, 16-bit or float, with or without alpha, as the file has it.
+    /// The EXIF orientation is applied, so a photo that the camera stored turned comes out upright,
+    /// and `width` and `height` are those of the upright picture.
+    ///
+    /// A JPEG file is also kept as it is, without its metadata, in [`RawImage::jpeg`]. As long as
+    /// the pixels are not changed and the options do not ask for something else, that is what
+    /// the PDF gets, so a photo is not compressed twice.
+    ///
+    /// `warnings` receives info messages (page 0, operation 0) about the detected format and
+    /// size, and a warning when the decoder fails.
+    ///
+    /// Requires the `images` feature and the one of the file format (`png`, `jpeg`, `gif`, `bmp`,
+    /// `tiff`, `webp`, ...).
+    ///
+    /// # Errors
+    ///
+    /// Returns a message when the format is not recognized or its feature is not enabled, when
+    /// decoding fails, when the picture needs more than 512 MiB decoded or has a side longer
+    /// than 1,048,576 pixels, or for a color type that has no [`RawImageFormat`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[cfg(feature = "png")] {
+    /// use printpdf::*;
+    ///
+    /// let image = RawImage {
+    ///     pixels: RawImageData::U8(vec![255, 0, 0, 0, 255, 0]),
+    ///     width: 2,
+    ///     height: 1,
+    ///     data_format: RawImageFormat::RGB8,
+    ///     tag: Vec::new(),
+    ///     jpeg: None,
+    /// };
+    /// // Normally these bytes come from a file: std::fs::read("picture.png")
+    /// let (png, _) = image.encode_to_bytes(&[OutputImageFormat::Png]).unwrap();
+    /// let decoded = RawImage::decode_from_bytes(&png, &mut Vec::new()).unwrap();
+    /// assert_eq!((decoded.width, decoded.height), (2, 1));
+    /// # }
+    /// ```
+    pub fn decode_from_bytes(
+        bytes: &[u8],
+        warnings: &mut Vec<crate::PdfWarnMsg>,
+    ) -> Result<Self, String> {
+        Self::decode(bytes, warnings, ExifOrientation::Apply)
     }
 
-    /// Without the `images` feature: always returns an error.
-    #[cfg(not(feature = "images"))]
-    pub async fn decode_from_bytes_async(_bytes: &[u8], _warnings: &mut Vec<crate::PdfWarnMsg>) -> Result<Self, String> {
-        Err("RawImage::decode_from_bytes_async requires the 'images' feature".to_string())
+    /// Like [`RawImage::decode_from_bytes`]. In a browser (`wasm32` with the `js-sys` feature) it
+    /// tries the browser's own decoder first, which reads more formats, and falls back to
+    /// [`RawImage::decode_from_bytes`].
+    pub async fn decode_from_bytes_async(
+        bytes: &[u8],
+        warnings: &mut Vec<crate::PdfWarnMsg>,
+    ) -> Result<Self, String> {
+        Self::decode_async(bytes, warnings, ExifOrientation::Apply).await
     }
 
     #[cfg(not(feature = "images"))]
-    pub(crate) fn decode_pdf_stream(bytes: &[u8], warnings: &mut Vec<crate::PdfWarnMsg>) -> Result<Self, String> {
-        Self::decode_from_bytes(bytes, warnings)
+    pub(crate) fn decode(
+        _bytes: &[u8],
+        _warnings: &mut Vec<crate::PdfWarnMsg>,
+        _exif: ExifOrientation,
+    ) -> Result<Self, String> {
+        Err("decoding an image file requires the 'images' feature".to_string())
     }
 
     #[cfg(not(feature = "images"))]
-    pub(crate) async fn decode_pdf_stream_async(bytes: &[u8], warnings: &mut Vec<crate::PdfWarnMsg>) -> Result<Self, String> {
-        Self::decode_from_bytes_async(bytes, warnings).await
+    pub(crate) async fn decode_async(
+        bytes: &[u8],
+        warnings: &mut Vec<crate::PdfWarnMsg>,
+        exif: ExifOrientation,
+    ) -> Result<Self, String> {
+        Self::decode(bytes, warnings, exif)
     }
 
     /// Without the `images` feature: returns a 1 x 1 transparent PNG whatever the image is.
