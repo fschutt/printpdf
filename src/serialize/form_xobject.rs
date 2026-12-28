@@ -172,7 +172,7 @@ pub(crate) struct LocalScope<'a> {
     pub resources: LoDictionary,
     /// The fonts of the scope as they are written, to encode the text of the ops.
     pub font_infos: BTreeMap<FontId, RuntimeFontInfo>,
-    /// The XObjects of the scope as they are written, to place them.
+    /// The XObjects that the content of the form can draw. Needed to calculate their matrices.
     pub xobjects: ScopeXObjects<'a>,
 }
 

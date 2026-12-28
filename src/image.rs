@@ -35,7 +35,7 @@ const MAX_IMAGE_SIDE: u32 = 1 << 20;
 const MAX_OPERATION_IMAGE_SIDE: usize = 1 << 20;
 const MAX_OPERATION_IMAGE_PIXELS: usize = 1 << 28;
 
-// The quality of an image that is encoded as JPEG without one being asked for.
+// The JPEG quality if `ImageOptimizationOptions::quality` is not set.
 const DEFAULT_JPEG_QUALITY: f32 = 0.85;
 
 struct RawImageU8 {
@@ -215,7 +215,7 @@ impl RawImage {
         Ok(())
     }
 
-    /// Like [`RawImage::decode`], but in a browser it tries the browser's own decoder first.
+    /// Like [`RawImage::decode`], but tries the decoder of the browser first when running in one.
     pub(crate) async fn decode_async(
         bytes: &[u8],
         warnings: &mut Vec<PdfWarnMsg>,
@@ -285,8 +285,10 @@ impl RawImage {
         })
     }
 
-    /// Decodes an image file into pixels, for [`RawImage::decode_from_bytes`] and for the image
-    /// files inside a PDF.
+    /// Decodes an image file into pixels.
+    ///
+    /// Used by [`RawImage::decode_from_bytes`], which applies the EXIF orientation, and by the PDF
+    /// parser, which does not.
     pub(crate) fn decode(
         bytes: &[u8],
         warnings: &mut Vec<PdfWarnMsg>,
@@ -371,7 +373,7 @@ impl RawImage {
         reader.limits(limits.clone());
 
         let decoded = reader.into_decoder().and_then(|mut decoder| {
-            // `ImageReader::decode` checks this itself, `into_decoder` does not.
+            // `into_decoder` does not check the memory limit, unlike `ImageReader::decode`.
             limits.reserve(decoder.total_bytes())?;
             decoder.set_limits(limits)?;
             let orientation = orientation_to_apply(&mut decoder, exif);
@@ -622,14 +624,15 @@ impl RawImage {
             tag: Vec::new(),
             jpeg: None,
         };
-        // `None` for the other formats, and for a JPEG that has to be encoded again.
+        // `parse` returns `None` if the file is not a JPEG or cannot be embedded unchanged.
         Ok(match JpegFile::parse(bytes) {
             Some(file) => image.with_jpeg(file, orientation),
             None => image,
         })
     }
 
-    /// Keeps `file`, which this image was decoded from and turned by `orientation`.
+    /// Stores the JPEG file that this image was decoded from. `orientation` is the EXIF orientation
+    /// that was applied to the pixels.
     fn with_jpeg(mut self, file: JpegFile, orientation: Orientation) -> Self {
         self.jpeg = ImageOrientation::from_exif(orientation.to_exif())
             .and_then(|orientation| JpegSource::new(file, orientation, &self));
@@ -1213,7 +1216,7 @@ impl RawImage {
     }
 }
 
-// How `exif` wants the picture turned. Damaged EXIF data counts as none.
+// The orientation to apply to the decoded pixels. Invalid EXIF data is ignored.
 fn orientation_to_apply(decoder: &mut impl ImageDecoder, exif: ExifOrientation) -> Orientation {
     match exif {
         ExifOrientation::Apply => decoder.orientation().unwrap_or(Orientation::NoTransforms),
@@ -1222,11 +1225,11 @@ fn orientation_to_apply(decoder: &mut impl ImageDecoder, exif: ExifOrientation) 
 }
 
 impl ImageOptimizationOptions {
-    /// Whether these options ask for something that the JPEG file `jpeg` cannot give, so that
-    /// `image`, which was decoded from it, has to be encoded from its pixels.
+    /// Returns whether these options require `image` to be encoded from its pixels, instead of
+    /// embedding `jpeg`, the file it was decoded from.
     pub(crate) fn needs_encoding(&self, image: &RawImage, jpeg: &JpegSource) -> bool {
         let other_format = match self.format.unwrap_or_default() {
-            // JPEG 2000 is written as JPEG.
+            // There is no JPEG 2000 encoder, so `Jpeg2000` means JPEG.
             ImageCompression::Auto | ImageCompression::Jpeg | ImageCompression::Jpeg2000 => false,
             ImageCompression::Flate
             | ImageCompression::Lzw
@@ -1244,9 +1247,9 @@ impl ImageOptimizationOptions {
         {
             return true;
         }
-        // The same conditions as in `RawImage::optimize`. `auto_optimize` alone does not count:
-        // it is on by default, and storing a nearly grey photo as greyscale only saves space
-        // when the pixels are encoded anyway.
+        // Keep these conditions in sync with `RawImage::optimize`. `auto_optimize` would also
+        // convert a nearly grey photo to greyscale. That is no reason to re-encode a JPEG file,
+        // because it would lose quality for little gain, and `auto_optimize` is on by default.
         let auto_optimize = self.auto_optimize.unwrap_or_default();
         let to_greyscale = auto_optimize
             && self.convert_to_greyscale.unwrap_or_default()
@@ -1794,12 +1797,15 @@ mod browser_image {
     };
     use crate::PdfWarnMsg;
 
-    /// Decodes an image file with the browser.
+    /// Decodes an image file with the decoder of the browser.
     ///
-    /// `createImageBitmap` turns a picture by its EXIF orientation, and web-sys cannot ask it for
-    /// the pixels as they are stored. Without EXIF data there is nothing to turn, so the browser
-    /// gets a JPEG without its metadata, and the picture is turned here. Another file, which
-    /// may hold an orientation, is not given to the browser when the stored pixels are wanted.
+    /// The browser function `createImageBitmap` always applies the EXIF orientation, and web-sys
+    /// has no option to turn that off. For JPEG files, the metadata is therefore removed before
+    /// the file is passed to the browser, and the orientation is applied here if `exif` asks for
+    /// it.
+    ///
+    /// The metadata of other files cannot be removed. They return an error if `exif` is
+    /// [`ExifOrientation::AsStored`], and the caller falls back to the decoder of this crate.
     pub async fn decode(
         bytes: &[u8],
         warnings: &mut Vec<PdfWarnMsg>,

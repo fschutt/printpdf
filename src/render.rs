@@ -1878,9 +1878,11 @@ fn render_image_to_svg(
     };
     let data_url = format!("data:{};base64,{}", fmt.mime_type(), base64::prelude::BASE64_STANDARD.encode(bytes));
 
-    // PDF paints an image into the unit square with its top row at y = 1, SVG has the top row at
-    // y = 0. So the image is a unit square here too, and the matrix flips it, places it as the
-    // `cm` before the `Do` does, and flips the page: (x, y) -> P(x, 1 - y) -> (X, H - Y).
+    // PDF draws an image into the unit square and then applies a matrix. Do the same here: draw the
+    // image with a size of 1 x 1 and use the PDF matrix as the SVG transform.
+    //
+    // The y axis points up in PDF, but down in SVG, so y has to be flipped twice: in the unit square
+    // (y -> 1 - y) before the PDF matrix, and on the page (y -> page_height - y) after it.
     let [a, b, c, d, e, f] = CurTransMat::combine_matrix(
         transform.placement_matrix(size),
         gst.get_transform_matrix().as_array(),

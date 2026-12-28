@@ -168,8 +168,8 @@ struct PdfArgs {
     /// Skip stream compression and the pruning of unused objects
     #[arg(long)]
     no_optimize: bool,
-    /// Re-encode images (lossy, quality 0.85, at most 2 MB of pixels). By default images are written as they are,
-    /// so that a JSON round trip does not change a pixel.
+    /// Re-encode images: lossy with quality 0.85, scaled down to at most 2 MB of uncompressed pixels.
+    /// By default, the pixels of all images are preserved exactly, also after a JSON round trip.
     #[arg(long)]
     optimize_images: bool,
 }

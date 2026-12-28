@@ -1,9 +1,12 @@
-//! JPEG files that are written into the PDF as they are.
+//! Embeds JPEG files in a PDF without re-encoding them.
 //!
-//! PDF viewers decode JPEG themselves (`/Filter /DCTDecode`, ISO 32000-1, 7.4.8), so a photo does
-//! not have to be encoded again. [`JpegFile`] reads the structure of a file, never its picture:
-//! it decides whether a viewer shows it with the colors that the decoder of this crate sees, and
-//! copies what decoding needs. [`JpegSource`] ties such a file to the pixels it was decoded to.
+//! PDF viewers can decode JPEG data themselves (`/Filter /DCTDecode`, ISO 32000-1, 7.4.8), so the
+//! compressed data of a JPEG file can be copied into the PDF without any loss of quality.
+//!
+//! - [`JpegFile`] parses the segments of a JPEG file, without decoding the image. It strips the
+//!   metadata and rejects files that PDF viewers might display with different colors.
+//! - [`JpegSource`] links a [`JpegFile`] to the decoded pixels of a [`RawImage`], to detect whether
+//!   the pixels were modified after decoding.
 
 use std::hash::Hasher;
 
@@ -11,30 +14,34 @@ use serde_derive::{Deserialize, Serialize};
 
 use crate::image_types::{RawImage, RawImageData};
 
-/// How the stored picture has to be turned to be upright: the EXIF orientation of a photo.
+/// The EXIF orientation of a photo.
+///
+/// Cameras store the pixels in the order in which the sensor reads them, even when the camera is
+/// held sideways. The EXIF orientation tells how to rotate or mirror the stored pixels to get the
+/// upright image. The variants name that operation.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub(crate) enum ImageOrientation {
-    /// 1: stored upright.
+    /// EXIF value 1: the stored pixels are already upright.
     #[default]
     Upright,
-    /// 2: mirror left and right.
+    /// EXIF value 2: swap left and right.
     FlipHorizontal,
-    /// 3: half a turn.
+    /// EXIF value 3: rotate by 180 degrees.
     Rotate180,
-    /// 4: mirror top and bottom.
+    /// EXIF value 4: swap top and bottom.
     FlipVertical,
-    /// 5: mirror along the diagonal from the top left.
+    /// EXIF value 5: mirror across the diagonal from the top left to the bottom right corner.
     Transpose,
-    /// 6: a quarter turn clockwise.
+    /// EXIF value 6: rotate by 90 degrees clockwise.
     Rotate90,
-    /// 7: mirror along the diagonal from the top right.
+    /// EXIF value 7: mirror across the diagonal from the top right to the bottom left corner.
     Transverse,
-    /// 8: a quarter turn counter-clockwise.
+    /// EXIF value 8: rotate by 90 degrees counter-clockwise (270 degrees clockwise).
     Rotate270,
 }
 
 impl ImageOrientation {
-    /// The orientation with this EXIF number, 1 to 8.
+    /// Converts the value of the EXIF orientation tag. Returns `None` if it is not in 1 to 8.
     pub(crate) fn from_exif(number: u8) -> Option<Self> {
         Some(match number {
             1 => Self::Upright,
@@ -62,8 +69,11 @@ impl ImageOrientation {
         }
     }
 
-    /// The matrix that turns the stored picture inside the unit square that PDF paints images
-    /// into, so that it is upright. It comes before the matrix that places the image.
+    /// The PDF transformation matrix that makes the image upright.
+    ///
+    /// PDF draws every image into the unit square (0, 0) to (1, 1). This matrix rotates or mirrors
+    /// the image within that square, so it has to be applied before the matrix that scales the
+    /// image and moves it to its position on the page.
     pub(crate) fn unit_square_matrix(self) -> [f32; 6] {
         match self {
             Self::Upright => [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
@@ -77,7 +87,8 @@ impl ImageOrientation {
         }
     }
 
-    /// The size of the upright picture for a stored size.
+    /// The size of the upright image, given the size of the stored image. Width and height are
+    /// swapped if the orientation includes a rotation by 90 degrees.
     fn upright_size(self, (width, height): (usize, usize)) -> (usize, usize) {
         match self {
             Self::Upright | Self::FlipHorizontal | Self::Rotate180 | Self::FlipVertical => {
@@ -90,7 +101,7 @@ impl ImageOrientation {
     }
 }
 
-/// The colors of a JPEG file that is written as it is.
+/// The color space of a JPEG file that can be embedded without re-encoding.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum JpegColor {
     Grey,
@@ -113,7 +124,7 @@ impl JpegColor {
     }
 }
 
-/// A JPEG file that every PDF viewer can decode, without its metadata.
+/// A JPEG file that can be embedded in a PDF without re-encoding. Its metadata is removed.
 #[derive(Debug, Clone, PartialEq, PartialOrd)]
 pub(crate) struct JpegFile {
     data: Vec<u8>,
@@ -122,7 +133,7 @@ pub(crate) struct JpegFile {
     color: JpegColor,
 }
 
-/// What the frame header (SOF) says.
+/// The contents of the frame header (SOF segment).
 struct Frame {
     width: usize,
     height: usize,
@@ -136,15 +147,20 @@ const APP0: u8 = 0xE0;
 const APP14: u8 = 0xEE;
 
 impl JpegFile {
-    /// Reads the segments of `file` and copies those that decoding needs.
+    /// Parses `file` and copies only the segments that are needed to decode the image.
     ///
-    /// Left out are EXIF, XMP, comments, thumbnails, color profiles, all other application
-    /// segments, and whatever follows the end of the picture. Viewers ignore a color profile
-    /// inside the JPEG: the `/ColorSpace` of the image decides.
+    /// This removes EXIF and XMP data, comments, thumbnails, color profiles, all other application
+    /// segments and any data after the end of the image. Dropping the color profile does not
+    /// change the result, because PDF viewers use the `/ColorSpace` of the image XObject instead.
     ///
-    /// `None` means that the picture has to be encoded again: the file is damaged or cut off, is
-    /// neither baseline nor progressive, has another sample depth than 8 bits, or has colors that
-    /// a PDF viewer may read in another way (CMYK, YCCK, and RGB without an Adobe marker).
+    /// Returns `None` if the file cannot be embedded and the image has to be re-encoded from its
+    /// pixels. This is the case if the file
+    ///
+    /// - is damaged or truncated,
+    /// - is neither a baseline nor a progressive JPEG,
+    /// - does not have 8 bits per sample, or
+    /// - uses colors that PDF viewers may interpret differently: CMYK, YCCK, or RGB that is not
+    ///   declared by an Adobe marker.
     pub(crate) fn parse(file: &[u8]) -> Option<Self> {
         let mut rest = file.strip_prefix(&[0xFF, SOI])?;
         let mut data = Vec::with_capacity(file.len());
@@ -156,7 +172,7 @@ impl JpegFile {
 
         loop {
             rest = rest.strip_prefix(&[0xFF])?;
-            // Any number of fill bytes may precede a marker.
+            // The JPEG format allows any number of 0xFF fill bytes before a marker.
             while let Some(after_fill) = rest.strip_prefix(&[0xFF]) {
                 rest = after_fill;
             }
@@ -174,7 +190,8 @@ impl JpegFile {
             match marker {
                 APP0 if payload.starts_with(b"JFIF\0") => {
                     has_jfif = true;
-                    // The version and the density. A thumbnail may follow: it is left out.
+                    // Keep the version and the pixel density (12 bytes). The two zeros are the
+                    // width and height of the thumbnail, which is removed.
                     data.extend([0xFF, APP0, 0, 16]);
                     data.extend(payload.get(..12)?);
                     data.extend([0, 0]);
@@ -185,16 +202,16 @@ impl JpegFile {
                     data.extend([0xFF, APP14, 0, 14]);
                     data.extend(payload);
                 }
-                // The other application segments, and comments.
+                // Remove all other application segments (APP0 to APP15) and comments (COM).
                 0xE0..=0xEF | 0xFE => {}
-                // Baseline and progressive.
+                // SOF0 (baseline) and SOF2 (progressive).
                 0xC0 | 0xC2 => {
                     if frame.replace(read_frame(payload)?).is_some() {
                         return None;
                     }
                     push_segment(&mut data, marker, segment);
                 }
-                // Huffman tables, quantization tables, restart interval.
+                // DHT (Huffman tables), DQT (quantization tables) and DRI (restart interval).
                 0xC4 | 0xDB | 0xDD => push_segment(&mut data, marker, segment),
                 SOS => {
                     frame.as_ref()?;
@@ -204,14 +221,17 @@ impl JpegFile {
                     data.extend_from_slice(scan);
                     rest = after_scan;
                 }
-                // Lossless, hierarchical and arithmetic coded files, and markers that have no
-                // business here.
+                // Lossless, hierarchical and arithmetic-coded JPEG files, which PDF viewers may
+                // not support, and markers that are not valid at this position.
                 _ => return None,
             }
         }
 
         let frame = frame.filter(|_| has_scan)?;
-        // The rules of ISO 32000-1, 7.4.8 for /ColorTransform, as far as decoders agree on them.
+        // Three components can be either YCbCr or RGB. An Adobe marker states which one it is
+        // (1 = YCbCr, 0 = RGB). Without it, decoders guess from the JFIF marker and the component
+        // IDs. Only accept the combinations that all decoders interpret in the same way. See the
+        // `/ColorTransform` parameter in ISO 32000-1, 7.4.8.
         let color = match (frame.component_ids.as_slice(), adobe_transform) {
             ([_], _) => JpegColor::Grey,
             ([_, _, _], Some(1)) => JpegColor::Rgb,
@@ -227,7 +247,7 @@ impl JpegFile {
         })
     }
 
-    /// The bytes of the file.
+    /// The JPEG file without its metadata.
     #[cfg(all(
         feature = "images",
         feature = "js-sys",
@@ -244,8 +264,8 @@ fn push_segment(data: &mut Vec<u8>, marker: u8, segment: &[u8]) {
     data.extend_from_slice(segment);
 }
 
-/// The payload of a frame header. `None` for a depth other than 8 bits, an empty picture and a
-/// header of the wrong length.
+/// Parses the payload of a frame header (SOF segment). Returns `None` if the image does not have
+/// 8 bits per sample, if its width or height is 0, or if the length of the header is wrong.
 fn read_frame(payload: &[u8]) -> Option<Frame> {
     let (&[precision, h1, h0, w1, w0, count], components) = payload.split_first_chunk::<6>()?;
     let height = usize::from(u16::from_be_bytes([h1, h0]));
@@ -266,27 +286,29 @@ fn read_frame(payload: &[u8]) -> Option<Frame> {
     })
 }
 
-/// The number of bytes of entropy-coded data at the start of `data`, up to the next marker.
-/// `None` when no marker ends it.
+/// Returns the length of the compressed image data at the start of `data`, which ends at the next
+/// marker. Returns `None` if there is no such marker, because the file is truncated.
 fn scan_length(data: &[u8]) -> Option<usize> {
-    // `FF 00` is a data byte FF, `FF D0` to `FF D7` are restart markers inside the scan.
+    // Two sequences look like a marker but belong to the compressed data: `FF 00` is an escaped
+    // 0xFF byte, and `FF D0` to `FF D7` are restart markers.
     data.windows(2)
         .position(|pair| matches!(pair, [0xFF, next] if !matches!(next, 0x00 | 0xD0..=0xD7)))
 }
 
-/// Identifies the pixels of an image: a hash of size, channel layout and samples.
+/// A hash of the size, the pixel format and the samples of an image, to detect modifications.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct PixelDigest(u64);
 
 impl PixelDigest {
-    /// `None` for samples that no JPEG decodes to.
+    /// Returns `None` for 16-bit and float images, which are never decoded from a JPEG file.
     fn of(image: &RawImage) -> Option<Self> {
         let samples = match &image.pixels {
             RawImageData::U8(samples) => samples,
             RawImageData::U16(_) | RawImageData::F32(_) => return None,
         };
-        // Its keys are fixed. If another version of Rust hashes differently, an image that went
-        // through JSON is encoded again.
+        // `DefaultHasher::new` always uses the same keys, so the hash can be stored in JSON. The
+        // algorithm may change between Rust versions. The hash then no longer matches, and the
+        // image is re-encoded from its pixels.
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         for size in [image.width, image.height] {
             hasher.write(&(size as u64).to_le_bytes());
@@ -297,18 +319,21 @@ impl PixelDigest {
     }
 }
 
-/// The JPEG file that a [`RawImage`] was decoded from, for
+/// The JPEG file that a [`RawImage`] was decoded from, stored in
 /// [`RawImage::jpeg`](crate::RawImage::jpeg).
 ///
-/// It is written into the PDF instead of the pixels, so the photo is not compressed a second
-/// time. EXIF data (such as the place where a photo was taken), XMP, comments and thumbnails are
-/// not part of it. How the camera was held is kept, and the PDF turns the picture when it draws
-/// it.
+/// When the document is saved, this file is embedded in the PDF, so the image does not lose
+/// quality by being compressed a second time.
 ///
-/// It only counts for the pixels it was decoded to. When they, the size or the layout of the
-/// image change in any way, the image is encoded from its pixels.
+/// Metadata such as EXIF (which can contain the GPS position of a photo), XMP, comments and
+/// thumbnails is removed. Only the EXIF orientation is kept: the pixels in the file are not
+/// rotated, instead the PDF rotates the image when it is drawn.
 ///
-/// Serialized as `{"data": "<base64>", "orientation": 1, "pixels": "<hash>"}`.
+/// The file is only used while the [`RawImage`] is unmodified. If its pixels, size or pixel format
+/// have changed since decoding, the image is encoded from its pixels instead.
+///
+/// Serialized as `{"data": "<base64>", "orientation": 1, "pixels": "<hash>"}`, where `orientation`
+/// is the EXIF value and `pixels` is a hash of the decoded pixels.
 #[derive(Debug, Clone, PartialEq, PartialOrd, Serialize, Deserialize)]
 #[serde(try_from = "JpegSourceWire", into = "JpegSourceWire")]
 pub struct JpegSource {
@@ -318,8 +343,8 @@ pub struct JpegSource {
 }
 
 impl JpegSource {
-    /// Ties `file` to the pixels of `image`, which are `file` decoded and turned by `orientation`.
-    /// `None` when the sizes contradict that.
+    /// Links `file` to `image`, which has to be the decoded `file` with `orientation` applied.
+    /// Returns `None` if the size of `image` does not match.
     #[cfg(feature = "images")]
     pub(crate) fn new(
         file: JpegFile,
@@ -340,17 +365,17 @@ impl JpegSource {
         self.orientation.upright_size(stored) == (image.width, image.height)
     }
 
-    /// Whether `image` still has the pixels that this file was decoded to.
+    /// Returns whether `image` is unmodified since it was decoded from this file.
     pub(crate) fn shows(&self, image: &RawImage) -> bool {
         self.has_size_of(image) && PixelDigest::of(image) == Some(self.pixels)
     }
 
-    /// How the PDF has to turn the picture.
+    /// The orientation that has to be applied when the PDF draws this file.
     pub(crate) fn orientation(&self) -> ImageOrientation {
         self.orientation
     }
 
-    /// The size of the picture in bytes, uncompressed.
+    /// The size of the decoded pixels in bytes.
     #[cfg(feature = "images")]
     pub(crate) fn uncompressed_size(&self) -> usize {
         self.file
@@ -359,7 +384,8 @@ impl JpegSource {
             .saturating_mul(self.file.color.components())
     }
 
-    /// The image XObject. Its size is that of the stored picture.
+    /// Creates the image XObject. `/Width` and `/Height` are those of the JPEG file, before the
+    /// orientation is applied.
     pub(crate) fn to_stream(&self) -> lopdf::Stream {
         use lopdf::Object::{Boolean, Integer, Name};
         let dict = lopdf::Dictionary::from_iter(vec![
@@ -376,7 +402,8 @@ impl JpegSource {
     }
 }
 
-/// Wire format of [`JpegSource`]. The hash is text, as JavaScript rounds large numbers.
+/// The JSON format of [`JpegSource`]. The hash is a hexadecimal string, because JavaScript cannot
+/// represent all 64-bit integers exactly.
 #[derive(Serialize, Deserialize)]
 struct JpegSourceWire {
     data: String,
@@ -404,7 +431,8 @@ impl TryFrom<JpegSourceWire> for JpegSource {
             .decode(&wire.data)
             .map_err(|e| format!("JPEG data base64: {e}"))?;
         Ok(JpegSource {
-            // The file is checked and cleaned again: it may come from anywhere.
+            // The JSON may come from an untrusted source, so validate the file and strip its
+            // metadata again.
             file: JpegFile::parse(&data)
                 .ok_or_else(|| "JPEG data that cannot be written into a PDF".to_string())?,
             orientation: ImageOrientation::from_exif(wire.orientation)

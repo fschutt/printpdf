@@ -106,11 +106,14 @@ pub struct PdfSaveOptions {
     /// are written back as they were.
     #[serde(default = "default_secure")]
     pub secure: bool,
-    /// How images are encoded when written. `Some` by default, with the defaults of
-    /// [`ImageOptimizationOptions`]; `None` writes the pixels unfiltered. Either way an unchanged
-    /// JPEG file is written as it is, unless the options ask for something else (see
-    /// [`RawImage::jpeg`](crate::RawImage::jpeg)). Needs the `images` feature; without it this
-    /// field is ignored and pixels are written with Flate.
+    /// How images are encoded when the document is saved. The default is `Some` with the defaults of
+    /// [`ImageOptimizationOptions`]; `None` writes the pixels uncompressed.
+    ///
+    /// In both cases, JPEG files are embedded without re-encoding them, unless the image was
+    /// modified or the options require it (see [`RawImage::jpeg`](crate::RawImage::jpeg)).
+    ///
+    /// Needs the `images` feature. Without it, this field is ignored and pixels are compressed with
+    /// Flate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image_optimization: Option<ImageOptimizationOptions>,
 }
@@ -155,7 +158,7 @@ pub fn init_doc_and_resources(
     write_document_xobjects(pdf, &xobjects, opts, &font_infos, &mut warnings)
 }
 
-/// The XObjects of the document's resources, which the pages draw.
+/// The XObjects in the resources of the document, which are shared by all pages.
 fn document_xobjects<'a>(pdf: &'a PdfDocument, opts: &PdfSaveOptions) -> ScopeXObjects<'a> {
     ScopeXObjects::new(&pdf.resources.xobjects.map, opts.image_optimization.as_ref())
 }

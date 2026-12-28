@@ -893,9 +893,9 @@ on('save-pdf', 'click', () => render(async () => {
     if (!state.doc) throw new Error('Nothing to save yet.');
     const data = await api(Pdf_DocumentToBytes, {
         doc: state.doc,
-        // The defaults of image_optimization write JPEG files as they are and encode
-        // other images (JPEG for color, alpha as a soft mask). Without it they are
-        // embedded as raw pixels of several MB.
+        // With the default options, JPEG files are embedded without re-encoding, and
+        // other images are compressed. Without `image_optimization`, other images
+        // would be embedded as uncompressed pixels, which can take several MB each.
         options: { subset_fonts: true, image_optimization: {} },
     });
     const b64 = typeof data.bytes === 'string' ? data.bytes : null;

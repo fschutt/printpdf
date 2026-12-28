@@ -1,5 +1,6 @@
-//! The EXIF orientation of photos. A phone stores a picture as the sensor sees it and writes into
-//! the file how to turn it.
+//! Tests for the EXIF orientation of photos. Phones store the pixels in the order in which the
+//! sensor reads them. The EXIF orientation tells how to rotate or mirror them to get the upright
+//! image.
 
 #![cfg(all(feature = "images", feature = "jpeg"))]
 
@@ -11,7 +12,8 @@ const GREEN: [u8; 3] = [0, 255, 0];
 const BLUE: [u8; 3] = [0, 0, 255];
 const WHITE: [u8; 3] = [255, 255, 255];
 
-/// A 48 x 32 picture as a JPEG file: red and green above blue and white.
+/// A JPEG file with 48 x 32 pixels. The upper half is red (left) and green (right), the lower half
+/// is blue (left) and white (right).
 fn jpeg() -> Vec<u8> {
     let mut pixels = Vec::new();
     for y in 0..32 {
@@ -35,12 +37,12 @@ fn jpeg() -> Vec<u8> {
     image.encode_to_bytes(&[OutputImageFormat::Jpeg]).unwrap().0
 }
 
-/// Puts an EXIF segment with this orientation behind the start marker of a JPEG file.
+/// Inserts an EXIF segment with this orientation right after the start marker of a JPEG file.
 fn with_orientation(jpeg: &[u8], orientation: u8) -> Vec<u8> {
     let mut exif = b"Exif\0\0MM\0\x2a\0\0\0\x08".to_vec();
-    exif.extend([0, 1]); // one entry
+    exif.extend([0, 1]); // number of entries
     exif.extend([0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, orientation, 0, 0]);
-    exif.extend([0, 0, 0, 0]); // no further directory
+    exif.extend([0, 0, 0, 0]); // offset of the next directory: none
 
     let mut out = jpeg[..2].to_vec();
     out.extend([0xff, 0xe1]);
@@ -50,7 +52,8 @@ fn with_orientation(jpeg: &[u8], orientation: u8) -> Vec<u8> {
     out
 }
 
-/// The colors in the middle of the four quarters: top left, top right, bottom left, bottom right.
+/// The colors at the centers of the four quarters of the image, in the order top left, top right,
+/// bottom left, bottom right.
 fn quarters(image: &RawImage) -> [[u8; 3]; 4] {
     let RawImageData::U8(pixels) = &image.pixels else {
         panic!("not an 8-bit image");
@@ -59,7 +62,7 @@ fn quarters(image: &RawImage) -> [[u8; 3]; 4] {
     assert_eq!(pixels.len(), w * h * 3);
     [(1, 1), (3, 1), (1, 3), (3, 3)].map(|(x, y)| {
         let i = (h * y / 4 * w + w * x / 4) * 3;
-        // JPEG is lossy
+        // JPEG is lossy, so round each channel to 0 or 255.
         [0, 1, 2].map(|c| if pixels[i + c] > 127 { 255 } else { 0 })
     })
 }
@@ -76,7 +79,7 @@ fn decoded_photos_are_upright() {
         (6, (32, 48), [BLUE, RED, WHITE, GREEN]),
         (7, (32, 48), [WHITE, GREEN, BLUE, RED]),
         (8, (32, 48), [GREEN, WHITE, RED, BLUE]),
-        // not an orientation
+        // Invalid EXIF values are ignored.
         (0, (48, 32), [RED, GREEN, BLUE, WHITE]),
         (9, (48, 32), [RED, GREEN, BLUE, WHITE]),
     ];
@@ -88,8 +91,8 @@ fn decoded_photos_are_upright() {
     }
 }
 
-/// PDF viewers draw the pixels of a JPEG stream as they are stored, so reading a PDF must not
-/// turn them.
+/// PDF viewers ignore the EXIF orientation of a JPEG stream, so the PDF parser has to ignore it,
+/// too.
 #[test]
 fn a_jpeg_inside_a_pdf_keeps_its_stored_pixels() {
     let mut doc = Document::with_version("1.4");
@@ -147,9 +150,12 @@ fn a_jpeg_inside_a_pdf_keeps_its_stored_pixels() {
     assert_eq!(quarters(images[0]), [RED, GREEN, BLUE, WHITE]);
 }
 
-/// The page colors at the middle of the four quarters of the 96 x 96 pt box at (100, 200) that
-/// `pdf` paints its only image into, as a viewer computes them: the stored pixels of the image
-/// stream, placed by the `cm` before its `Do`.
+/// Returns the colors that a PDF viewer would display for a PDF created by [`pdf_with`], which draws
+/// one image into a square of 96 x 96 pt at (100, 200).
+///
+/// Takes the pixels of the image stream and applies the matrix (`cm`) that precedes the `Do`
+/// operator. The colors are those at the centers of the four quarters of the square, in the same
+/// order as in [`quarters`].
 fn painted_quarters(pdf: &[u8]) -> [[u8; 3]; 4] {
     let doc = Document::load_mem(pdf).unwrap();
     let page = *doc.get_pages().get(&1).unwrap();
@@ -166,7 +172,7 @@ fn painted_quarters(pdf: &[u8]) -> [[u8; 3]; 4] {
         panic!("not an 8-bit image");
     };
     [(1, 3), (3, 3), (1, 1), (3, 1)].map(|(x, y)| {
-        // From the page back into the unit square of the image.
+        // Apply the inverse matrix to get from the page to the unit square of the image.
         let (x, y) = (100.0 + 24.0 * x as f32 - m[4], 200.0 + 24.0 * y as f32 - m[5]);
         let u = (m[3] * x - m[2] * y) / det;
         let v = (m[0] * y - m[1] * x) / det;
@@ -187,7 +193,7 @@ fn the_image(doc: &Document) -> &Stream {
     image
 }
 
-/// The pixels in an image stream, JPEG or Flate, in the order they are stored.
+/// Decodes an image stream (JPEG or Flate) without applying any orientation.
 fn decode_stored(image: &Stream) -> RawImage {
     let int = |key: &[u8]| image.dict.get(key).unwrap().as_i64().unwrap() as usize;
     let decoded = if image.dict.get(b"Filter").unwrap().as_name().unwrap() == b"DCTDecode" {
@@ -207,7 +213,7 @@ fn decode_stored(image: &Stream) -> RawImage {
     decoded
 }
 
-/// A PDF that paints `image` as a 96 x 96 pt box at (100, 200), whatever its shape.
+/// A PDF that draws `image` at (100, 200), stretched to a square of 96 x 96 pt.
 fn pdf_with(image: &RawImage, optimization: Option<ImageOptimizationOptions>) -> Vec<u8> {
     let mut doc = PdfDocument::new("orientation");
     let id = doc.add_image(image);
@@ -243,13 +249,13 @@ fn every_orientation_is_painted_upright() {
         let file = with_orientation(&jpeg, orientation);
         let image = RawImage::decode_from_bytes(&file, &mut Vec::new()).unwrap();
 
-        // The stored picture, turned by the matrix.
+        // The JPEG file is embedded unchanged, and the matrix makes it upright.
         let pdf = pdf_with(&image, Some(ImageOptimizationOptions::default()));
         let doc = Document::load_mem(&pdf).unwrap();
         assert_eq!(the_image(&doc).content, jpeg, "orientation {orientation}");
         assert_eq!(painted_quarters(&pdf), colors, "orientation {orientation}");
 
-        // Turned pixels.
+        // The image is encoded from its pixels, which are already upright.
         let flate = ImageOptimizationOptions {
             format: Some(ImageCompression::Flate),
             ..Default::default()
@@ -259,7 +265,8 @@ fn every_orientation_is_painted_upright() {
     }
 }
 
-/// The rotation center is measured on the upright picture.
+/// `rotation_center_x` and `rotation_center_y` refer to the upright image. The result has to be
+/// the same whether the JPEG file is embedded or the image is encoded from its pixels.
 #[test]
 fn an_image_is_rotated_around_a_point_of_the_upright_picture() {
     let image = RawImage::decode_from_bytes(&with_orientation(&jpeg(), 6), &mut Vec::new()).unwrap();
@@ -285,19 +292,21 @@ fn an_image_is_rotated_around_a_point_of_the_upright_picture() {
         let content = doc.get_and_decode_page_content(page).unwrap();
         let cm = content.operations.iter().find(|op| op.operator == "cm").unwrap();
         let m: Vec<f32> = cm.operands.iter().map(|n| n.as_float().unwrap() as f32).collect();
-        // The top left corner of the scene: at the bottom left of the stored picture.
+        // The position of the top left corner of the upright image in the unit square. With
+        // orientation 6, that is the bottom left corner of the pixels stored in the JPEG file.
         let (x, y) = if turned { (0.0, 0.0) } else { (0.0, 1.0) };
         [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]
     });
     for (a, b) in corners[0].iter().zip(corners[1]) {
         assert!((a - b).abs() < 0.01, "{corners:?}");
     }
-    // The 32 x 48 picture turned a quarter to the left around its bottom right corner.
+    // The 32 x 48 image, rotated by 90 degrees counter-clockwise around its bottom right corner.
     assert!((corners[0][0] + 16.0).abs() < 0.01 && (corners[0][1] + 32.0).abs() < 0.01, "{corners:?}");
 }
 
-/// The preview shows the upright pixels at the place where the PDF paints them, also after the
-/// PDF was read again and the matrix of the page turns the stored pixels.
+/// The SVG preview has to show the image upright and at the same position as the PDF. This is tested
+/// for the original document, whose pixels are upright, and for the document after saving and
+/// parsing it, whose pixels are not upright and are rotated by the matrix on the page.
 #[test]
 fn the_svg_preview_places_the_image_like_the_pdf() {
     let image = RawImage::decode_from_bytes(&with_orientation(&jpeg(), 6), &mut Vec::new()).unwrap();
@@ -313,7 +322,8 @@ fn the_svg_preview_places_the_image_like_the_pdf() {
     let pdf = doc.with_pages(vec![page]).save(&PdfSaveOptions::default(), &mut Vec::new());
     let parsed = PdfDocument::parse(&pdf, &PdfParseOptions::default(), &mut Vec::new()).unwrap();
 
-    // Where the top left corner of the pixels is, and the width and height of the box.
+    // The matrix of the SVG image, with the y offset converted to PDF coordinates. The last two
+    // values are the position of the first pixel on the page.
     let corner = |doc: &PdfDocument| {
         let page = &doc.pages[0];
         let svg = page.to_svg(&doc.resources, &PdfToSvgOptions::default(), &mut Vec::new());
@@ -327,6 +337,7 @@ fn the_svg_preview_places_the_image_like_the_pdf() {
         m.iter().enumerate().map(|(i, v)| if i == 5 { height - v } else { *v }.round()).collect::<Vec<_>>()
     };
     assert_eq!(corner(&doc), [32.0, 0.0, 0.0, 48.0, 100.0, 248.0]);
-    // Stored: the first row runs down the right side.
+    // The stored pixels are rotated: their first row is the right side of the upright image, from
+    // top to bottom.
     assert_eq!(corner(&parsed), [0.0, 48.0, -32.0, 0.0, 132.0, 248.0]);
 }

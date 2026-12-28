@@ -1,4 +1,5 @@
-//! Tests of the JPEG segments. The files are built by hand: the parser does not decode pictures.
+//! Tests for the JPEG segment parser. The test files are assembled from single segments and do not
+//! contain a valid image, because the parser never decodes the image data.
 
 use super::*;
 
@@ -18,7 +19,7 @@ fn segment(marker: u8, payload: &[u8]) -> Vec<u8> {
     out
 }
 
-/// A frame header for 48 x 32 pixels.
+/// A frame header (SOF segment) for an image with 48 x 32 pixels.
 fn frame(marker: u8, precision: u8, ids: &[u8]) -> Vec<u8> {
     let mut payload = vec![precision, 0, 32, 0, 48, ids.len() as u8];
     for id in ids {
@@ -40,7 +41,7 @@ fn file(segments: &[Vec<u8>]) -> Vec<u8> {
     out
 }
 
-/// The picture part of a file: tables, frame, scan.
+/// The segments that every JPEG file needs: quantization table, frame header, Huffman table, scan.
 fn picture(ids: &[u8]) -> Vec<u8> {
     [segment(0xDB, &[7; 65]), frame(0xC0, 8, ids), segment(0xC4, &[1; 20]), scan()].concat()
 }
@@ -66,7 +67,7 @@ fn metadata_is_left_out_and_the_picture_is_untouched() {
     let parsed = JpegFile::parse(&with_metadata).unwrap();
     assert_eq!(parsed.data, clean);
     assert_eq!((parsed.width, parsed.height), (48, 32));
-    // A clean file stays as it is.
+    // A file without metadata is not changed.
     assert_eq!(JpegFile::parse(&clean).unwrap().data, clean);
 }
 
@@ -107,11 +108,11 @@ fn colors_that_every_viewer_reads_the_same_way() {
     assert_eq!(color(&[jfif(), ycc()]), Some(JpegColor::Rgb));
     assert_eq!(color(&[adobe(1), ycc()]), Some(JpegColor::Rgb));
     assert_eq!(color(&[adobe(0), ycc()]), Some(JpegColor::Rgb));
-    // JFIF says YCbCr, Adobe says RGB.
+    // Contradiction: JFIF implies YCbCr, but the Adobe marker says RGB.
     assert_eq!(color(&[jfif(), adobe(0), ycc()]), None);
-    // RGB by the names of its components only.
+    // The component IDs are "RGB", but there is no Adobe marker: some decoders assume YCbCr.
     assert_eq!(color(&[picture(b"RGB")]), None);
-    // CMYK, YCCK, two components.
+    // CMYK, YCCK and an image with two components.
     assert_eq!(color(&[adobe(0), picture(&[1, 2, 3, 4])]), None);
     assert_eq!(color(&[adobe(2), picture(&[1, 2, 3, 4])]), None);
     assert_eq!(color(&[picture(&[1, 2])]), None);
@@ -119,7 +120,8 @@ fn colors_that_every_viewer_reads_the_same_way() {
 
 #[test]
 fn unusual_files_are_refused() {
-    // 12 bits, lossless, arithmetic coding, extended.
+    // In this order: extended with 12 bits, baseline with 12 bits, lossless, arithmetic coding,
+    // extended with 8 bits.
     for frame in [
         frame(0xC1, 12, &[1]),
         frame(0xC0, 12, &[1]),
@@ -129,7 +131,8 @@ fn unusual_files_are_refused() {
     ] {
         assert!(JpegFile::parse(&file(&[frame, scan()])).is_none());
     }
-    // No picture, no frame, two frames, a height that comes later (DNL).
+    // In this order: an empty file, a frame header without a scan, a scan without a frame header,
+    // two frame headers, and a height of 0 (a DNL segment after the scan would define it).
     assert!(JpegFile::parse(&file(&[])).is_none());
     assert!(JpegFile::parse(&file(&[frame(0xC0, 8, &[1])])).is_none());
     assert!(JpegFile::parse(&file(&[scan()])).is_none());
@@ -160,8 +163,9 @@ fn damaged_bytes_do_not_panic() {
     }
 }
 
-/// Every orientation, against the definition of the EXIF tag: which edge of the scene the first
-/// row and the first column of the stored picture show.
+/// The EXIF specification defines each orientation by the side of the upright image on which the
+/// first row and the first column of the stored pixels end up. This checks the matrices against
+/// that definition.
 #[test]
 fn the_matrix_puts_the_first_row_and_column_where_exif_says() {
     #[derive(Debug, PartialEq)]

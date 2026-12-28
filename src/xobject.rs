@@ -622,8 +622,8 @@ pub struct PostScriptXObject {
 /// Where and how large an XObject is painted. All fields are optional; the default paints it at
 /// the bottom left corner of the page, at its pixel size at 300 dpi.
 ///
-/// The size of an image is that of the upright picture, also when the PDF holds a photo that the
-/// camera stored turned.
+/// For a photo with an EXIF orientation, all values refer to the upright image, i.e. to the `width`
+/// and `height` of the [`RawImage`](crate::RawImage).
 ///
 /// The matrices are applied in this order: scale the unit square to the pixel size of the
 /// XObject (at `dpi`), `scale_x` and `scale_y`, rotate around `rotate`'s center, then move by

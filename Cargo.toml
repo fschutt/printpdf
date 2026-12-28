@@ -58,9 +58,9 @@ time = { version = "0.3.36", default-features = false, features = ["std"] }
 allsorts = { package = "allsorts-azul", version = "0.17.4", default-features = false, features = [
   "flate2_rust",
 ] }
-# Floor 0.25.4: src/image.rs uses `ImageDecoder::orientation`, which first appears in
-# 0.25.4 (0.25.3 is yanked), so an older pin in a consumer's lockfile would fail to
-# compile printpdf — the #279 breakage class again.
+# The minimum version is 0.25.4, because src/image.rs uses `ImageDecoder::orientation`, which
+# older versions do not have (0.25.3 was yanked). With a lower minimum, printpdf would fail to
+# compile in projects whose lockfile contains an older version, as happened in #279.
 image = { version = "0.25.4", default-features = false, optional = true, features = [
   "jpeg",
 ] }

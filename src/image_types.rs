@@ -25,13 +25,15 @@
 //! [`PdfDocument::add_image`](crate::PdfDocument::add_image), place it with
 //! [`Op::UseXobject`](crate::Op::UseXobject).
 //!
-//! A JPEG file is written into the PDF as it is, without its metadata, as long as nobody changes
-//! its pixels (see [`RawImage::jpeg`]). When the photo was taken with the camera turned (EXIF
-//! orientation), the pixels of the [`RawImage`] are upright, and the PDF turns the stored picture
-//! when it draws it.
+//! JPEG files are embedded without re-encoding them, so they do not lose quality. Only their
+//! metadata is removed. If the pixels are modified after decoding, the image is encoded again (see
+//! [`RawImage::jpeg`]).
 //!
-//! Other pixels are encoded when the document is saved: the alpha channel becomes a soft mask and
-//! [`PdfSaveOptions::image_optimization`](crate::PdfSaveOptions::image_optimization)
+//! The EXIF orientation of photos is applied: the pixels of the [`RawImage`] are upright, and so is
+//! the image in the PDF.
+//!
+//! All other images are encoded when the document is saved: the alpha channel becomes a soft mask
+//! and [`PdfSaveOptions::image_optimization`](crate::PdfSaveOptions::image_optimization)
 //! ([`ImageOptimizationOptions`]) chooses the filter and whether the image is shrunk. Without
 //! the `images` feature, pixels are written as 8-bit samples with `FlateDecode`.
 //! `optimize_images` applies the same encoding to a finished PDF.
@@ -42,22 +44,30 @@ pub use crate::jpeg::JpegSource;
 
 /// How images are encoded when a document is saved: compression, quality and shrinking.
 ///
-/// A JPEG file ([`RawImage::jpeg`]) is written as it is, unless a field asks for something it
-/// is not: a `quality`, another `format`, a `max_image_size` that it exceeds, greyscale or
-/// dithering. All other images are encoded from their pixels.
+/// By default, an image that was decoded from a JPEG file is not re-encoded: the file is embedded
+/// without its metadata (see [`RawImage::jpeg`]). It is re-encoded if
+///
+/// - `quality` is set,
+/// - `format` is a format other than JPEG,
+/// - the image is larger than `max_image_size`, or
+/// - `convert_to_greyscale` or `dither_greyscale` would change the image.
+///
+/// All other images are always encoded from their pixels.
 ///
 /// [`PdfSaveOptions::default`](crate::PdfSaveOptions) uses the defaults of this type, which are
-/// lossy for color images that are no JPEG files: they are written as JPEG at quality 0.85 (`jpeg`
-/// feature). For lossless output set `format` to [`ImageCompression::Flate`]. Without options
-/// (`image_optimization: None`) the pixels are written unfiltered, and JPEG files as they are.
+/// lossy for color images in other formats, such as PNG: they are encoded as JPEG with quality 0.85
+/// (if the `jpeg` feature is enabled). For lossless output, set `format` to
+/// [`ImageCompression::Flate`]. With `image_optimization: None`, JPEG files are still embedded
+/// without re-encoding, and all other images are written uncompressed.
 ///
 /// A field that is missing in JSON takes its default, and a `None` field is left out of the JSON.
 #[derive(Debug, Clone, Serialize, PartialOrd, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImageOptimizationOptions {
-    /// JPEG quality from 0.0 (smallest) to 1.0 (best). Only used for JPEG. With `None`, the
-    /// default, a JPEG file is written as it is and other images are encoded at 0.85. A value
-    /// encodes JPEG files again too.
+    /// JPEG quality from 0.0 (smallest) to 1.0 (best). Only used if the image is written as JPEG.
+    ///
+    /// Default `None`: JPEG files are embedded without re-encoding, other images are encoded with
+    /// quality 0.85. If set, JPEG files are re-encoded with this quality, too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quality: Option<f32>,
     /// Largest uncompressed size of one image, as text: a number and a unit of `b`, `kb`, `mb`
@@ -81,8 +91,8 @@ pub struct ImageOptimizationOptions {
     )]
     pub convert_to_greyscale: Option<bool>,
     /// Drops the alpha channel of fully opaque images and converts color images whose channels
-    /// differ by at most 3 of 255 (about 1%) everywhere to greyscale. A JPEG file is not encoded
-    /// again for that alone. Default `Some(true)`.
+    /// differ by at most 3 of 255 (about 1%) everywhere to greyscale. JPEG files that can be
+    /// embedded without re-encoding are not converted. Default `Some(true)`.
     #[serde(
         default = "default_auto_optimize",
         skip_serializing_if = "Option::is_none"
@@ -127,12 +137,12 @@ impl Default for ImageOptimizationOptions {
 #[derive(Debug, Copy, Clone, Serialize, PartialOrd, PartialEq, Default, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ImageCompression {
-    /// JPEG files as they are, lossy JPEG for other color images (needs the `jpeg` feature, else
-    /// Flate), lossless Flate for other greyscale images.
+    /// Embeds JPEG files without re-encoding. Other color images are encoded as JPEG (lossy, needs
+    /// the `jpeg` feature, otherwise Flate), other greyscale images with Flate (lossless).
     #[default]
     Auto,
-    /// JPEG files as they are, lossy JPEG (`DCTDecode`) for other images. Encoding needs the `jpeg`
-    /// feature, else Flate is used.
+    /// Embeds JPEG files without re-encoding. Other images are encoded as JPEG (`DCTDecode`, lossy,
+    /// needs the `jpeg` feature, otherwise Flate).
     Jpeg,
     /// Written as JPEG (`DCTDecode`), as there is no JPEG 2000 encoder.
     Jpeg2000,
@@ -379,21 +389,26 @@ pub struct RawImage {
     pub data_format: RawImageFormat,
     /// Free bytes for the caller to label the image. Not written to the PDF.
     pub tag: Vec<u8>,
-    /// The JPEG file that `pixels` were decoded from, which is written into the PDF instead of
-    /// them. Set by [`RawImage::decode_from_bytes`]; `None` for an image made in another way.
+    /// The JPEG file that this image was decoded from. It is embedded in the PDF instead of
+    /// encoding `pixels` again, which would reduce the quality.
     ///
-    /// Changing the pixels needs no care: the file is only used while the image is exactly what it
-    /// was decoded to. Set it to `None` to have the pixels encoded in any case.
+    /// Set by [`RawImage::decode_from_bytes`] for JPEG files. Use `None` if you create a
+    /// [`RawImage`] yourself.
+    ///
+    /// You can modify the other fields without resetting this one: if the image no longer matches
+    /// the file, the file is ignored and the image is encoded from `pixels`. Set this field to
+    /// `None` to always encode the image from `pixels`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jpeg: Option<JpegSource>,
 }
 
-/// What to do with the orientation that the EXIF data of a photo asks for.
+/// Whether decoding applies the EXIF orientation of a photo.
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub(crate) enum ExifOrientation {
-    /// Turn the picture upright, as image viewers do.
+    /// Rotate or mirror the pixels so that the image is upright, as image viewers do.
     Apply,
-    /// Leave the pixels as they are stored: PDF viewers ignore the EXIF data of an image.
+    /// Return the pixels in the order in which they are stored in the file. Used for images inside
+    /// a PDF, because PDF viewers ignore EXIF data.
     AsStored,
 }
 
@@ -401,18 +416,17 @@ impl RawImage {
     /// Decodes an image file (the format is detected from the bytes) into pixels.
     ///
     /// The result is 8-bit, 16-bit or float, with or without alpha, as the file has it.
-    /// The EXIF orientation is applied, so a photo that the camera stored turned comes out upright,
-    /// and `width` and `height` are those of the upright picture.
+    /// If the file has an EXIF orientation, it is applied: `pixels`, `width` and `height` are those
+    /// of the upright image.
     ///
-    /// A JPEG file is also kept as it is, without its metadata, in [`RawImage::jpeg`]. As long as
-    /// the pixels are not changed and the options do not ask for something else, that is what
-    /// the PDF gets, so a photo is not compressed twice.
+    /// For a JPEG file, the file itself is also kept in [`RawImage::jpeg`], without its metadata,
+    /// so that it can be embedded in the PDF without re-encoding it.
     ///
     /// `warnings` receives info messages (page 0, operation 0) about the detected format and
     /// size, and a warning when the decoder fails.
     ///
-    /// Requires the `images` feature and the one of the file format (`png`, `jpeg`, `gif`, `bmp`,
-    /// `tiff`, `webp`, ...).
+    /// Requires the `images` feature and the feature of the file format (`png`, `jpeg`, `gif`,
+    /// `bmp`, `tiff`, `webp`, ...).
     ///
     /// # Errors
     ///

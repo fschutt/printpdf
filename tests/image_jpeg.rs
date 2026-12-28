@@ -1,4 +1,5 @@
-//! JPEG files are written into the PDF as they are, unless something asks for new pixels.
+//! Tests for embedding JPEG files in a PDF without re-encoding them, and for the cases in which they
+//! have to be re-encoded: the image was modified, or the options require it.
 
 #![cfg(all(feature = "images", feature = "jpeg"))]
 
@@ -14,7 +15,7 @@ fn segment(marker: u8, payload: &[u8]) -> Vec<u8> {
     out
 }
 
-/// `segments` behind the start marker of a JPEG file.
+/// Inserts `segments` right after the start marker of a JPEG file.
 fn with_segments(jpeg: &[u8], segments: &[u8]) -> Vec<u8> {
     [&jpeg[..2], segments, &jpeg[2..]].concat()
 }
@@ -55,7 +56,7 @@ fn save(image: &RawImage, image_optimization: Option<ImageOptimizationOptions>) 
     )
 }
 
-/// The only image of a PDF.
+/// Returns the image stream of a PDF that contains exactly one image.
 fn image_stream(pdf: &[u8]) -> Stream {
     let doc = Document::load_mem(pdf).unwrap();
     let images: Vec<&Stream> = doc
@@ -77,7 +78,8 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
     haystack.windows(needle.len()).any(|w| w == needle)
 }
 
-/// The file from its first quantization table on: tables, frame and compressed picture.
+/// The part of a JPEG file that starts at its first quantization table. It contains everything that
+/// is needed to decode the image. The metadata comes before it.
 fn picture_data(jpeg: &[u8]) -> &[u8] {
     let start = jpeg.windows(2).position(|w| w == [0xff, 0xdb]).unwrap();
     &jpeg[start..]
@@ -89,7 +91,7 @@ fn defaults() -> Option<ImageOptimizationOptions> {
 
 #[test]
 fn a_photo_is_written_with_its_own_compressed_data() {
-    // The photo has EXIF data of the camera.
+    // Make sure that the test photo has metadata that has to be removed.
     assert!(contains(PHOTO, b"Exif") && contains(PHOTO, b"Canon"));
     for options in [defaults(), None] {
         let pdf = save(&decode(PHOTO), options);
@@ -134,7 +136,7 @@ fn private_data_does_not_get_into_the_pdf() {
     assert_eq!(image_stream(&pdf).content, jpeg);
 }
 
-/// Each change of the public fields and each method that changes the pixels.
+/// Covers modifications of the public fields as well as the methods that modify the pixels.
 #[test]
 fn a_changed_image_is_written_from_its_pixels() {
     let jpeg = color_jpeg();
@@ -204,7 +206,7 @@ fn options_that_need_new_pixels_encode_again() {
         ("lzw", with(|o| o.format = Some(ImageCompression::Lzw))),
         ("run length", with(|o| o.format = Some(ImageCompression::RunLength))),
         ("no filter", with(|o| o.format = Some(ImageCompression::None))),
-        // 40 x 24 x 3 bytes are 2880, x 1 are 960.
+        // The images have 40 x 24 pixels: 2880 bytes in color, 960 bytes in greyscale.
         ("size", with(|o| o.max_image_size = Some("959b".to_string()))),
     ] {
         assert!(!is_original(&color, &options), "{what}, color");
@@ -215,7 +217,7 @@ fn options_that_need_new_pixels_encode_again() {
     assert!(!is_original(&color, &to_grey));
     assert!(!is_original(&grey, &dither));
 
-    // What the file is already, or what has no effect on it, does not count.
+    // Options that would not change the image do not cause re-encoding.
     assert!(is_original(&grey, &to_grey));
     assert!(is_original(&color, &dither));
     for options in [
@@ -230,7 +232,8 @@ fn options_that_need_new_pixels_encode_again() {
         assert!(is_original(&color, &options), "{options:?}");
         assert!(is_original(&grey, &options), "{options:?}");
     }
-    // Nearly grey: `dither_greyscale` works on it, as `auto_optimize` makes it greyscale first.
+    // A color image that only contains shades of grey. `auto_optimize` alone does not re-encode it.
+    // With `dither_greyscale` it is re-encoded, because `auto_optimize` makes it a greyscale image.
     let nearly_grey = encode(
         (0..40 * 24).flat_map(|i| [(i % 40 * 6) as u8; 3]).collect(),
         RawImageFormat::RGB8,
@@ -242,7 +245,7 @@ fn options_that_need_new_pixels_encode_again() {
 #[test]
 fn a_damaged_or_unusual_jpeg_is_encoded_again_or_refused() {
     let jpeg = color_jpeg();
-    // Without an end marker: decoders accept it, but the file is not passed on.
+    // Decoders accept a file without an end marker, but it must not be embedded in a PDF.
     let cut = &jpeg[..jpeg.len() - 2];
     if let Ok(image) = RawImage::decode_from_bytes(cut, &mut Vec::new()) {
         assert!(image.jpeg.is_none());
@@ -250,7 +253,7 @@ fn a_damaged_or_unusual_jpeg_is_encoded_again_or_refused() {
         assert_ne!(stream.content, cut);
         assert_eq!(name(&stream, b"Filter"), "DCTDecode");
     }
-    // Cut anywhere, or with a wrong byte anywhere in the headers.
+    // Truncating the file or damaging a byte at any position must not cause a panic.
     for i in 0..jpeg.len() {
         let mut damaged = jpeg.clone();
         damaged[i] ^= 0x55;
@@ -283,14 +286,14 @@ fn a_jpeg_survives_json() {
     assert_eq!(back, image);
     assert_eq!(image_stream(&save(&back, defaults())).content, jpeg);
 
-    // JSON that older versions wrote has no file, and gets none.
+    // JSON from versions without the `jpeg` field can still be read.
     let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
     value.as_object_mut().unwrap().remove("jpeg");
     let old: RawImage = serde_json::from_value(value.clone()).unwrap();
     assert!(old.jpeg.is_none());
     assert!(!serde_json::to_string(&old).unwrap().contains("jpeg"));
 
-    // A file from JSON is checked and cleaned too.
+    // A JPEG file from JSON is validated, and its metadata is removed.
     let private = with_segments(&jpeg, &segment(0xfe, b"a comment"));
     let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
     value["jpeg"]["data"] = base64::prelude::BASE64_STANDARD.encode(private).into();
@@ -317,7 +320,7 @@ fn a_jpeg_in_a_form_is_written_as_it_is() {
     assert_eq!(image_stream(&pdf).content, jpeg);
 }
 
-/// `<img>` takes the same way.
+/// Images from HTML (`<img>`) are embedded without re-encoding, too.
 #[cfg(feature = "html")]
 #[test]
 fn an_html_image_is_written_as_it_is() {
