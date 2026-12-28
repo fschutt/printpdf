@@ -318,15 +318,15 @@ jobs:
           # compile is exactly how #279 shipped (lopdf's `time` feature broke on every
           # time <= 0.3.47; pinning our 0.3.36 floor replays that scenario and more):
           #   - time 0.3.36: declared floor; 0.3.25–0.3.35 fail inference on new rustc.
-          #   - image 0.25.2: declared floor; `image::ImageReader` first exists there.
+          #   - image 0.25.4: declared floor; `ImageDecoder::orientation` first exists there.
           # Pin failures (cargo refuses because the graph's floors moved) are skips,
           # not errors — the scenario has become inexpressible, which is fine.
           PINNED=false
           if cargo update -p time --precise 0.3.36; then PINNED=true; else
             echo "::notice::time 0.3.36 no longer pinnable in this graph — skipping that scenario."
           fi
-          if cargo update -p image --precise 0.25.2; then PINNED=true; else
-            echo "::notice::image 0.25.2 no longer pinnable in this graph — skipping that scenario."
+          if cargo update -p image --precise 0.25.4; then PINNED=true; else
+            echo "::notice::image 0.25.4 no longer pinnable in this graph — skipping that scenario."
           fi
           if [ "$PINNED" = true ]; then
             cargo check

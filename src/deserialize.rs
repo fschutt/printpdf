@@ -793,7 +793,7 @@ fn process_xobjects(
                     0,
                     format!("process XObject {} ({} bytes)", xobject_id.0, bytes.len()),
                 ));
-                match RawImage::decode_from_bytes(&bytes, warnings) {
+                match RawImage::decode_pdf_stream(&bytes, warnings) {
                     Ok(mut o) => {
                         if let Some(sm) = smask {
                             o = apply_smask_to_rawimage(o, sm);
@@ -1148,7 +1148,7 @@ async fn process_xobjects_async(
                 bytes,
                 smask,
                 fallback,
-            } => match RawImage::decode_from_bytes_async(&bytes, warnings).await {
+            } => match RawImage::decode_pdf_stream_async(&bytes, warnings).await {
                 Ok(mut o) => {
                     if let Some(sm) = smask {
                         o = apply_smask_to_rawimage(o, sm);

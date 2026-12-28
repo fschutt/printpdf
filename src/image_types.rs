@@ -390,6 +390,16 @@ impl RawImage {
         Err("RawImage::decode_from_bytes_async requires the 'images' feature".to_string())
     }
 
+    #[cfg(not(feature = "images"))]
+    pub(crate) fn decode_pdf_stream(bytes: &[u8], warnings: &mut Vec<crate::PdfWarnMsg>) -> Result<Self, String> {
+        Self::decode_from_bytes(bytes, warnings)
+    }
+
+    #[cfg(not(feature = "images"))]
+    pub(crate) async fn decode_pdf_stream_async(bytes: &[u8], warnings: &mut Vec<crate::PdfWarnMsg>) -> Result<Self, String> {
+        Self::decode_from_bytes_async(bytes, warnings).await
+    }
+
     /// Without the `images` feature: returns a 1 x 1 transparent PNG whatever the image is.
     #[cfg(not(feature = "images"))]
     pub fn encode_to_bytes(&self, formats: &[OutputImageFormat]) -> Result<(Vec<u8>, OutputImageFormat), String> {

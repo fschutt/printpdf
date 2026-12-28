@@ -11,7 +11,7 @@
 use core::fmt;
 use std::io::Cursor;
 
-use image::{DynamicImage, GenericImageView};
+use image::{metadata::Orientation, DynamicImage, GenericImageView, ImageDecoder};
 
 use crate::{ColorBits, ColorSpace, PdfWarnMsg};
 
@@ -214,6 +214,23 @@ impl RawImage {
         bytes: &[u8],
         warnings: &mut Vec<PdfWarnMsg>,
     ) -> Result<Self, String> {
+        Self::decode_async(bytes, warnings, true).await
+    }
+
+    /// Like [`RawImage::decode_pdf_stream`], but in a browser it tries the browser's own decoder
+    /// first, as [`RawImage::decode_from_bytes_async`] does.
+    pub(crate) async fn decode_pdf_stream_async(
+        bytes: &[u8],
+        warnings: &mut Vec<PdfWarnMsg>,
+    ) -> Result<Self, String> {
+        Self::decode_async(bytes, warnings, false).await
+    }
+
+    async fn decode_async(
+        bytes: &[u8],
+        warnings: &mut Vec<PdfWarnMsg>,
+        apply_orientation: bool,
+    ) -> Result<Self, String> {
         // WASI (p1/p2) is excluded: the browser path would import `window` and canvas functions
         // that no WASI runtime provides.
         #[cfg(all(
@@ -242,7 +259,7 @@ impl RawImage {
             ));
         }
 
-        Self::decode_from_bytes(bytes, warnings)
+        Self::decode(bytes, warnings, apply_orientation)
     }
 
     /// Converts an 8-bit grey, grey-alpha, RGB or RGBA image of the `image` crate.
@@ -280,6 +297,9 @@ impl RawImage {
     /// Decodes an image file (the format is detected from the bytes) into pixels.
     ///
     /// The result is 8-bit, 16-bit or float, with or without alpha, as the file has it.
+    /// The EXIF orientation is applied, so a photo that the camera stored turned comes out upright,
+    /// and `width` and `height` are those of the upright picture.
+    ///
     /// `warnings` receives info messages (page 0, operation 0) about the detected format and
     /// size, and a warning when the decoder fails.
     ///
@@ -311,6 +331,24 @@ impl RawImage {
     /// # }
     /// ```
     pub fn decode_from_bytes(bytes: &[u8], warnings: &mut Vec<PdfWarnMsg>) -> Result<Self, String> {
+        Self::decode(bytes, warnings, true)
+    }
+
+    /// Decodes the image file inside an image stream of a PDF. Unlike
+    /// [`RawImage::decode_from_bytes`] it returns the pixels as they are stored, because PDF
+    /// viewers ignore the EXIF orientation.
+    pub(crate) fn decode_pdf_stream(
+        bytes: &[u8],
+        warnings: &mut Vec<PdfWarnMsg>,
+    ) -> Result<Self, String> {
+        Self::decode(bytes, warnings, false)
+    }
+
+    fn decode(
+        bytes: &[u8],
+        warnings: &mut Vec<PdfWarnMsg>,
+        apply_orientation: bool,
+    ) -> Result<Self, String> {
         use image::DynamicImage::*;
 
         let im = match image::guess_format(bytes) {
@@ -387,9 +425,22 @@ impl RawImage {
         limits.max_alloc = Some(MAX_DECODED_IMAGE_BYTES);
         limits.max_image_width = Some(MAX_IMAGE_SIDE);
         limits.max_image_height = Some(MAX_IMAGE_SIDE);
-        reader.limits(limits);
+        reader.limits(limits.clone());
 
-        let im = match reader.decode() {
+        let decoded = reader.into_decoder().and_then(|mut decoder| {
+            // `ImageReader::decode` checks this itself, `into_decoder` does not.
+            limits.reserve(decoder.total_bytes())?;
+            decoder.set_limits(limits)?;
+            let orientation = if apply_orientation {
+                decoder.orientation().unwrap_or(Orientation::NoTransforms)
+            } else {
+                Orientation::NoTransforms
+            };
+            let mut im = DynamicImage::from_decoder(decoder)?;
+            im.apply_orientation(orientation);
+            Ok(im)
+        });
+        let im = match decoded {
             Ok(img) => img,
             Err(e) => {
                 let err_msg = e.to_string();
