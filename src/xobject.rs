@@ -623,7 +623,7 @@ pub struct PostScriptXObject {
 /// the bottom left corner of the page, at its pixel size at 300 dpi.
 ///
 /// For a photo with an EXIF orientation, all values refer to the upright image, i.e. to the `width`
-/// and `height` of the [`RawImage`](crate::RawImage).
+/// and `height` of the [`RawImage`].
 ///
 /// The matrices are applied in this order: scale the unit square to the pixel size of the
 /// XObject (at `dpi`), `scale_x` and `scale_y`, rotate around `rotate`'s center, then move by
