@@ -326,5 +326,8 @@ The EXIF orientation of photos is already applied to the pixels. For a JPEG file
 embeds that file without re-encoding it, unless the pixels were modified or
 `image_optimization` requires it (for example because `quality` is set).
 
+Set `image.interpolate` to `true` to ask the PDF viewer to smooth an image that is
+drawn larger than its pixels.
+
 The result is `{ image: RawImage, warnings: PdfWarnMsg[] }`. Without an image
 format feature the call fails with status 2.

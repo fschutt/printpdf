@@ -9,10 +9,12 @@ All notable changes to printpdf are documented in this file. The format follows
 
 - JPEG files are embedded in the PDF without re-encoding them, so they do not lose quality. Their metadata (EXIF, XMP, comments, thumbnails and color profiles) is removed. CMYK files, damaged files, files with more than 8 bits per sample and unusual JPEG variants (neither baseline nor progressive) are still re-encoded (#334).
 - `RawImage::jpeg` (type `JpegSource`): the JPEG file that an image was decoded from. It is ignored if the image was modified after decoding (#334).
+- `RawImage::interpolate`: asks the PDF viewer to smooth an image that is drawn larger than its pixels (`/Interpolate`), like `ImageXObject::interpolate` in 0.7. The default is `false`, as it has been since 0.8 (#336).
 
 ### Changed
 
 - **Breaking:** `RawImage` has a new public field `jpeg`. Set it to `None` if you create a `RawImage` yourself. JSON without this field can still be read (#334).
+- **Breaking:** `RawImage` has a new public field `interpolate`. Set it to `false` if you create a `RawImage` yourself. JSON without this field can still be read (#336).
 - **Breaking:** `RawImage::decode_from_bytes` applies the EXIF orientation: `pixels`, `width` and `height` are now those of the upright image (#334).
 - **Breaking:** In `ImageOptimizationOptions::default()`, `quality` and `max_image_size` are now `None` (before: `Some(0.85)` and `Some("2MB")`). Large images are therefore no longer scaled down by default. If you set `quality`, JPEG files are re-encoded with it. Images in other formats are still encoded with quality 0.85 by default (#334).
 - With `image_optimization: None`, JPEG files are embedded without re-encoding them, instead of as uncompressed pixels (#334).
@@ -23,6 +25,8 @@ All notable changes to printpdf are documented in this file. The format follows
 - Photos with an EXIF orientation are now displayed upright in the PDF. Before, photos taken with a rotated camera appeared sideways or upside down (#334).
 - Parsing a PDF and saving it again no longer re-encodes its JPEG images, except for images with a soft mask (#334).
 - `PdfPage::to_svg` draws images with the same position, size and rotation as the PDF (#334).
+- Parsing a PDF and saving it again, and `optimize_images`, keep `/Interpolate true` of an image. Before, it was written as `false` (#336).
+- PDF/A files no longer contain images with `/Interpolate true`, which PDF/A does not allow. It is written as `false`, with a warning. Before, images of a parsed PDF that are kept as they are could have it (#336).
 
 ## 0.14.0 - 2026-12-19
 

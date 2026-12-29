@@ -9,7 +9,9 @@
 //! - adds the output intent. PDF/X gets a CMYK profile with `/S /GTS_PDFX`. PDF/A gets an sRGB
 //!   profile with `/S /GTS_PDFA1`, or a CMYK profile when only CMYK is used (see `OutputIntent`),
 //! - adds the XMP metadata stream, also to a PDF without a standard when it has XMP extensions,
-//! - and pushes a warning for everything the standard does not allow. Content is never changed.
+//! - turns off the interpolation of image XObjects in PDF/A files,
+//! - and pushes a warning for everything the standard does not allow. Content streams are never
+//!   changed.
 
 use std::collections::BTreeSet;
 
@@ -17,7 +19,7 @@ use lopdf::{
     content::Content,
     Dictionary as LoDictionary,
     Document, Object,
-    Object::{Array, Dictionary, Integer, Name, Reference, Stream, String as LoString},
+    Object::{Array, Boolean, Dictionary, Integer, Name, Reference, Stream, String as LoString},
     ObjectId, Stream as LoStream,
     StringFormat::Literal,
 };
@@ -332,6 +334,18 @@ pub(super) fn apply(
         ));
     }
 
+    if conformance.is_pdfa() && turn_off_interpolation(doc) {
+        warnings.push(PdfWarnMsg::warning(
+            0,
+            0,
+            format!(
+                "{}: the interpolation of images (/Interpolate) is turned off, because PDF/A does \
+                 not allow it.",
+                conformance.get_identifier_string()
+            ),
+        ));
+    }
+
     warn(pdf, conformance, &usage, pdfa_profile, warnings);
 }
 
@@ -432,6 +446,23 @@ fn drop_rgb_annotation_colors(doc: &mut Document) -> bool {
         }
     }
     removed
+}
+
+/// Sets `/Interpolate` of the image XObjects to `false`, the only value that PDF/A allows. Returns
+/// whether one had another value.
+fn turn_off_interpolation(doc: &mut Document) -> bool {
+    let mut changed = false;
+    for object in doc.objects.values_mut() {
+        let Stream(stream) = object else {
+            continue;
+        };
+        let is_image = matches!(stream.dict.get(b"Subtype"), Ok(Name(n)) if n == b"Image");
+        if is_image && !matches!(stream.dict.get(b"Interpolate"), Err(_) | Ok(Boolean(false))) {
+            stream.dict.set("Interpolate", false);
+            changed = true;
+        }
+    }
+    changed
 }
 
 /// Whether the document claims PDF/UA-1: it has a structure tree, and

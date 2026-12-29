@@ -642,6 +642,7 @@ pub struct PostScriptXObject {
 ///     data_format: RawImageFormat::R8,
 ///     tag: Vec::new(),
 ///     jpeg: None,
+///     interpolate: false,
 /// };
 /// let mut doc = PdfDocument::new("Placing an image");
 /// let id = doc.add_image(&image);

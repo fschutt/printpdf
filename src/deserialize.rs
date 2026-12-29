@@ -700,6 +700,7 @@ pub(crate) enum PendingXObject {
     DecodeImage {
         bytes: Vec<u8>,
         smask: Option<SMaskData>,
+        interpolate: bool,
         fallback: ExternalXObject,
     },
     /// Fully parsed: raw bitmaps, forms that cannot be modelled and unknown subtypes kept
@@ -787,6 +788,7 @@ fn process_xobjects(
             PendingXObject::DecodeImage {
                 bytes,
                 smask,
+                interpolate,
                 fallback,
             } => {
                 warnings.push(PdfWarnMsg::info(
@@ -799,6 +801,7 @@ fn process_xobjects(
                         if let Some(sm) = smask {
                             o = apply_smask_to_rawimage(o, sm);
                         }
+                        o.interpolate = interpolate;
                         map.insert(xobject_id, XObject::Image(o));
                     }
                     Err(e) => {
@@ -1148,12 +1151,14 @@ async fn process_xobjects_async(
             PendingXObject::DecodeImage {
                 bytes,
                 smask,
+                interpolate,
                 fallback,
             } => match RawImage::decode_async(&bytes, warnings, ExifOrientation::AsStored).await {
                 Ok(mut o) => {
                     if let Some(sm) = smask {
                         o = apply_smask_to_rawimage(o, sm);
                     }
+                    o.interpolate = interpolate;
                     map.insert(xobject_id, XObject::Image(o));
                 }
                 Err(e) => {
@@ -1532,6 +1537,15 @@ fn extract_smask(
     })
 }
 
+/// The `/Interpolate` entry of an image stream, which is `false` when it is missing.
+fn interpolates(doc: &LopdfDocument, stream: &LopdfStream) -> bool {
+    stream
+        .dict
+        .get_deref(b"Interpolate", doc)
+        .and_then(Object::as_bool)
+        .unwrap_or(false)
+}
+
 /// Try to construct a [`RawImage`] directly from a raw-bitmap image stream
 /// (no filter, or a lossless filter lopdf can undo). This is how printpdf
 /// itself writes images by default (`FlateDecode` over raw pixels), so this
@@ -1625,6 +1639,7 @@ fn raw_bitmap_from_stream_in(
                 data_format: format,
                 tag: Vec::new(),
                 jpeg: None,
+                interpolate: interpolates(doc, stream),
             };
             if let Some(smask) = extract_smask(doc, stream, page_num, warnings) {
                 img = apply_smask_to_rawimage(img, smask);
@@ -1651,6 +1666,7 @@ fn raw_bitmap_from_stream_in(
                 data_format: format,
                 tag: Vec::new(),
                 jpeg: None,
+                interpolate: interpolates(doc, stream),
             })
         }
         _ => None,
@@ -1745,6 +1761,7 @@ fn parse_xobjects_internal(
                         Some(bytes) => PendingXObject::DecodeImage {
                             bytes,
                             smask: extract_smask(doc, stream, page_num, warnings),
+                            interpolate: interpolates(doc, stream),
                             fallback: preserve_xobject_stream(
                                 doc, stream, &xobject_id, page_num, &mut ctx.budget, warnings,
                             ),
@@ -1775,6 +1792,7 @@ fn parse_xobjects_internal(
                         Some(bytes) => PendingXObject::DecodeImage {
                             bytes,
                             smask: extract_smask(doc, stream, page_num, warnings),
+                            interpolate: interpolates(doc, stream),
                             fallback: preserve_xobject_stream(
                                 doc, stream, &xobject_id, page_num, &mut ctx.budget, warnings,
                             ),

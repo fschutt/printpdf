@@ -361,6 +361,7 @@ mod pixel_wire_tests {
 ///     data_format: RawImageFormat::RGB8,
 ///     tag: Vec::new(),
 ///     jpeg: None,
+///     interpolate: false,
 /// };
 /// let mut doc = PdfDocument::new("Image");
 /// let id = doc.add_image(&image);
@@ -400,6 +401,14 @@ pub struct RawImage {
     /// `None` to always encode the image from `pixels`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jpeg: Option<JpegSource>,
+    /// Asks the PDF viewer to smooth the image when it is drawn larger than its pixels
+    /// (`/Interpolate`). Useful for photos and scans with a low resolution. Leave it `false` for
+    /// barcodes and pixel art, which need sharp edges. It also applies to the alpha channel.
+    ///
+    /// This is only a hint: a viewer may ignore it, or smooth images without it. PDF/A does not
+    /// allow it, so it is turned off in PDF/A files, with a warning.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub interpolate: bool,
 }
 
 /// Whether decoding applies the EXIF orientation of a photo.
@@ -447,6 +456,7 @@ impl RawImage {
     ///     data_format: RawImageFormat::RGB8,
     ///     tag: Vec::new(),
     ///     jpeg: None,
+    ///     interpolate: false,
     /// };
     /// // Normally these bytes come from a file: std::fs::read("picture.png")
     /// let (png, _) = image.encode_to_bytes(&[OutputImageFormat::Png]).unwrap();
@@ -522,7 +532,7 @@ pub(crate) fn raw_image_to_basic_stream(
     im: &RawImage,
     doc: &mut lopdf::Document,
 ) -> lopdf::Stream {
-    use lopdf::Object::{Integer, Name, Reference};
+    use lopdf::Object::{Boolean, Integer, Name, Reference};
 
     fn to_u8(px: &RawImageData) -> Vec<u8> {
         match px {
@@ -589,6 +599,7 @@ pub(crate) fn raw_image_to_basic_stream(
         ("Height", Integer(im.height as i64)),
         ("BitsPerComponent", Integer(8)),
         ("ColorSpace", Name(cs.into())),
+        ("Interpolate", Boolean(im.interpolate)),
         ("Filter", Name("FlateDecode".into())),
     ]);
 
@@ -600,6 +611,7 @@ pub(crate) fn raw_image_to_basic_stream(
             ("Height", Integer(im.height as i64)),
             ("BitsPerComponent", Integer(8)),
             ("ColorSpace", Name("DeviceGray".into())),
+            ("Interpolate", Boolean(im.interpolate)),
             ("Filter", Name("FlateDecode".into())),
         ]);
         let smask_id = doc.add_object(lopdf::Stream::new(smask_dict, flate(&alpha)));

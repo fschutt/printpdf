@@ -21,6 +21,7 @@ fn grey(width: usize, height: usize, pixels: Vec<u8>) -> RawImage {
         data_format: RawImageFormat::R8,
         tag: Vec::new(),
         jpeg: None,
+        interpolate: false,
     }
 }
 
