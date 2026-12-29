@@ -21,7 +21,7 @@
 //! ```
 use std::collections::BTreeMap;
 
-use lopdf::{Dictionary, Document, Object};
+use lopdf::{Dictionary, Document};
 
 use crate::text::CMap;
 
@@ -751,14 +751,8 @@ pub fn get_to_unicode_cmap_from_font(
         .ok()
         .ok_or("No ToUnicode entry found")?;
 
-    let stream = match to_unicode_obj {
-        Object::Reference(r) => doc
-            .get_object(*r)
-            .and_then(|obj| obj.as_stream().cloned())
-            .map_err(|e| format!("Error getting ToUnicode stream: {}", e))?,
-        Object::Stream(s) => s.clone(),
-        _ => return Err("Unexpected type for ToUnicode entry".into()),
-    };
+    let stream = crate::object::stream(doc, to_unicode_obj)
+        .ok_or("Unexpected type for ToUnicode entry or unresolvable reference")?;
 
     let content = stream
         .decompressed_content_with_limit(MAX_CMAP_STREAM_BYTES)

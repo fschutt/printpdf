@@ -214,10 +214,14 @@ impl SimpleEncoding {
         match &encoding {
             lopdf::Object::Name(n) => out.base = BaseEncoding::from_name(n),
             lopdf::Object::Dictionary(d) => {
-                if let Ok(lopdf::Object::Name(n)) = d.get(b"BaseEncoding") {
-                    out.base = BaseEncoding::from_name(n);
+                if let Some(lopdf::Object::Name(n)) =
+                    d.get(b"BaseEncoding").ok().and_then(|o| resolve(o))
+                {
+                    out.base = BaseEncoding::from_name(&n);
                 }
-                if let Some(lopdf::Object::Array(items)) = d.get(b"Differences").ok().and_then(|o| resolve(o)) {
+                if let Some(lopdf::Object::Array(items)) =
+                    d.get(b"Differences").ok().and_then(|o| resolve(o))
+                {
                     let mut code: i64 = 0;
                     for item in &items {
                         match item {

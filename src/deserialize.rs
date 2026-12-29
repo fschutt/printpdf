@@ -282,7 +282,7 @@ fn parse_pdf_from_bytes_start(
         .get(b"Info")
         .ok()
         .and_then(|s| get_dict_or_resolve_ref("document_info", &doc, s, warnings, None))
-        .map(parse_document_info)
+        .map(|dict| parse_document_info_resolved(&doc, dict))
         .unwrap_or_default();
     // A PDF/A file names its standard in the XMP metadata, not in the info dictionary.
     if document_info.conformance == PdfConformance::default() {
@@ -619,35 +619,15 @@ fn get_dict_or_resolve_ref<'a>(
     warnings: &mut Vec<PdfWarnMsg>,
     page: Option<usize>,
 ) -> Option<&'a LopdfDictionary> {
-    match xobj_obj {
-        Object::Dictionary(dict) => Some(dict),
-        // XObjects are streams, so a stream's dictionary counts as well.
-        Object::Stream(stream) => Some(&stream.dict),
-        Object::Reference(r) => match doc.get_dictionary(*r) {
-            Ok(s) => Some(s),
-            // `get_dictionary` rejects stream objects; take the stream's dictionary instead.
-            Err(_) => match doc.get_object(*r) {
-                Ok(Object::Stream(stream)) => Some(&stream.dict),
-                Ok(Object::Dictionary(dict)) => Some(dict),
-                _ => {
-                    warnings.push(PdfWarnMsg::error(
-                        page.unwrap_or(0),
-                        0,
-                        format!("{id}: Invalid dictionary reference {r:?}"),
-                    ));
-                    None
-                }
-            },
-        },
-        _ => {
-            warnings.push(PdfWarnMsg::error(
-                page.unwrap_or(0),
-                0,
-                "Unexpected type for XObject resource".to_string(),
-            ));
-            None
-        }
+    if let Some(dict) = crate::object::dict(doc, xobj_obj) {
+        return Some(dict);
     }
+    let message = match xobj_obj {
+        Object::Reference(r) => format!("{id}: Invalid dictionary reference {r:?}"),
+        _ => format!("{id}: expected a dictionary"),
+    };
+    warnings.push(PdfWarnMsg::error(page.unwrap_or(0), 0, message));
+    None
 }
 
 /// The stream behind `xobj_obj` (inline or by reference). Pushes an error to `warnings` and
@@ -658,36 +638,15 @@ fn get_stream_or_resolve_ref<'a>(
     warnings: &mut Vec<PdfWarnMsg>,
     page: Option<usize>,
 ) -> Option<&'a LopdfStream> {
-    match xobj_obj {
-        Object::Stream(dict) => Some(dict),
-        Object::Reference(r) => match doc.get_object(*r) {
-            Ok(Object::Stream(s)) => Some(s),
-            Ok(_) => {
-                warnings.push(PdfWarnMsg::error(
-                    page.unwrap_or(0),
-                    0,
-                    format!("Invalid stream reference {r:?}"),
-                ));
-                None
-            }
-            Err(e) => {
-                warnings.push(PdfWarnMsg::error(
-                    page.unwrap_or(0),
-                    0,
-                    format!("Invalid stream reference {r:?}: {e:?}"),
-                ));
-                None
-            }
-        },
-        _ => {
-            warnings.push(PdfWarnMsg::error(
-                page.unwrap_or(0),
-                0,
-                "Unexpected type for XObject resource".to_string(),
-            ));
-            None
-        }
+    if let Some(stream) = crate::object::stream(doc, xobj_obj) {
+        return Some(stream);
     }
+    let message = match xobj_obj {
+        Object::Reference(r) => format!("Invalid stream reference {r:?}"),
+        _ => "Unexpected type for XObject resource".to_string(),
+    };
+    warnings.push(PdfWarnMsg::error(page.unwrap_or(0), 0, message));
+    None
 }
 
 /// Result of scanning the XObject resources: an image that still has to go through the (possibly
@@ -849,12 +808,9 @@ fn extract_shadings(
     let mut map = BTreeMap::new();
     for (obj, page_idx) in objs_to_search_for_resources {
         let page_num = page_idx.unwrap_or(0);
-        let dict = match obj {
-            LopdfObject::Dictionary(d) => Some(d),
-            LopdfObject::Reference(r) => doc.get_dictionary(*r).ok(),
-            _ => None,
+        let Some(dict) = crate::object::dict(doc, obj) else {
+            continue;
         };
-        let Some(dict) = dict else { continue };
         let resources = if let Ok(res) = dict.get(b"Resources") {
             get_dict_or_resolve_ref(
                 &format!("extract_shadings Resources page {page_num}"),
@@ -996,7 +952,7 @@ fn parse_shading_dict(
             f.get(k)
                 .ok()
                 .and_then(|o| crate::object::resolve(doc, o).as_array().ok())
-                .map(|a| crate::object::numbers(a.as_slice()))
+                .map(|a| crate::object::numbers_resolved(doc, a.as_slice()))
                 .unwrap_or_else(|| vec![0.0])
         };
         let c0 = get(b"C0");
@@ -1021,7 +977,7 @@ fn parse_shading_dict(
                 .ok()
                 .map(|o| resolve(doc, o))
                 .and_then(|o| o.as_array().ok())
-                .map(|a| a.iter().filter_map(as_f32).collect::<Vec<_>>())
+                .map(|a| crate::object::numbers_resolved(doc, a))
                 .unwrap_or_default();
             let funcs = func
                 .get(b"Functions")
@@ -1072,11 +1028,7 @@ fn extract_extgstates(
         .filter_map(|(obj, page_idx)| {
             let page_num = page_idx.unwrap_or(0);
 
-            let dict = match obj {
-                LopdfObject::Dictionary(d) => Some(d),
-                LopdfObject::Reference(r) => doc.get_dictionary(*r).ok(),
-                _ => None,
-            }?;
+            let dict = crate::object::dict(doc, obj)?;
 
             let resources = if let Ok(res) = dict.get(b"Resources") {
                 get_dict_or_resolve_ref(
@@ -1126,7 +1078,7 @@ fn read_extgstates(
                 Some(page_num),
             )?;
             let gs_id = ExtendedGraphicsStateId(String::from_utf8_lossy(key).to_string());
-            let gs = extgstate::parse_extgstate(gs_dict);
+            let gs = extgstate::parse_extgstate(doc, gs_dict);
             Some((gs_id, gs))
         })
         .collect::<BTreeMap<_, _>>();
@@ -1391,33 +1343,20 @@ fn colorspace_components(doc: &LopdfDocument, cs: &LopdfObject, depth: usize) ->
     if depth > MAX_RESOLVE_DEPTH {
         return None;
     }
-    match cs {
-        Object::Reference(r) => colorspace_components(doc, doc.get_object(*r).ok()?, depth + 1),
+    match crate::object::resolve(doc, cs) {
         Object::Name(n) => match n.as_slice() {
             b"DeviceRGB" | b"CalRGB" => Some(3),
             b"DeviceGray" | b"CalGray" => Some(1),
             _ => None,
         },
         Object::Array(arr) => {
-            let first = arr.first()?;
-            let family = match first {
-                Object::Name(n) => n.as_slice(),
-                _ => return None,
-            };
+            let family = crate::object::name(doc, arr.first()?)?;
             match family {
                 b"ICCBased" => {
-                    let stream = arr.get(1)?;
-                    let stream = match stream {
-                        Object::Reference(r) => match doc.get_object(*r).ok()? {
-                            Object::Stream(s) => s,
-                            _ => return None,
-                        },
-                        Object::Stream(s) => s,
-                        _ => return None,
-                    };
-                    match stream.dict.get(b"N").ok()? {
-                        Object::Integer(1) => Some(1),
-                        Object::Integer(3) => Some(3),
+                    let stream = crate::object::stream(doc, arr.get(1)?)?;
+                    match crate::object::integer(doc, stream.dict.get(b"N").ok()?) {
+                        Some(1) => Some(1),
+                        Some(3) => Some(3),
                         _ => None,
                     }
                 }
@@ -1431,15 +1370,15 @@ fn colorspace_components(doc: &LopdfDocument, cs: &LopdfObject, depth: usize) ->
 }
 
 /// The `/Filter` chain of a stream as a list of names.
-fn stream_filters(stream: &LopdfStream) -> Vec<Vec<u8>> {
-    match stream.dict.get(b"Filter") {
-        Ok(Object::Name(n)) => vec![n.clone()],
-        Ok(Object::Array(arr)) => arr
+fn stream_filters(doc: &LopdfDocument, stream: &LopdfStream) -> Vec<Vec<u8>> {
+    let Ok(filter) = stream.dict.get(b"Filter") else {
+        return Vec::new();
+    };
+    match crate::object::resolve(doc, filter) {
+        Object::Name(n) => vec![n.clone()],
+        Object::Array(arr) => arr
             .iter()
-            .filter_map(|o| match o {
-                Object::Name(n) => Some(n.clone()),
-                _ => None,
-            })
+            .filter_map(|o| crate::object::name(doc, o).map(<[u8]>::to_vec))
             .collect(),
         _ => Vec::new(),
     }
@@ -1501,21 +1440,22 @@ fn extract_smask(
     warnings: &mut Vec<PdfWarnMsg>,
 ) -> Option<SMaskData> {
     let smask_obj = stream.dict.get(b"SMask").ok()?;
-    let smask_stream = match smask_obj {
-        Object::Reference(r) => match doc.get_object(*r).ok()? {
-            Object::Stream(s) => s,
-            _ => return None,
-        },
-        Object::Stream(s) => s,
-        _ => return None,
-    };
-    let width = usize::try_from(smask_stream.dict.get(b"Width").ok()?.as_i64().ok()?).ok()?;
-    let height = usize::try_from(smask_stream.dict.get(b"Height").ok()?.as_i64().ok()?).ok()?;
+    let smask_stream = crate::object::stream(doc, smask_obj)?;
+    let width = usize::try_from(crate::object::integer(
+        doc,
+        smask_stream.dict.get(b"Width").ok()?,
+    )?)
+    .ok()?;
+    let height = usize::try_from(crate::object::integer(
+        doc,
+        smask_stream.dict.get(b"Height").ok()?,
+    )?)
+    .ok()?;
     let bpc = smask_stream
         .dict
         .get(b"BitsPerComponent")
         .ok()
-        .and_then(|o| o.as_i64().ok())
+        .and_then(|o| crate::object::integer(doc, o))
         .unwrap_or(8);
     if bpc != 8 {
         return None;
@@ -1569,8 +1509,16 @@ fn raw_bitmap_from_stream_in(
 ) -> Option<RawImage> {
     use crate::image_types::{RawImageData, RawImageFormat};
 
-    let width = usize::try_from(stream.dict.get(b"Width").ok()?.as_i64().ok()?).ok()?;
-    let height = usize::try_from(stream.dict.get(b"Height").ok()?.as_i64().ok()?).ok()?;
+    let width = usize::try_from(crate::object::integer(
+        doc,
+        stream.dict.get(b"Width").ok()?,
+    )?)
+    .ok()?;
+    let height = usize::try_from(crate::object::integer(
+        doc,
+        stream.dict.get(b"Height").ok()?,
+    )?)
+    .ok()?;
     if width == 0 || height == 0 {
         return None;
     }
@@ -1578,7 +1526,7 @@ fn raw_bitmap_from_stream_in(
         .dict
         .get(b"BitsPerComponent")
         .ok()
-        .and_then(|o| o.as_i64().ok())
+        .and_then(|o| crate::object::integer(doc, o))
         .unwrap_or(8);
     // Samples of 8 and 16 bits are read; other depths are kept as they are.
     let bytes_per_sample: usize = match bpc {
@@ -1590,18 +1538,21 @@ fn raw_bitmap_from_stream_in(
     // /ImageMask stencils and predictor-encoded data have extra semantics the
     // raw path does not model; preserve those streams instead.
     if let Ok(im) = stream.dict.get(b"ImageMask") {
-        if im.as_bool().unwrap_or(false) {
+        if crate::object::resolve(doc, im).as_bool().unwrap_or(false) {
             return None;
         }
     }
-    if let Ok(Object::Dictionary(dp)) = stream.dict.get(b"DecodeParms") {
-        if dp
-            .get(b"Predictor")
-            .map(|p| p.as_i64().unwrap_or(1))
-            .unwrap_or(1)
-            > 1
-        {
-            return None;
+    if let Ok(parms) = stream.dict.get(b"DecodeParms") {
+        if let Some(dp) = crate::object::dict(doc, parms) {
+            if dp
+                .get(b"Predictor")
+                .ok()
+                .and_then(|p| crate::object::integer(doc, p))
+                .unwrap_or(1)
+                > 1
+            {
+                return None;
+            }
         }
     }
 
@@ -1743,7 +1694,7 @@ fn parse_xobjects_internal(
 
         match subtype.as_slice() {
             b"Image" => {
-                let filters = stream_filters(stream);
+                let filters = stream_filters(doc, stream);
                 let has_container_format = filters
                     .iter()
                     .any(|f| f == b"DCTDecode" || f == b"JPXDecode");
@@ -1853,12 +1804,9 @@ fn parse_fonts_from_entire_pdf(
 
     for (obj, page_idx) in objs_to_search_for_resources {
         let page_num = page_idx.unwrap_or(0);
-        let dict = match obj {
-            LopdfObject::Dictionary(d) => Some(d),
-            LopdfObject::Reference(r) => doc.get_dictionary(*r).ok(),
-            _ => None,
+        let Some(dict) = crate::object::dict(doc, obj) else {
+            continue;
         };
-        let Some(dict) = dict else { continue };
         let Ok(resources_obj) = dict.get(b"Resources") else {
             continue;
         };
@@ -1893,12 +1841,9 @@ fn parse_xobjects_from_entire_pdf(
     let mut ctx = XObjectCtx::new(font_decode);
     for (obj, page_idx) in objs_to_search_for_resources {
         let page_num = page_idx.unwrap_or(0);
-        let dict = match obj {
-            LopdfObject::Dictionary(d) => Some(d),
-            LopdfObject::Reference(r) => doc.get_dictionary(*r).ok(),
-            _ => None,
+        let Some(dict) = crate::object::dict(doc, obj) else {
+            continue;
         };
-        let Some(dict) = dict else { continue };
         let Ok(resources_obj) = dict.get(b"Resources") else {
             continue;
         };
@@ -1954,25 +1899,15 @@ fn collect_page_refs_inner(
         return Ok(());
     }
 
-    // The Pages tree must have a "Kids" array (possibly behind a reference).
+    // The Pages tree must have a "Kids" array (possibly behind a reference chain).
     let kids = dict
         .get(b"Kids")
         .map_err(|e| format!("Pages dictionary missing Kids key: {}", e))?;
-    let kids = match kids {
-        Object::Reference(r) => doc
-            .get_object(*r)
-            .map_err(|e| format!("Failed to resolve Pages.Kids reference: {}", e))?,
-        other => other,
-    };
-
-    let page_refs = kids
-        .as_array()
-        .map(|s| {
-            s.iter()
-                .filter_map(|k| k.as_reference().ok())
-                .collect::<Vec<_>>()
-        })
-        .map_err(|_| "Pages.Kids is not an array".to_string())?;
+    let page_refs = crate::object::array(doc, kids)
+        .ok_or_else(|| "Pages.Kids is not an array".to_string())?
+        .iter()
+        .filter_map(|k| k.as_reference().ok())
+        .collect::<Vec<_>>();
 
     for r in page_refs {
         if !visited.insert(r) {
@@ -2001,11 +1936,11 @@ fn collect_page_refs_inner(
         if let Ok(kid_dict) = kid_obj.as_dict() {
             // /Type is required by the spec but missing in plenty of real
             // documents; infer the node kind from the presence of /Kids.
-            let type_name = match kid_dict.get(b"Type") {
-                Ok(Object::Name(t)) => Some(t.clone()),
-                _ => None,
-            };
-            match type_name.as_deref() {
+            let type_name = kid_dict
+                .get(b"Type")
+                .ok()
+                .and_then(|t| crate::object::name(doc, t));
+            match type_name {
                 Some(b"Page") => pages.push(r),
                 Some(b"Pages") => {
                     collect_page_refs_inner(kid_dict, doc, pages, visited, warnings, depth + 1)?
@@ -2053,8 +1988,7 @@ fn get_inheritable_page_attr<'a>(
             return Some(obj);
         }
         let parent = current.get(b"Parent").ok()?;
-        let parent_ref = parent.as_reference().ok()?;
-        current = doc.get_dictionary(parent_ref).ok()?;
+        current = crate::object::dict(doc, parent)?;
     }
     None
 }
@@ -2069,27 +2003,13 @@ fn append_content_stream(
     content_data: &mut Vec<u8>,
     warnings: &mut Vec<PdfWarnMsg>,
 ) {
-    let stream = match obj {
-        Object::Reference(r) => match doc.get_object(*r).and_then(|o| o.as_stream()) {
-            Ok(s) => s,
-            Err(e) => {
-                warnings.push(PdfWarnMsg::error(
-                    page_num,
-                    0,
-                    format!("Failed to resolve content stream {:?}: {}", r, e),
-                ));
-                return;
-            }
-        },
-        Object::Stream(s) => s,
-        _other => {
-            warnings.push(PdfWarnMsg::error(
-                page_num,
-                0,
-                "Content entry is not a stream".to_string(),
-            ));
-            return;
-        }
+    let Some(stream) = crate::object::stream(doc, obj) else {
+        let message = match obj {
+            Object::Reference(r) => format!("Failed to resolve content stream {:?}", r),
+            _ => "Content entry is not a stream".to_string(),
+        };
+        warnings.push(PdfWarnMsg::error(page_num, 0, message));
+        return;
     };
     // The streams of one page share the limit of a stream.
     let limit = MAX_STREAM_BYTES.saturating_sub(content_data.len());
@@ -2115,7 +2035,7 @@ fn parse_page(
     // MediaBox is required but may be inherited from the parent Pages node. Without one, fall
     // back to A4 with a warning.
     let media_box = match get_inheritable_page_attr(page, doc, b"MediaBox") {
-        Some(obj) => match parse_rect(obj) {
+        Some(obj) => match parse_rect(doc, obj) {
             Ok(r) => r,
             Err(e) => {
                 warnings.push(PdfWarnMsg::warning(
@@ -2136,11 +2056,15 @@ fn parse_page(
         }
     };
     // TrimBox and CropBox are optional (and inheritable); use MediaBox as default.
-    let trim_box = match get_inheritable_page_attr(page, doc, b"TrimBox").map(parse_rect) {
+    let trim_box = match get_inheritable_page_attr(page, doc, b"TrimBox")
+        .map(|obj| parse_rect(doc, obj))
+    {
         Some(Ok(r)) => r,
         _ => media_box.clone(),
     };
-    let crop_box = match get_inheritable_page_attr(page, doc, b"CropBox").map(parse_rect) {
+    let crop_box = match get_inheritable_page_attr(page, doc, b"CropBox")
+        .map(|obj| parse_rect(doc, obj))
+    {
         Some(Ok(r)) => r,
         _ => media_box.clone(),
     };
@@ -2149,35 +2073,15 @@ fn parse_page(
     // Contents is *optional* — a page without it is simply empty.
     let mut content_data = Vec::new();
     match page.get(b"Contents") {
-        Ok(Object::Array(arr)) => {
-            for obj in arr {
-                append_content_stream(doc, obj, num, &mut content_data, warnings);
-            }
-        }
-        Ok(Object::Reference(r)) => {
-            // A /Contents reference may point at a stream *or* at an array of
-            // stream references.
-            match doc.get_object(*r) {
-                Ok(Object::Array(arr)) => {
-                    for obj in arr {
-                        append_content_stream(doc, obj, num, &mut content_data, warnings);
-                    }
-                }
-                Ok(other) => {
-                    append_content_stream(doc, other, num, &mut content_data, warnings);
-                }
-                Err(e) => {
-                    warnings.push(PdfWarnMsg::error(
-                        num,
-                        0,
-                        format!("Failed to get content stream: {}", e),
-                    ));
+        Ok(contents) => match crate::object::resolve(doc, contents) {
+            // /Contents is a stream, or an array of streams; either may be indirect.
+            Object::Array(arr) => {
+                for obj in arr {
+                    append_content_stream(doc, obj, num, &mut content_data, warnings);
                 }
             }
-        }
-        Ok(other) => {
-            append_content_stream(doc, other, num, &mut content_data, warnings);
-        }
+            other => append_content_stream(doc, other, num, &mut content_data, warnings),
+        },
         Err(_) => {
             warnings.push(PdfWarnMsg::info(
                 num,
@@ -4335,109 +4239,62 @@ fn default_date() -> OffsetDateTime {
 /// `/Keywords` is split at commas, and text strings are decoded from UTF-16BE (with byte order
 /// mark) or UTF-8. The metadata date is set to the modification date, and the version to 1.
 pub fn parse_document_info(dict: &LopdfDictionary) -> PdfDocumentInfo {
-    let trapped = dict
-        .get(b"Trapped")
-        .ok()
-        .and_then(|obj| match &obj {
-            Object::String(s, _) => Some(s == b"True"),
-            Object::Name(n) => Some(n == b"True"),
-            _ => None,
-        })
-        .unwrap_or_default();
+    parse_document_info_with(dict, |obj| obj)
+}
 
-    let creation_date = dict
-        .get(b"CreationDate")
-        .ok()
-        .and_then(|obj| match &obj {
-            Object::String(s, _) => parse_pdf_date(String::from_utf8_lossy(s).as_ref()).ok(),
-            _ => None,
-        })
-        .unwrap_or_else(default_date);
+/// Like [`parse_document_info`], following references in the entries of the trailer's `/Info`.
+fn parse_document_info_resolved<'a>(
+    doc: &'a LopdfDocument,
+    dict: &'a LopdfDictionary,
+) -> PdfDocumentInfo {
+    parse_document_info_with(dict, |obj| crate::object::resolve(doc, obj))
+}
 
-    let modification_date = dict
-        .get(b"ModDate")
-        .ok()
-        .and_then(|obj| match &obj {
-            Object::String(s, _) => parse_pdf_date(String::from_utf8_lossy(s).as_ref()).ok(),
-            _ => None,
-        })
-        .unwrap_or_else(default_date);
+fn parse_document_info_with<'a>(
+    dict: &'a LopdfDictionary,
+    resolve: impl Fn(&'a Object) -> &'a Object,
+) -> PdfDocumentInfo {
+    let get = |key: &[u8]| dict.get(key).ok().map(|obj| resolve(obj));
+    let text = |key: &[u8]| match get(key) {
+        Some(Object::String(s, _)) => Some(crate::text_string::decode(s)),
+        _ => None,
+    };
 
+    let trapped = match get(b"Trapped") {
+        Some(Object::String(s, _)) => s == b"True",
+        Some(Object::Name(n)) => n == b"True",
+        _ => false,
+    };
+    let creation_date = match get(b"CreationDate") {
+        Some(Object::String(s, _)) => {
+            parse_pdf_date(String::from_utf8_lossy(s).as_ref()).ok()
+        }
+        _ => None,
+    }
+    .unwrap_or_else(default_date);
+    let modification_date = match get(b"ModDate") {
+        Some(Object::String(s, _)) => {
+            parse_pdf_date(String::from_utf8_lossy(s).as_ref()).ok()
+        }
+        _ => None,
+    }
+    .unwrap_or_else(default_date);
     // If metadata date wasn't separately written, we default to the modification date.
     let metadata_date = modification_date;
-
-    let conformance = dict
-        .get(b"GTS_PDFXVersion")
-        .ok()
-        .and_then(|obj| match &obj {
-            Object::String(s, _) => Some(PdfConformance::from_identifier_string(
-                &String::from_utf8_lossy(s),
-            )),
-            _ => None,
-        })
-        .unwrap_or_default();
-
-    let document_title = dict
-        .get(b"Title")
-        .ok()
-        .and_then(|obj| match &obj {
-            Object::String(s, _) => Some(crate::text_string::decode(s)),
-            _ => None,
-        })
-        .unwrap_or_default();
-
-    let author = dict
-        .get(b"Author")
-        .ok()
-        .and_then(|obj| match &obj {
-            Object::String(s, _) => Some(crate::text_string::decode(s)),
-            _ => None,
-        })
-        .unwrap_or_default();
-
-    let creator = dict
-        .get(b"Creator")
-        .ok()
-        .and_then(|obj| match &obj {
-            Object::String(s, _) => Some(crate::text_string::decode(s)),
-            _ => None,
-        })
-        .unwrap_or_default();
-
-    let producer = dict
-        .get(b"Producer")
-        .ok()
-        .and_then(|obj| match &obj {
-            Object::String(s, _) => Some(crate::text_string::decode(s)),
-            _ => None,
-        })
-        .unwrap_or_default();
-
-    let subject = dict
-        .get(b"Subject")
-        .ok()
-        .and_then(|obj| match &obj {
-            Object::String(s, _) => Some(crate::text_string::decode(s)),
-            _ => None,
-        })
-        .unwrap_or_default();
-
-    let identifier = dict
-        .get(b"Identifier")
-        .ok()
-        .and_then(|obj| match &obj {
-            Object::String(s, _) => Some(crate::text_string::decode(s)),
-            _ => None,
-        })
-        .unwrap_or_default();
-
-    let keywords = dict
-        .get(b"Keywords")
-        .ok()
-        .and_then(|obj| match &obj {
-            Object::String(s, _) => Some(crate::text_string::decode(s)),
-            _ => None,
-        })
+    let conformance = match get(b"GTS_PDFXVersion") {
+        Some(Object::String(s, _)) => {
+            Some(PdfConformance::from_identifier_string(&String::from_utf8_lossy(s)))
+        }
+        _ => None,
+    }
+    .unwrap_or_default();
+    let document_title = text(b"Title").unwrap_or_default();
+    let author = text(b"Author").unwrap_or_default();
+    let creator = text(b"Creator").unwrap_or_default();
+    let producer = text(b"Producer").unwrap_or_default();
+    let subject = text(b"Subject").unwrap_or_default();
+    let identifier = text(b"Identifier").unwrap_or_default();
+    let keywords = text(b"Keywords")
         .map(|joined| {
             joined
                 .split(',')
@@ -4466,33 +4323,30 @@ pub fn parse_document_info(dict: &LopdfDictionary) -> PdfDocumentInfo {
     }
 }
 
-/// Parses a PDF rectangle from an Object (an array of four numbers).
-fn parse_rect(obj: &Object) -> Result<crate::graphics::Rect, String> {
-    if let Object::Array(arr) = obj {
-        let [llx, lly, urx, ury] = arr.as_slice() else {
-            return Err("Rectangle array does not have 4 elements".to_string());
-        };
-        let number = |o: &Object| match o {
-            Object::Integer(i) => Ok(*i as f32),
-            Object::Real(r) => Ok(*r as f32),
-            _ => Err("Rectangle element is not a number".to_string()),
-        };
-        // In PDF the rectangle is given as [llx, lly, urx, ury].
-        let x = number(llx)?;
-        let y = number(lly)?;
-        let urx = number(urx)?;
-        let ury = number(ury)?;
-        let width = urx - x;
-        let height = ury - y;
-        Ok(crate::graphics::Rect::from_xywh(
-            crate::units::Pt(x),
-            crate::units::Pt(y),
-            crate::units::Pt(width),
-            crate::units::Pt(height),
-        ))
-    } else {
-        Err("Rectangle is not an array".to_string())
-    }
+/// Parses a PDF rectangle from an object that is or refers to an array of four numbers.
+fn parse_rect(doc: &LopdfDocument, obj: &Object) -> Result<crate::graphics::Rect, String> {
+    let Some(arr) = crate::object::array(doc, obj) else {
+        return Err("Rectangle is not an array".to_string());
+    };
+    let [llx, lly, urx, ury] = arr else {
+        return Err("Rectangle array does not have 4 elements".to_string());
+    };
+    let number = |o: &Object| {
+        crate::object::number(o).ok_or_else(|| "Rectangle element is not a number".to_string())
+    };
+    // In PDF the rectangle is given as [llx, lly, urx, ury].
+    let x = number(llx)?;
+    let y = number(lly)?;
+    let urx = number(urx)?;
+    let ury = number(ury)?;
+    let width = urx - x;
+    let height = ury - y;
+    Ok(crate::graphics::Rect::from_xywh(
+        crate::units::Pt(x),
+        crate::units::Pt(y),
+        crate::units::Pt(width),
+        crate::units::Pt(height),
+    ))
 }
 
 /// An operand as a number, 0 when it is no finite number.
@@ -4548,17 +4402,8 @@ mod links_and_bookmarks {
         doc: &Document,
         warnings: &mut Vec<PdfWarnMsg>,
     ) -> Option<Vec<PageAnnotation>> {
-        let catalog_id = match doc.trailer.get(b"Root").ok()? {
-            Object::Reference(id) => *id,
-            _ => return None,
-        };
-        let catalog = doc.get_object(catalog_id).ok()?.as_dict().ok()?;
-
-        let outlines_ref = match catalog.get(b"Outlines").ok()? {
-            Object::Reference(id) => *id,
-            _ => return None,
-        };
-        let outlines = doc.get_object(outlines_ref).ok()?.as_dict().ok()?;
+        let catalog = crate::object::dict(doc, doc.trailer.get(b"Root").ok()?)?;
+        let outlines = crate::object::dict(doc, catalog.get(b"Outlines").ok()?)?;
 
         let mut current_ref = match outlines.get(b"First").ok()? {
             Object::Reference(id) => Some(*id),
@@ -4588,20 +4433,22 @@ mod links_and_bookmarks {
                 ));
                 break;
             }
-            let bm_dict = doc.get_object(bm_ref).ok()?.as_dict().ok()?;
-            let title = match bm_dict.get(b"Title").ok()? {
-                Object::String(s, _) => s.clone(),
+            let bookmark_object = Object::Reference(bm_ref);
+            let bm_dict = crate::object::dict(doc, &bookmark_object)?;
+            let title = match bm_dict.get(b"Title").ok().map(|t| crate::object::resolve(doc, t)) {
+                Some(Object::String(s, _)) => s.clone(),
                 _ => {
                     current_ref = next_bookmark(bm_dict);
                     continue;
                 }
             };
-            let dest_array = match bm_dict.get(b"Dest").ok()? {
-                Object::Array(arr) => arr,
-                _ => {
-                    current_ref = next_bookmark(bm_dict);
-                    continue;
-                }
+            let Some(dest_array) = bm_dict
+                .get(b"Dest")
+                .ok()
+                .and_then(|d| crate::object::array(doc, d))
+            else {
+                current_ref = next_bookmark(bm_dict);
+                continue;
             };
             // The first element should be a reference to a page.
             let page_num = if let Some(Object::Reference(page_id)) = dest_array.first() {
@@ -4639,29 +4486,26 @@ mod links_and_bookmarks {
             .iter()
             .flat_map(|&(page_num, page_id)| {
                 let page_idx = page_num.saturating_sub(1);
-                let page_dict = doc.get_object(page_id).ok()?.as_dict().ok()?;
-                let annots = page_dict.get(b"Annots").ok()?.as_array().ok()?;
+                let page_object = Object::Reference(page_id);
+                let page_dict = crate::object::dict(doc, &page_object)?;
+                let annots = crate::object::array(doc, page_dict.get(b"Annots").ok()?)?;
                 Some(
                     annots
                         .iter()
                         .filter_map(|annot_obj| {
                             // Expect a reference to an annotation dictionary
                             // (tolerate inline dictionaries too).
-                            let annot_dict = match annot_obj {
-                                Object::Reference(id) => {
-                                    doc.get_object(*id).ok()?.as_dict().ok()?
-                                }
-                                Object::Dictionary(d) => d,
-                                _ => return None,
-                            };
-                            if annot_dict.get(b"Subtype").ok()?.as_name().ok()? != b"Link" {
+                            let annot_dict = crate::object::dict(doc, annot_obj)?;
+                            if crate::object::name(doc, annot_dict.get(b"Subtype").ok()?)?
+                                != b"Link"
+                            {
                                 return None;
                             }
-                            let rect_arr = annot_dict.get(b"Rect").ok()?.as_array().ok()?;
+                            let rect_arr = crate::object::array(doc, annot_dict.get(b"Rect").ok()?)?;
                             if rect_arr.len() != 4 {
                                 return None;
                             }
-                            let coords = crate::object::numbers(rect_arr);
+                            let coords = crate::object::numbers_resolved(doc, rect_arr);
                             let &[llx, lly, urx, ury] = coords.as_slice() else {
                                 return None;
                             };
@@ -4670,39 +4514,41 @@ mod links_and_bookmarks {
                             let rect =
                                 Rect::from_xywh(Pt(llx), Pt(lly), Pt(urx - llx), Pt(ury - lly));
 
-                            let action_dict = annot_dict.get(b"A").ok()?.as_dict().ok()?;
-                            let actions = extract_action(action_dict, &page_map)?;
+                            let action_dict = crate::object::dict(doc, annot_dict.get(b"A").ok()?)?;
+                            let actions = extract_action(doc, action_dict, &page_map)?;
 
                             let border = annot_dict
                                 .get(b"Border")
                                 .ok()
-                                .and_then(|obj| obj.as_array().ok())
-                                .map(|s| extract_border_array(s.as_slice()))
+                                .and_then(|obj| crate::object::array(doc, obj))
+                                .map(|arr| extract_border_array(doc, arr))
                                 .unwrap_or_else(BorderArray::default);
 
                             let color = annot_dict
                                 .get(b"C")
                                 .ok()
-                                .and_then(|obj| obj.as_array().ok())
-                                .map(|s| extract_color_array(s.as_slice()))
+                                .and_then(|obj| crate::object::array(doc, obj))
+                                .map(|arr| extract_color_array(doc, arr))
                                 .unwrap_or_else(ColorArray::default);
 
                             let highlighting = annot_dict
                                 .get(b"H")
-                                .and_then(|obj| obj.as_name())
+                                .ok()
+                                .and_then(|obj| crate::object::name(doc, obj))
                                 .map(|n| match n {
-                                    n if n == b"N" => HighlightingMode::None,
-                                    n if n == b"I" => HighlightingMode::Invert,
-                                    n if n == b"O" => HighlightingMode::Outline,
-                                    n if n == b"P" => HighlightingMode::Push,
+                                    b"N" => HighlightingMode::None,
+                                    b"I" => HighlightingMode::Invert,
+                                    b"O" => HighlightingMode::Outline,
+                                    b"P" => HighlightingMode::Push,
                                     _ => HighlightingMode::Invert,
                                 })
                                 .unwrap_or(HighlightingMode::Invert);
 
                             let contents = annot_dict
                                 .get(b"Contents")
-                                .and_then(Object::as_str)
                                 .ok()
+                                .map(|obj| crate::object::resolve(doc, obj))
+                                .and_then(|obj| obj.as_str().ok())
                                 .map(crate::text_string::decode);
 
                             Some((
@@ -4725,8 +4571,8 @@ mod links_and_bookmarks {
     }
 
     /// Converts a PDF array into our BorderArray.
-    fn extract_border_array(arr: &[Object]) -> BorderArray {
-        let nums = crate::object::numbers(arr);
+    fn extract_border_array(doc: &Document, arr: &[Object]) -> BorderArray {
+        let nums = crate::object::numbers_resolved(doc, arr);
         match *nums.as_slice() {
             [a, b, c] => BorderArray::Solid([a, b, c]),
             [a, b, c, phase] => BorderArray::Dashed(
@@ -4741,8 +4587,8 @@ mod links_and_bookmarks {
     }
 
     /// Converts a PDF array into our ColorArray.
-    fn extract_color_array(arr: &[Object]) -> ColorArray {
-        let nums = crate::object::numbers(arr);
+    fn extract_color_array(doc: &Document, arr: &[Object]) -> ColorArray {
+        let nums = crate::object::numbers_resolved(doc, arr);
 
         match *nums.as_slice() {
             [] => ColorArray::Transparent,
@@ -4754,11 +4600,15 @@ mod links_and_bookmarks {
     }
 
     /// Converts a PDF action dictionary into our Actions enum.
-    fn extract_action(dict: &Dictionary, page_map: &BTreeMap<ObjectId, usize>) -> Option<Actions> {
-        let action_type = dict.get(b"S").ok()?.as_name().ok()?;
+    fn extract_action(
+        doc: &Document,
+        dict: &Dictionary,
+        page_map: &BTreeMap<ObjectId, usize>,
+    ) -> Option<Actions> {
+        let action_type = crate::object::name(doc, dict.get(b"S").ok()?)?;
         match action_type {
-            n if n == b"GoTo" => {
-                let arr = dict.get(b"D").ok()?.as_array().ok()?;
+            b"GoTo" => {
+                let arr = crate::object::array(doc, dict.get(b"D").ok()?)?;
                 let page = if let Some(Object::Reference(page_id)) = arr.first() {
                     *page_map.get(page_id).unwrap_or(&0)
                 } else {
@@ -4774,8 +4624,9 @@ mod links_and_bookmarks {
                     zoom,
                 }))
             }
-            n if n == b"URI" => {
-                let uri = String::from_utf8_lossy(dict.get(b"URI").ok()?.as_str().ok()?);
+            b"URI" => {
+                let uri_obj = crate::object::resolve(doc, dict.get(b"URI").ok()?);
+                let uri = String::from_utf8_lossy(uri_obj.as_str().ok()?);
                 Some(Actions::Uri(uri.to_string()))
             }
             _ => None,
@@ -4855,22 +4706,17 @@ mod layers {
         // Also, if available, get the "ON" array from the "D" dictionary
         // to decide which layers are turned on by default.
         let default_on = match ocprops.get(b"D").ok().map(|o| resolve(doc, o)) {
-            Some(Object::Dictionary(d_dict)) => {
-                if let Ok(Object::Array(on_arr)) = d_dict.get(b"ON") {
+            Some(Object::Dictionary(d_dict)) => d_dict
+                .get(b"ON")
+                .ok()
+                .and_then(|obj| crate::object::array(doc, obj))
+                .map(|on_arr| {
                     on_arr
                         .iter()
-                        .filter_map(|obj| {
-                            if let Object::Reference(id) = obj {
-                                Some(*id)
-                            } else {
-                                None
-                            }
-                        })
+                        .filter_map(|obj| obj.as_reference().ok())
                         .collect::<BTreeSet<ObjectId>>()
-                } else {
-                    BTreeSet::new()
-                }
-            }
+                })
+                .unwrap_or_default(),
             _ => BTreeSet::new(),
         };
 
@@ -4880,12 +4726,16 @@ mod layers {
                 Object::Reference(id) => id,
                 _ => continue,
             };
-            let layer_dict = match doc.get_object(*layer_ref) {
-                Ok(Object::Dictionary(dict)) => dict,
-                _ => continue,
+            let layer_object = Object::Reference(*layer_ref);
+            let Some(layer_dict) = crate::object::dict(doc, &layer_object) else {
+                continue;
             };
 
-            let name = match layer_dict.get(b"Name").ok() {
+            let name = match layer_dict
+                .get(b"Name")
+                .ok()
+                .map(|obj| crate::object::resolve(doc, obj))
+            {
                 Some(Object::String(s, _)) => s.clone(),
                 _ => continue,
             };
@@ -4907,17 +4757,22 @@ mod layers {
                         if let Some(Object::Dictionary(creator_info)) =
                             usage_dict.get(b"CreatorInfo").ok().map(|o| resolve(doc, o))
                         {
-                            let creator = match creator_info.get(b"Creator").ok() {
+                            let creator = match creator_info
+                                .get(b"Creator")
+                                .ok()
+                                .map(|obj| crate::object::resolve(doc, obj))
+                            {
                                 Some(Object::String(s, _)) => {
                                     String::from_utf8_lossy(s).to_string()
                                 }
                                 _ => String::new(),
                             };
-                            let usage_subtype = match creator_info.get(b"Subtype").ok() {
-                                Some(Object::Name(n)) => match n.as_slice() {
-                                    b"Artwork" => LayerSubtype::Artwork,
-                                    _ => LayerSubtype::Artwork,
-                                },
+                            let usage_subtype = match creator_info
+                                .get(b"Subtype")
+                                .ok()
+                                .and_then(|obj| crate::object::name(doc, obj))
+                            {
+                                Some(b"Artwork") => LayerSubtype::Artwork,
                                 _ => LayerSubtype::Artwork,
                             };
                             (creator, usage_subtype)
@@ -4967,139 +4822,98 @@ mod extgstate {
     };
 
     /// Given a PDF ExtGState dictionary, parse it into an ExtendedGraphicsState.
-    pub fn parse_extgstate(dict: &LoDictionary) -> ExtendedGraphicsState {
+    pub fn parse_extgstate(doc: &lopdf::Document, dict: &LoDictionary) -> ExtendedGraphicsState {
         let mut gs = ExtendedGraphicsState::default();
         let mut changed = HashSet::new();
+        let get = |key: &[u8]| dict.get(key).ok().map(|obj| crate::object::resolve(doc, obj));
 
-        if let Ok(obj) = dict.get(b"LW") {
-            if let Some(num) = parse_f32(obj) {
-                gs.line_width = num;
-                changed.insert(ChangedField::LineWidth);
-            }
+        if let Some(num) = get(b"LW").and_then(parse_f32) {
+            gs.line_width = num;
+            changed.insert(ChangedField::LineWidth);
         }
-
-        if let Ok(obj) = dict.get(b"LC") {
-            if let Some(num) = parse_i64(obj) {
-                gs.line_cap = match num {
-                    0 => LineCapStyle::Butt,
-                    1 => LineCapStyle::Round,
-                    2 => LineCapStyle::ProjectingSquare,
-                    _ => LineCapStyle::Butt,
-                };
-                changed.insert(ChangedField::LineCap);
-            }
+        if let Some(num) = get(b"LC").and_then(parse_i64) {
+            gs.line_cap = match num {
+                0 => LineCapStyle::Butt,
+                1 => LineCapStyle::Round,
+                2 => LineCapStyle::ProjectingSquare,
+                _ => LineCapStyle::Butt,
+            };
+            changed.insert(ChangedField::LineCap);
         }
-
-        if let Ok(obj) = dict.get(b"LJ") {
-            if let Some(num) = parse_i64(obj) {
-                gs.line_join = match num {
-                    0 => LineJoinStyle::Miter,
-                    1 => LineJoinStyle::Round,
-                    2 => LineJoinStyle::Bevel,
-                    _ => LineJoinStyle::Miter,
-                };
-                changed.insert(ChangedField::LineJoin);
-            }
+        if let Some(num) = get(b"LJ").and_then(parse_i64) {
+            gs.line_join = match num {
+                0 => LineJoinStyle::Miter,
+                1 => LineJoinStyle::Round,
+                2 => LineJoinStyle::Bevel,
+                _ => LineJoinStyle::Miter,
+            };
+            changed.insert(ChangedField::LineJoin);
         }
-
-        if let Ok(obj) = dict.get(b"ML") {
-            if let Some(num) = parse_f32(obj) {
-                gs.miter_limit = num;
-                changed.insert(ChangedField::MiterLimit);
-            }
+        if let Some(num) = get(b"ML").and_then(parse_f32) {
+            gs.miter_limit = num;
+            changed.insert(ChangedField::MiterLimit);
         }
-
-        if let Ok(obj) = dict.get(b"FL") {
-            if let Some(num) = parse_f32(obj) {
-                gs.flatness_tolerance = num;
-                changed.insert(ChangedField::FlatnessTolerance);
-            }
+        if let Some(num) = get(b"FL").and_then(parse_f32) {
+            gs.flatness_tolerance = num;
+            changed.insert(ChangedField::FlatnessTolerance);
         }
-
-        if let Ok(obj) = dict.get(b"RI") {
-            if let Some(name) = parse_name(obj) {
-                gs.rendering_intent = match name.as_str() {
-                    "AbsoluteColorimetric" => RenderingIntent::AbsoluteColorimetric,
-                    "RelativeColorimetric" => RenderingIntent::RelativeColorimetric,
-                    "Saturation" => RenderingIntent::Saturation,
-                    "Perceptual" => RenderingIntent::Perceptual,
-                    _ => RenderingIntent::RelativeColorimetric,
-                };
-                changed.insert(ChangedField::RenderingIntent);
-            }
+        if let Some(name) = get(b"RI").and_then(parse_name) {
+            gs.rendering_intent = match name.as_str() {
+                "AbsoluteColorimetric" => RenderingIntent::AbsoluteColorimetric,
+                "RelativeColorimetric" => RenderingIntent::RelativeColorimetric,
+                "Saturation" => RenderingIntent::Saturation,
+                "Perceptual" => RenderingIntent::Perceptual,
+                _ => RenderingIntent::RelativeColorimetric,
+            };
+            changed.insert(ChangedField::RenderingIntent);
         }
-
-        if let Ok(obj) = dict.get(b"SA") {
-            if let Some(b) = parse_bool(obj) {
-                gs.stroke_adjustment = b;
-                changed.insert(ChangedField::StrokeAdjustment);
-            }
+        if let Some(b) = get(b"SA").and_then(parse_bool) {
+            gs.stroke_adjustment = b;
+            changed.insert(ChangedField::StrokeAdjustment);
         }
-
-        if let Ok(obj) = dict.get(b"OP") {
-            if let Some(b) = parse_bool(obj) {
-                gs.overprint_fill = b;
-                changed.insert(ChangedField::OverprintFill);
-            }
+        if let Some(b) = get(b"OP").and_then(parse_bool) {
+            gs.overprint_fill = b;
+            changed.insert(ChangedField::OverprintFill);
         }
-
-        if let Ok(obj) = dict.get(b"op") {
-            if let Some(b) = parse_bool(obj) {
-                gs.overprint_stroke = b;
-                changed.insert(ChangedField::OverprintStroke);
-            }
+        if let Some(b) = get(b"op").and_then(parse_bool) {
+            gs.overprint_stroke = b;
+            changed.insert(ChangedField::OverprintStroke);
         }
-
-        if let Ok(obj) = dict.get(b"OPM") {
-            if let Some(num) = parse_i64(obj) {
-                gs.overprint_mode = match num {
-                    0 => OverprintMode::EraseUnderlying,
-                    1 => OverprintMode::KeepUnderlying,
-                    _ => OverprintMode::EraseUnderlying,
-                };
-                changed.insert(ChangedField::OverprintMode);
-            }
+        if let Some(num) = get(b"OPM").and_then(parse_i64) {
+            gs.overprint_mode = match num {
+                0 => OverprintMode::EraseUnderlying,
+                1 => OverprintMode::KeepUnderlying,
+                _ => OverprintMode::EraseUnderlying,
+            };
+            changed.insert(ChangedField::OverprintMode);
         }
-
         // `CA` is the stroking alpha, `ca` the nonstroking (fill) alpha.
-        if let Ok(obj) = dict.get(b"CA") {
-            if let Some(num) = parse_f32(obj) {
-                gs.current_stroke_alpha = num;
-                changed.insert(ChangedField::CurrentStrokeAlpha);
-            }
+        if let Some(num) = get(b"CA").and_then(parse_f32) {
+            gs.current_stroke_alpha = num;
+            changed.insert(ChangedField::CurrentStrokeAlpha);
         }
-
-        if let Ok(obj) = dict.get(b"ca") {
-            if let Some(num) = parse_f32(obj) {
-                gs.current_fill_alpha = num;
-                changed.insert(ChangedField::CurrentFillAlpha);
-            }
+        if let Some(num) = get(b"ca").and_then(parse_f32) {
+            gs.current_fill_alpha = num;
+            changed.insert(ChangedField::CurrentFillAlpha);
         }
-
-        if let Ok(obj) = dict.get(b"BM") {
-            if let Some(name) = parse_name(obj) {
-                gs.blend_mode = parse_blend_mode(&name);
-                changed.insert(ChangedField::BlendMode);
-            }
+        if let Some(name) = get(b"BM").and_then(parse_name) {
+            gs.blend_mode = parse_blend_mode(&name);
+            changed.insert(ChangedField::BlendMode);
         }
-
-        if let Ok(obj) = dict.get(b"AIS") {
-            if let Some(b) = parse_bool(obj) {
-                gs.alpha_is_shape = b;
-                changed.insert(ChangedField::AlphaIsShape);
-            }
+        if let Some(b) = get(b"AIS").and_then(parse_bool) {
+            gs.alpha_is_shape = b;
+            changed.insert(ChangedField::AlphaIsShape);
         }
-
-        if let Ok(obj) = dict.get(b"TK") {
-            if let Some(b) = parse_bool(obj) {
-                gs.text_knockout = b;
-                changed.insert(ChangedField::TextKnockout);
-            }
+        if let Some(b) = get(b"TK").and_then(parse_bool) {
+            gs.text_knockout = b;
+            changed.insert(ChangedField::TextKnockout);
         }
-
-        if let Ok(obj) = dict.get(b"D") {
-            if let Ok(arr) = obj.as_array() {
-                let pattern = arr.iter().filter_map(parse_f32).collect();
+        if let Some(obj) = get(b"D") {
+            if let Some(arr) = crate::object::array(doc, obj) {
+                let pattern = arr
+                    .iter()
+                    .filter_map(|o| parse_f32(crate::object::resolve(doc, o)))
+                    .collect();
                 gs.line_dash_pattern = Some(LineDashPattern {
                     offset: 0.0,
                     pattern,
@@ -5107,28 +4921,17 @@ mod extgstate {
                 changed.insert(ChangedField::LineDashPattern);
             }
         }
-
-        if let Ok(obj) = dict.get(b"Font") {
-            if let Some(name) = parse_name(obj) {
-                gs.font = Some(match BuiltinFont::from_id(&name) {
-                    Some(s) => BuiltinOrExternalFontId::Builtin(s),
-                    None => BuiltinOrExternalFontId::External(FontId(name)),
-                });
-                changed.insert(ChangedField::Font);
-            }
+        if let Some(name) = get(b"Font").and_then(parse_name) {
+            gs.font = Some(match BuiltinFont::from_id(&name) {
+                Some(s) => BuiltinOrExternalFontId::Builtin(s),
+                None => BuiltinOrExternalFontId::External(FontId(name)),
+            });
+            changed.insert(ChangedField::Font);
         }
-
-        if let Ok(obj) = dict.get(b"SM") {
-            if let Some(name) = parse_name(obj) {
-                // Only `/SM /None` is understood.
-                if name == "None" {
-                    gs.soft_mask = None;
-                } else {
-                    // Other soft masks are dropped.
-                    gs.soft_mask = None;
-                }
-                changed.insert(ChangedField::SoftMask);
-            }
+        if get(b"SM").and_then(parse_name).is_some() {
+            // Only `/SM /None` is understood; other soft masks are dropped.
+            gs.soft_mask = None;
+            changed.insert(ChangedField::SoftMask);
         }
 
         // Other keys (black generation, under-color removal, transfer functions, halftones) are
@@ -5313,9 +5116,12 @@ mod parsefont {
             }
         }
 
-        match font_dict.get(b"Encoding") {
-            Ok(Object::Name(n)) if n.as_slice() == b"Identity-H" => None,
-            Ok(Object::Name(n)) if n.as_slice() == b"Identity-V" => {
+        let Ok(encoding_obj) = font_dict.get(b"Encoding") else {
+            return None; // absent: Identity-H by convention
+        };
+        match crate::object::resolve(doc, encoding_obj) {
+            Object::Name(n) if n.as_slice() == b"Identity-H" => None,
+            Object::Name(n) if n.as_slice() == b"Identity-V" => {
                 warnings.push(PdfWarnMsg::warning(
                     page_num,
                     0,
@@ -5327,7 +5133,7 @@ mod parsefont {
                 ));
                 Some(CidCMap::identity(1))
             }
-            Ok(Object::Name(n)) => {
+            Object::Name(n) => {
                 warnings.push(PdfWarnMsg::warning(
                     page_num,
                     0,
@@ -5341,12 +5147,8 @@ mod parsefont {
                 ));
                 None
             }
-            Ok(Object::Stream(s)) => from_stream(s, font_id, warnings, page_num),
-            Ok(Object::Reference(r)) => match doc.get_object(*r) {
-                Ok(Object::Stream(s)) => from_stream(s, font_id, warnings, page_num),
-                _ => None,
-            },
-            _ => None, // absent: Identity-H by convention
+            Object::Stream(s) => from_stream(s, font_id, warnings, page_num),
+            _ => None,
         }
     }
 
@@ -5404,14 +5206,10 @@ mod parsefont {
             )
         };
 
-        match descendant.get(b"CIDToGIDMap") {
-            Ok(Object::Stream(s)) => return stream_to_map(s),
-            Ok(Object::Reference(r)) => {
-                if let Ok(Object::Stream(s)) = doc.get_object(*r) {
-                    return stream_to_map(s);
-                }
+        if let Ok(map_obj) = descendant.get(b"CIDToGIDMap") {
+            if let Some(s) = crate::object::stream(doc, map_obj) {
+                return stream_to_map(s);
             }
-            _ => {} // absent or /Identity
         }
 
         // CID-keyed CFF: invert the charset's gid -> cid map. Identity entries are
@@ -5664,10 +5462,7 @@ mod parsefont {
     /// The characters of the codes of a simple font from its `/Encoding` and the built-in encoding
     /// of its CFF program, as a CMap. `None` when the font names no encoding at all.
     fn simple_font_encoding_cmap(doc: &Document, font_dict: &Dictionary) -> Option<ToUnicodeCMap> {
-        let resolve = |o: &Object| match o {
-            Object::Reference(r) => doc.get_object(*r).ok().cloned(),
-            other => Some(other.clone()),
-        };
+        let resolve = |o: &Object| Some(crate::object::resolve(doc, o).clone());
         let encoding = crate::encoding::SimpleEncoding::from_font_dict(font_dict, resolve);
         #[cfg(feature = "text_layout")]
         let builtin = {
@@ -5693,38 +5488,25 @@ mod parsefont {
         warnings: &mut Vec<PdfWarnMsg>,
         page_num: usize,
     ) -> Option<ToUnicodeCMap> {
-        if let Ok(to_unicode_ref) = font_dict.get(b"ToUnicode") {
-            let to_unicode_stream = match to_unicode_ref {
-                Object::Stream(s) => Some(s),
-                Object::Reference(r) => match doc.get_object(*r) {
-                    Ok(Object::Stream(s)) => Some(s),
-                    _ => None,
-                },
-                _ => None,
-            };
+        let to_unicode_ref = font_dict.get(b"ToUnicode").ok()?;
+        let stream = crate::object::stream(doc, to_unicode_ref)?;
+        let content = decode_stream(
+            stream,
+            MAX_STREAM_BYTES,
+            "ToUnicode CMap",
+            page_num,
+            warnings,
+        )?;
 
-            if let Some(stream) = to_unicode_stream {
-                let content = decode_stream(
-                    stream,
-                    MAX_STREAM_BYTES,
-                    "ToUnicode CMap",
-                    page_num,
-                    warnings,
-                )?;
-
-                if let Ok(cmap_str) = String::from_utf8(content) {
-                    match ToUnicodeCMap::parse(&cmap_str) {
-                        Ok(cmap) => {
-                            return Some(cmap);
-                        }
-                        Err(e) => {
-                            warnings.push(PdfWarnMsg::warning(
-                                page_num,
-                                0,
-                                format!("Failed to parse ToUnicode CMap: {}", e),
-                            ));
-                        }
-                    }
+        if let Ok(cmap_str) = String::from_utf8(content) {
+            match ToUnicodeCMap::parse(&cmap_str) {
+                Ok(cmap) => return Some(cmap),
+                Err(e) => {
+                    warnings.push(PdfWarnMsg::warning(
+                        page_num,
+                        0,
+                        format!("Failed to parse ToUnicode CMap: {}", e),
+                    ));
                 }
             }
         }
@@ -5812,18 +5594,15 @@ mod parsefont {
         };
         match crate::object::resolve(doc, descendants) {
             Object::Array(arr) if !arr.is_empty() => {
-                let first = crate::object::resolve(doc, &arr[0]);
-                match crate::object::dict_of(first) {
-                    Some(d) => Some(d),
-                    None => {
-                        warnings.push(PdfWarnMsg::warning(
-                            page_num,
-                            0,
-                            format!("Cannot resolve descendant font for {}", font_id.0),
-                        ));
-                        None
-                    }
+                if let Some(d) = crate::object::dict(doc, &arr[0]) {
+                    return Some(d);
                 }
+                warnings.push(PdfWarnMsg::warning(
+                    page_num,
+                    0,
+                    format!("Cannot resolve descendant font for {}", font_id.0),
+                ));
+                None
             }
             Object::Dictionary(d) => Some(d),
             _ => {
@@ -5845,24 +5624,24 @@ mod parsefont {
         warnings: &mut Vec<PdfWarnMsg>,
         page_num: usize,
     ) -> Option<&'a Dictionary> {
-        match font_dict.get(b"FontDescriptor") {
-            Ok(Object::Dictionary(fd)) => Some(fd),
-            Ok(Object::Reference(r)) => match doc.get_dictionary(*r) {
-                Ok(fd) => Some(fd),
-                Err(_) => {
-                    warnings.push(PdfWarnMsg::warning(
-                        page_num,
-                        0,
-                        format!("Cannot resolve FontDescriptor for {}", font_id.0),
-                    ));
-                    None
-                }
-            },
-            _ => {
+        let descriptor_obj = match font_dict.get(b"FontDescriptor") {
+            Ok(obj) => obj,
+            Err(_) => {
                 warnings.push(PdfWarnMsg::warning(
                     page_num,
                     0,
                     format!("Font {} missing FontDescriptor", font_id.0),
+                ));
+                return None;
+            }
+        };
+        match crate::object::dict(doc, descriptor_obj) {
+            Some(fd) => Some(fd),
+            None => {
+                warnings.push(PdfWarnMsg::warning(
+                    page_num,
+                    0,
+                    format!("Cannot resolve FontDescriptor for {}", font_id.0),
                 ));
                 None
             }
@@ -5919,14 +5698,7 @@ mod parsefont {
         warnings: &mut Vec<PdfWarnMsg>,
         page_num: usize,
     ) -> Option<Vec<u8>> {
-        let font_stream = match font_file_ref {
-            Object::Stream(s) => s,
-            Object::Reference(r) => match doc.get_object(*r) {
-                Ok(Object::Stream(s)) => s,
-                _ => return None,
-            },
-            _ => return None,
-        };
+        let font_stream = crate::object::stream(doc, font_file_ref)?;
 
         decode_stream(
             font_stream,
@@ -5953,14 +5725,18 @@ mod parsefont {
 
     /// Process a standard font (Type1, TrueType, etc.)
     fn process_standard_font(
-        _doc: &Document,
+        doc: &Document,
         font_dict: &Dictionary,
         font_id: &FontId,
         warnings: &mut Vec<PdfWarnMsg>,
         page_num: usize,
     ) -> Option<ParsedOrBuiltinFont> {
-        let basefont = match font_dict.get(b"BaseFont") {
-            Ok(Object::Name(basefont_bytes)) => String::from_utf8_lossy(basefont_bytes).to_string(),
+        let basefont = match font_dict
+            .get(b"BaseFont")
+            .ok()
+            .and_then(|obj| crate::object::name(doc, obj))
+        {
+            Some(basefont_bytes) => String::from_utf8_lossy(basefont_bytes).to_string(),
             _ => return None,
         };
 
@@ -5969,7 +5745,7 @@ mod parsefont {
             None => {
                 #[cfg(feature = "text_layout")]
                 {
-                    match process_type1_font(_doc, font_dict, font_id, warnings, page_num) {
+                    match process_type1_font(doc, font_dict, font_id, warnings, page_num) {
                         Some(parsed_font) => {
                             Some(ParsedOrBuiltinFont::P(ParsedExternalFont {
                                 font: parsed_font,

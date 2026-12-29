@@ -9,8 +9,12 @@
 //!   its sign. NaN is no number.
 //! - References are followed through chains, with lopdf's cycle check. A dangling reference
 //!   stays the reference.
+//!
+//! Readers that expect a dictionary, array, stream, name or integer go through [`dict`],
+//! [`array`], [`stream`], [`name`] and [`integer`], so a value written directly and the same
+//! value written as an indirect reference (or a chain of references) are read alike.
 
-use lopdf::{Dictionary, Document, Object};
+use lopdf::{Dictionary, Document, Object, Stream};
 
 /// `object` as an `f32` if it is an integer or a real other than NaN. Reals beyond the range of
 /// `f32` are clamped to it.
@@ -24,8 +28,17 @@ pub(crate) fn number(object: &Object) -> Option<f32> {
 }
 
 /// The entries of `array` that are numbers (see [`number`]), in order. Other entries are skipped.
+#[cfg(test)]
 pub(crate) fn numbers(array: &[Object]) -> Vec<f32> {
     array.iter().filter_map(number).collect()
+}
+
+/// Like [`numbers`], with references in each entry followed.
+pub(crate) fn numbers_resolved(doc: &Document, array: &[Object]) -> Vec<f32> {
+    array
+        .iter()
+        .filter_map(|object| number(resolve(doc, object)))
+        .collect()
 }
 
 /// `object` with its references followed, or `object` itself when a reference is dangling.
@@ -40,7 +53,7 @@ pub(crate) fn number_array<const N: usize>(doc: &Document, object: &Object) -> O
     if array.len() != N {
         return None;
     }
-    <[f32; N]>::try_from(numbers(array)).ok()
+    <[f32; N]>::try_from(numbers_resolved(doc, array)).ok()
 }
 
 /// The rectangle that `object` is or refers to, as `[llx, lly, urx, ury]` with the corners
@@ -57,6 +70,34 @@ pub(crate) fn dict_of(object: &Object) -> Option<&Dictionary> {
         Object::Stream(s) => Some(&s.dict),
         _ => None,
     }
+}
+
+/// The dictionary that `object` is or refers to, including the dictionary of a stream.
+pub(crate) fn dict<'a>(doc: &'a Document, object: &'a Object) -> Option<&'a Dictionary> {
+    dict_of(resolve(doc, object))
+}
+
+/// The array that `object` is or refers to.
+pub(crate) fn array<'a>(doc: &'a Document, object: &'a Object) -> Option<&'a [Object]> {
+    resolve(doc, object).as_array().map(Vec::as_slice).ok()
+}
+
+/// The stream that `object` is or refers to.
+pub(crate) fn stream<'a>(doc: &'a Document, object: &'a Object) -> Option<&'a Stream> {
+    resolve(doc, object).as_stream().ok()
+}
+
+/// The name that `object` is or refers to, without the leading slash.
+pub(crate) fn name<'a>(doc: &'a Document, object: &'a Object) -> Option<&'a [u8]> {
+    match resolve(doc, object) {
+        Object::Name(name) => Some(name),
+        _ => None,
+    }
+}
+
+/// The integer that `object` is or refers to.
+pub(crate) fn integer(doc: &Document, object: &Object) -> Option<i64> {
+    resolve(doc, object).as_i64().ok()
 }
 
 #[cfg(test)]
@@ -108,5 +149,44 @@ mod tests {
         let stream = Object::Stream(Stream::new(dictionary! { "A" => 1 }, Vec::new()));
         assert!(dict_of(&stream).is_some_and(|d| d.has(b"A")));
         assert!(dict_of(&Object::Integer(1)).is_none());
+    }
+
+    #[test]
+    fn typed_accessors_follow_reference_chains() {
+        let mut doc = Document::new();
+        let array_id = doc.add_object(Object::Array(vec![Object::Integer(7)]));
+        let array_id = doc.add_object(Object::Reference(array_id));
+        let dict_id = doc.add_object(dictionary! { "K" => 3 });
+        let dict_id = doc.add_object(Object::Reference(dict_id));
+        let stream_id = doc.add_object(Stream::new(dictionary! { "S" => 1 }, vec![1, 2]));
+        let stream_id = doc.add_object(Object::Reference(stream_id));
+        let stream_id = doc.add_object(Object::Reference(stream_id));
+        let name_id = doc.add_object(Object::Name(b"DeviceRGB".to_vec()));
+        let name_id = doc.add_object(Object::Reference(name_id));
+        let int_id = doc.add_object(Object::Integer(42));
+        let int_id = doc.add_object(Object::Reference(int_id));
+
+        assert_eq!(
+            array(&doc, &Object::Reference(array_id)),
+            Some(&[Object::Integer(7)][..])
+        );
+        assert!(dict(&doc, &Object::Reference(dict_id)).is_some_and(|d| d.has(b"K")));
+        // A reference to a stream is a dictionary as well.
+        let stream_ref = Object::Reference(stream_id);
+        let stream_dict = dict(&doc, &stream_ref).expect("stream dict");
+        assert!(stream_dict.has(b"S"));
+        assert_eq!(
+            stream(&doc, &Object::Reference(stream_id)).map(|s| s.content.as_slice()),
+            Some(&[1, 2][..])
+        );
+        assert_eq!(name(&doc, &Object::Reference(name_id)), Some(&b"DeviceRGB"[..]));
+        assert_eq!(integer(&doc, &Object::Reference(int_id)), Some(42));
+
+        let missing = Object::Reference((999, 0));
+        assert_eq!(array(&doc, &missing), None);
+        assert_eq!(dict(&doc, &missing), None);
+        assert_eq!(stream(&doc, &missing), None);
+        assert_eq!(name(&doc, &missing), None);
+        assert_eq!(integer(&doc, &missing), None);
     }
 }
