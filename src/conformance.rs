@@ -57,6 +57,9 @@
 //! * a built-in font without a replacement (see above), and characters that a font has no glyph
 //!   for.
 //!
+//! One exception is `/Interpolate` of an image, which only asks a viewer to smooth it: PDF/A files
+//! get `false`, with a warning.
+//!
 //! Printpdf writes tagged document structure (`/StructTreeRoot`, `/MarkInfo`), which level a of
 //! PDF/A (1a, 2a) and PDF/UA need, when [`PdfDocument::structure`](crate::PdfDocument::structure)
 //! has elements (see [`structure`](crate::structure)). It does not check that all content is

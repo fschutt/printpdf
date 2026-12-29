@@ -4,6 +4,8 @@
 //! file also checks the pieces of the output by hand: the XMP packet, the output intent, the
 //! fonts that replace the built-in fonts and the text that `pdftotext` reads back.
 
+use std::collections::BTreeMap;
+
 use lopdf::{Dictionary, Document, Object};
 use printpdf::preflight::{Finding, PreflightProfile, Severity};
 use printpdf::*;
@@ -58,6 +60,7 @@ fn image(rgb: bool) -> RawImage {
             data_format: RawImageFormat::R8,
             tag: Vec::new(),
             jpeg: None,
+            interpolate: false,
         };
     }
     RawImage {
@@ -70,6 +73,7 @@ fn image(rgb: bool) -> RawImage {
         data_format: RawImageFormat::RGB8,
         tag: Vec::new(),
         jpeg: None,
+        interpolate: false,
     }
 }
 
@@ -908,6 +912,7 @@ fn an_rgba_image_is_transparency_in_pdfa1() {
         data_format: RawImageFormat::RGBA8,
         tag: Vec::new(),
         jpeg: None,
+        interpolate: false,
     };
     let id = doc.add_image(&rgba);
     if let Some(page) = doc.pages.first_mut() {
@@ -921,6 +926,58 @@ fn an_rgba_image_is_transparency_in_pdfa1() {
         warnings.iter().any(|w| w.msg.contains("soft mask")),
         "{warnings:#?}"
     );
+}
+
+#[test]
+fn image_interpolation_is_turned_off_in_pdfa() {
+    // An image of the model, and one that is written as it is.
+    let stream = ExternalStream {
+        dict: BTreeMap::from([
+            ("Type".to_string(), DictItem::Name(b"XObject".to_vec())),
+            ("Subtype".to_string(), DictItem::Name(b"Image".to_vec())),
+            ("Width".to_string(), DictItem::Int(1)),
+            ("Height".to_string(), DictItem::Int(1)),
+            ("BitsPerComponent".to_string(), DictItem::Int(8)),
+            ("ColorSpace".to_string(), DictItem::Name(b"DeviceGray".to_vec())),
+            ("Interpolate".to_string(), DictItem::Bool(true)),
+        ]),
+        content: vec![128],
+        compress: false,
+    };
+    for (conformance, allowed) in [
+        (PdfConformance::A1B_2005_PDF_1_4, false),
+        (PdfConformance::A2B_2011_PDF_1_7, false),
+        (PdfConformance::A3_2012_PDF_1_7, false),
+        (PdfConformance::default(), true),
+    ] {
+        let mut doc = document(conformance, true);
+        for xobject in doc.resources.xobjects.map.values_mut() {
+            if let XObject::Image(image) = xobject {
+                // With an alpha channel there is also a soft mask.
+                image.pixels = RawImageData::U8(vec![99; 2 * 2 * 4]);
+                image.data_format = RawImageFormat::RGBA8;
+                image.interpolate = true;
+            }
+        }
+        doc.resources.xobjects.map.insert(
+            XObjectId::new(),
+            XObject::External(ExternalXObject {
+                stream: stream.clone(),
+                width: Some(Px(1)),
+                height: Some(Px(1)),
+                dpi: None,
+            }),
+        );
+        let (bytes, warnings) = save(&doc);
+        let written: Vec<bool> = load(&bytes)
+            .objects
+            .values()
+            .filter_map(|o| o.as_stream().ok()?.dict.get(b"Interpolate").ok()?.as_bool().ok())
+            .collect();
+        assert_eq!(written, [allowed; 3]);
+        let warned = warnings.iter().any(|w| w.msg.contains("/Interpolate"));
+        assert_eq!(warned, !allowed, "{warnings:#?}");
+    }
 }
 
 #[test]
@@ -1144,6 +1201,7 @@ fn verapdf_accepts_a2b_with_transparency_and_an_alpha_image() {
         data_format: RawImageFormat::RGBA8,
         tag: Vec::new(),
         jpeg: None,
+        interpolate: false,
     };
     let id = doc.add_image(&rgba);
     if let Some(page) = doc.pages.first_mut() {

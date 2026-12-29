@@ -33,6 +33,7 @@ fn jpeg() -> Vec<u8> {
         data_format: RawImageFormat::RGB8,
         tag: Vec::new(),
         jpeg: None,
+        interpolate: false,
     };
     image.encode_to_bytes(&[OutputImageFormat::Jpeg]).unwrap().0
 }
@@ -207,6 +208,7 @@ fn decode_stored(image: &Stream) -> RawImage {
             data_format: RawImageFormat::RGB8,
             tag: Vec::new(),
             jpeg: None,
+            interpolate: false,
         }
     };
     assert_eq!((decoded.width, decoded.height), (int(b"Width"), int(b"Height")));

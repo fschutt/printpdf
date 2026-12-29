@@ -53,7 +53,8 @@ pub(crate) fn write_xobjects(
         let object_id = match xobject {
             XObject::Image(_image) => {
                 if let Some(jpeg) = xobjects.jpeg(id) {
-                    dict.set(id.0.clone(), Object::Reference(doc.add_object(jpeg.to_stream())));
+                    let stream = jpeg.to_stream(_image.interpolate);
+                    dict.set(id.0.clone(), Object::Reference(doc.add_object(stream)));
                     continue;
                 }
                 #[cfg(feature = "images")]

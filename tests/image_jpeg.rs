@@ -38,6 +38,7 @@ fn encode(pixels: Vec<u8>, data_format: RawImageFormat) -> Vec<u8> {
         data_format,
         tag: Vec::new(),
         jpeg: None,
+        interpolate: false,
     };
     image.encode_to_bytes(&[OutputImageFormat::Jpeg]).unwrap().0
 }

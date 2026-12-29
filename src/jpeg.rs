@@ -385,8 +385,8 @@ impl JpegSource {
     }
 
     /// Creates the image XObject. `/Width` and `/Height` are those of the JPEG file, before the
-    /// orientation is applied.
-    pub(crate) fn to_stream(&self) -> lopdf::Stream {
+    /// orientation is applied. `interpolate` is [`RawImage::interpolate`].
+    pub(crate) fn to_stream(&self, interpolate: bool) -> lopdf::Stream {
         use lopdf::Object::{Boolean, Integer, Name};
         let dict = lopdf::Dictionary::from_iter(vec![
             ("Type", Name("XObject".into())),
@@ -395,7 +395,7 @@ impl JpegSource {
             ("Height", Integer(self.file.height as i64)),
             ("BitsPerComponent", Integer(8)),
             ("ColorSpace", Name(self.file.color.color_space().into())),
-            ("Interpolate", Boolean(false)),
+            ("Interpolate", Boolean(interpolate)),
             ("Filter", Name("DCTDecode".into())),
         ]);
         lopdf::Stream::new(dict, self.file.data.clone()).with_compression(false)

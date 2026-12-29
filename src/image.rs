@@ -182,6 +182,7 @@ impl RawImage {
             pixels: RawImageData::empty(format),
             tag: Vec::new(),
             jpeg: None,
+            interpolate: false,
         }
     }
 
@@ -282,6 +283,7 @@ impl RawImage {
             data_format,
             tag: Vec::new(),
             jpeg: None,
+            interpolate: false,
         })
     }
 
@@ -623,6 +625,7 @@ impl RawImage {
             data_format: ct,
             tag: Vec::new(),
             jpeg: None,
+            interpolate: false,
         };
         // `parse` returns `None` if the file is not a JPEG or cannot be embedded unchanged.
         Ok(match JpegFile::parse(bytes) {
@@ -1095,6 +1098,7 @@ impl RawImage {
                     data_format: RawImageFormat::R8,
                     tag: Vec::new(),
                     jpeg: None,
+                    interpolate: false,
                 };
 
                 temp_img.apply_dithering()?;
@@ -1124,6 +1128,7 @@ impl RawImage {
                     data_format: RawImageFormat::R8,
                     tag: Vec::new(),
                     jpeg: None,
+                    interpolate: false,
                 };
 
                 temp_img.apply_dithering()?;
@@ -1315,6 +1320,7 @@ pub(crate) fn image_to_stream(
         let _ = im.optimize(opts);
     }
 
+    let interpolate = im.interpolate;
     let (rgb8, alpha) = split_rawimage_into_rgb_plus_alpha(im);
     let (bpc, cs) = rgb8.data_format.get_color_bits_and_space();
     // A greyscale picture that is only black and white (line art, or one that `dither_greyscale`
@@ -1322,7 +1328,6 @@ pub(crate) fn image_to_stream(
     let bits = pack_bilevel(&rgb8);
     let bpc = if bits.is_some() { ColorBits::Bit1 } else { bpc };
     let pixels: &[u8] = bits.as_deref().unwrap_or(&rgb8.pixels);
-    let interpolate = false;
 
     let mut dict = lopdf::Dictionary::from_iter(vec![
         ("Type", Name("XObject".into())),
@@ -1383,7 +1388,7 @@ pub(crate) fn image_to_stream(
             ("Subtype", Name("Image".into())),
             ("Width", Integer(rgb8.width as i64)),
             ("Height", Integer(rgb8.height as i64)),
-            ("Interpolate", Boolean(false)),
+            ("Interpolate", interpolate.into()),
             ("BitsPerComponent", Integer(ColorBits::Bit8.as_integer())),
             ("ColorSpace", Name(ColorSpace::Greyscale.as_string().into())),
         ]);
@@ -1915,6 +1920,7 @@ mod browser_image {
             data_format: RawImageFormat::RGBA8,
             tag: Vec::new(),
             jpeg: None,
+            interpolate: false,
         })
     }
 
