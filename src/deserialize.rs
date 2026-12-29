@@ -5798,14 +5798,22 @@ mod parsefont {
         warnings: &mut Vec<PdfWarnMsg>,
         page_num: usize,
     ) -> Option<&'a Dictionary> {
-        match font_dict.get(b"DescendantFonts") {
-            Ok(Object::Array(arr)) if !arr.is_empty() => {
-                let first = arr.first();
-                match first.and_then(|f| f.as_dict().ok()).or_else(|| {
-                    first
-                        .and_then(|f| f.as_reference().ok())
-                        .and_then(|id| doc.get_dictionary(id).ok())
-                }) {
+        // /DescendantFonts is an array, usually written as an indirect reference (e.g.
+        // `12 0 R`), whose first entry is the CIDFont dictionary, itself usually a reference.
+        // Follow both reference chains; some producers also write a direct reference to the
+        // descendant dictionary instead of an array.
+        let Ok(descendants) = font_dict.get(b"DescendantFonts") else {
+            warnings.push(PdfWarnMsg::warning(
+                page_num,
+                0,
+                format!("Type0 font {} missing DescendantFonts", font_id.0),
+            ));
+            return None;
+        };
+        match crate::object::resolve(doc, descendants) {
+            Object::Array(arr) if !arr.is_empty() => {
+                let first = crate::object::resolve(doc, &arr[0]);
+                match crate::object::dict_of(first) {
                     Some(d) => Some(d),
                     None => {
                         warnings.push(PdfWarnMsg::warning(
@@ -5817,7 +5825,7 @@ mod parsefont {
                     }
                 }
             }
-            Ok(Object::Reference(id)) => doc.get_dictionary(*id).ok(),
+            Object::Dictionary(d) => Some(d),
             _ => {
                 warnings.push(PdfWarnMsg::warning(
                     page_num,

@@ -22,6 +22,7 @@ use lopdf::{dictionary, Document, Object, Stream};
 use printpdf::{PdfDocument, PdfParseOptions, PdfSaveOptions};
 
 const MOCK_OTF: &[u8] = include_bytes!("assets/fonts/mock/mock_cff_named.otf");
+const MOCK_TTF: &[u8] = include_bytes!("assets/fonts/mock/mock_ttf.ttf");
 
 /// The `CFF ` table of an OpenType font.
 fn cff_table(otf: &[u8]) -> Vec<u8> {
@@ -150,6 +151,96 @@ fn pdf_with_type1c_font() -> Vec<u8> {
         "Parent" => Object::Reference(pages_id),
         "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
         "Resources" => dictionary! { "Font" => dictionary! { "F1" => Object::Reference(font) } },
+        "Contents" => Object::Reference(content_id),
+    });
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Count" => 1,
+            "Kids" => vec![Object::Reference(page)],
+        }),
+    );
+    let catalog = doc.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Pages" => Object::Reference(pages_id),
+    });
+    doc.trailer.set("Root", Object::Reference(catalog));
+    save_lopdf(doc)
+}
+
+/// A one-page PDF whose Type0 font `/C2_0` stores `/DescendantFonts` as an indirect reference
+/// to the array (the valid PDF form that produced issue #244's
+/// `Type0 font C2_0 missing DescendantFonts` warning in 0.8.2). The font shows `AB` as CIDs
+/// 2 and 3 of the mock TrueType font, with a ToUnicode CMap.
+fn pdf_with_indirect_descendant_fonts() -> Vec<u8> {
+    const TO_UNICODE: &[u8] = b"\
+        /CIDInit /ProcSet findresource begin\n\
+        12 dict begin\n\
+        begincmap\n\
+        /CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n\
+        /CMapName /Adobe-Identity-UCS def\n\
+        /CMapType 2 def\n\
+        1 begincodespacerange\n\
+        <0000> <FFFF>\n\
+        endcodespacerange\n\
+        2 beginbfchar\n\
+        <0002> <0041>\n\
+        <0003> <0042>\n\
+        endbfchar\n\
+        endcmap\n\
+        CMapName currentdict /CMap defineresource pop\n\
+        end\n\
+        end\n";
+
+    let mut doc = Document::with_version("1.4");
+    let pages_id = doc.new_object_id();
+
+    let program = doc.add_object(Stream::new(dictionary! {}, MOCK_TTF.to_vec()));
+    let descriptor = doc.add_object(dictionary! {
+        "Type" => "FontDescriptor",
+        "FontName" => "ABCDEF+MockTT",
+        "Flags" => 4,
+        "FontBBox" => vec![0.into(), (-200).into(), 1000.into(), 800.into()],
+        "ItalicAngle" => 0,
+        "Ascent" => 800,
+        "Descent" => -200,
+        "CapHeight" => 700,
+        "StemV" => 80,
+        "FontFile2" => Object::Reference(program),
+    });
+    let descendant = doc.add_object(dictionary! {
+        "Type" => "Font",
+        "Subtype" => "CIDFontType2",
+        "BaseFont" => "ABCDEF+MockTT",
+        "CIDSystemInfo" => dictionary! {
+            "Registry" => Object::String(b"Adobe".to_vec(), lopdf::StringFormat::Literal),
+            "Ordering" => Object::String(b"Identity".to_vec(), lopdf::StringFormat::Literal),
+            "Supplement" => 0,
+        },
+        "FontDescriptor" => Object::Reference(descriptor),
+        "CIDToGIDMap" => "Identity",
+    });
+    let descendant_array = doc.add_object(Object::Array(vec![Object::Reference(descendant)]));
+    let to_unicode = doc.add_object(Stream::new(dictionary! {}, TO_UNICODE.to_vec()));
+    let font = doc.add_object(dictionary! {
+        "Type" => "Font",
+        "Subtype" => "Type0",
+        "BaseFont" => "ABCDEF+MockTT",
+        "Encoding" => "Identity-H",
+        "DescendantFonts" => Object::Reference(descendant_array),
+        "ToUnicode" => Object::Reference(to_unicode),
+    });
+
+    let content_id = doc.add_object(Stream::new(
+        dictionary! {},
+        b"BT /C2_0 36 Tf 72 700 Td <00020003> Tj ET".to_vec(),
+    ));
+    let page = doc.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => Object::Reference(pages_id),
+        "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+        "Resources" => dictionary! { "Font" => dictionary! { "C2_0" => Object::Reference(font) } },
         "Contents" => Object::Reference(content_id),
     });
     doc.objects.insert(
@@ -382,6 +473,67 @@ fn issue_244_type1c_font_and_text_survive_parse_and_save() {
         assert!(
             dark > 100,
             "saved page has no visible Type1C text ink (only {dark} dark pixels; white={white})"
+        );
+    }
+}
+
+#[test]
+fn issue_244_type0_font_with_indirect_descendant_array_parses() {
+    let input = pdf_with_indirect_descendant_fonts();
+
+    if let Some(text) = text_with_pdftotext(&input) {
+        eprintln!("input pdftotext: {text:?}");
+        assert!(text.contains("AB"), "input fixture must contain its Type0 text");
+    }
+
+    let (doc, parse_warnings) = parse(&input);
+    let mut save_warnings = Vec::new();
+    let saved = doc.save(&PdfSaveOptions::default(), &mut save_warnings);
+    let save_warnings: Vec<String> = save_warnings.into_iter().map(|w| w.msg).collect();
+    let (reparsed, reparse_warnings) = parse(&saved);
+
+    eprintln!("parse warnings: {parse_warnings:?}");
+    eprintln!("save warnings: {save_warnings:?}");
+    eprintln!("reparse warnings: {reparse_warnings:?}");
+    eprintln!(
+        "fonts after parse: {}, after reparse: {}",
+        doc.resources.fonts.map.len(),
+        reparsed.resources.fonts.map.len()
+    );
+
+    for msg in parse_warnings
+        .iter()
+        .chain(save_warnings.iter())
+        .chain(reparse_warnings.iter())
+    {
+        assert!(
+            !msg.contains("missing DescendantFonts")
+                && !msg.contains("Cannot resolve descendant font")
+                && !msg.contains("has no parsable font program"),
+            "indirect DescendantFonts array was not resolved: {msg}"
+        );
+    }
+    assert_eq!(doc.resources.fonts.map.len(), 1, "parsed Type0 font was not kept");
+    assert_eq!(
+        reparsed.resources.fonts.map.len(),
+        1,
+        "the saved PDF lost the Type0 font"
+    );
+
+    if let Some(text) = text_with_pdftotext(&saved) {
+        eprintln!("saved pdftotext: {text:?}");
+        assert!(
+            text.contains("AB"),
+            "text of the Type0 font was lost after parse+save; pdftotext returned {text:?}"
+        );
+    }
+
+    if let Some(rendered) = render_with_pdftoppm(&saved) {
+        let (white, dark) = rendered.counts();
+        eprintln!("saved: white={:.4} dark={dark}", rendered.white_fraction());
+        assert!(
+            dark > 100,
+            "saved page has no visible Type0 text ink (only {dark} dark pixels; white={white})"
         );
     }
 }
