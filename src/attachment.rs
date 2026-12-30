@@ -227,11 +227,7 @@ pub(crate) fn read(doc: &Document, warnings: &mut Vec<PdfWarnMsg>) -> Vec<FileAt
 }
 
 fn resolve_dict<'a>(doc: &'a Document, object: &'a Object) -> Option<&'a LoDictionary> {
-    match object {
-        Object::Reference(id) => doc.get_dictionary(*id).ok(),
-        Object::Dictionary(d) => Some(d),
-        _ => None,
-    }
+    crate::object::dict(doc, object)
 }
 
 fn walk(
@@ -246,16 +242,26 @@ fn walk(
         warnings.push(PdfWarnMsg::warning(0, 0, "the /EmbeddedFiles name tree is too deep; the rest is left out".to_string()));
         return;
     }
-    if let Ok(Array(names)) = node.get(b"Names") {
+    if let Some(names) = node
+        .get(b"Names")
+        .ok()
+        .and_then(|names| crate::object::array(doc, names))
+    {
         for pair in names.chunks(2) {
             if let [_, value] = pair {
-                if let Some(attachment) = resolve_dict(doc, value).and_then(|spec| read_filespec(doc, spec, warnings)) {
+                if let Some(attachment) =
+                    resolve_dict(doc, value).and_then(|spec| read_filespec(doc, spec, warnings))
+                {
                     out.push(attachment);
                 }
             }
         }
     }
-    if let Ok(Array(kids)) = node.get(b"Kids") {
+    if let Some(kids) = node
+        .get(b"Kids")
+        .ok()
+        .and_then(|kids| crate::object::array(doc, kids))
+    {
         for kid in kids {
             if let Object::Reference(id) = kid {
                 if !visited.insert(*id) {
@@ -270,14 +276,14 @@ fn walk(
 }
 
 fn read_filespec(doc: &Document, spec: &LoDictionary, warnings: &mut Vec<PdfWarnMsg>) -> Option<FileAttachment> {
-    let text = |key: &[u8]| match spec.get(key) {
+    let text = |key: &[u8]| match spec.get(key).map(|obj| crate::object::resolve(doc, obj)) {
         Ok(Object::String(s, _)) => Some(crate::text_string::decode(s)),
         _ => None,
     };
     let name = text(b"UF").or_else(|| text(b"F")).unwrap_or_default();
     let ef = spec.get(b"EF").ok().and_then(|ef| resolve_dict(doc, ef))?;
-    let stream_id = ef.get(b"UF").or_else(|_| ef.get(b"F")).ok()?.as_reference().ok()?;
-    let stream = doc.get_object(stream_id).ok()?.as_stream().ok()?;
+    let stream_obj = ef.get(b"UF").or_else(|_| ef.get(b"F")).ok()?;
+    let stream = crate::object::stream(doc, stream_obj)?;
     let data = crate::deserialize::decode_stream(
         stream,
         crate::deserialize::MAX_STREAM_BYTES,
@@ -285,9 +291,9 @@ fn read_filespec(doc: &Document, spec: &LoDictionary, warnings: &mut Vec<PdfWarn
         0,
         warnings,
     )?;
-    let mime_type = match stream.dict.get(b"Subtype") {
-        Ok(Object::Name(n)) => String::from_utf8_lossy(n).into_owned(),
-        _ => default_mime_type(),
+    let mime_type = match stream.dict.get(b"Subtype").ok().and_then(|o| crate::object::name(doc, o)) {
+        Some(n) => String::from_utf8_lossy(n).into_owned(),
+        None => default_mime_type(),
     };
     let modification_date = stream
         .dict
@@ -295,13 +301,18 @@ fn read_filespec(doc: &Document, spec: &LoDictionary, warnings: &mut Vec<PdfWarn
         .ok()
         .and_then(|p| resolve_dict(doc, p))
         .and_then(|p| p.get(b"ModDate").ok())
+        .map(|d| crate::object::resolve(doc, d))
         .and_then(|d| match d {
             Object::String(s, _) => crate::date::parse_pdf_date(&String::from_utf8_lossy(s)).ok(),
             _ => None,
         });
-    let relationship = match spec.get(b"AFRelationship") {
-        Ok(Object::Name(n)) => AfRelationship::from_name(n),
-        _ => AfRelationship::Unspecified,
+    let relationship = match spec
+        .get(b"AFRelationship")
+        .ok()
+        .and_then(|obj| crate::object::name(doc, obj))
+    {
+        Some(n) => AfRelationship::from_name(n),
+        None => AfRelationship::Unspecified,
     };
     Some(FileAttachment {
         name,

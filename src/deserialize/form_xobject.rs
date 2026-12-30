@@ -261,7 +261,7 @@ fn read_form(
     let bbox = dict
         .get(b"BBox")
         .ok()
-        .and_then(|bbox| parse_rect(deref(doc, bbox)).ok())
+        .and_then(|bbox| parse_rect(doc, bbox).ok())
         .ok_or_else(|| "it has no usable /BBox".to_string())?;
     let matrix = match dict.get(b"Matrix") {
         Err(_) => None,

@@ -34,7 +34,7 @@ use lopdf::{
     Stream as LopdfStream,
 };
 
-use crate::object::{number, resolve as deref};
+use crate::object::{dict as dict_of, number, resolve as deref};
 
 use super::{
     convert_operations, decode_content, decode_limited, dictitem_from_lopdf_resolved,
@@ -168,12 +168,9 @@ pub(super) fn extract_patterns(
     let mut origin: BTreeMap<PatternId, Option<ObjectId>> = BTreeMap::new();
     for (obj, page_idx) in objs_to_search_for_resources {
         let page = page_idx.unwrap_or(0);
-        let dict = match obj {
-            Object::Dictionary(d) => Some(d),
-            Object::Reference(r) => doc.get_dictionary(*r).ok(),
-            _ => None,
+        let Some(dict) = dict_of(doc, obj) else {
+            continue;
         };
-        let Some(dict) = dict else { continue };
         let resources = match dict.get(b"Resources") {
             Ok(res) => get_dict_or_resolve_ref(
                 &format!("extract_patterns Resources page {page}"),
@@ -261,15 +258,11 @@ fn read_pattern(
     }
     ctx.patterns_left = ctx.patterns_left.saturating_sub(1);
 
-    let object = match value {
-        Object::Reference(r) => doc
-            .get_object(*r)
-            .map_err(|e| format!("the reference {r:?} does not resolve: {e}"))?,
-        other => other,
-    };
+    let object = crate::object::resolve(doc, value);
     let (dict, stream) = match object {
         Object::Stream(stream) => (&stream.dict, Some(stream)),
         Object::Dictionary(dict) => (dict, None),
+        Object::Reference(r) => return Err(format!("the reference {r:?} does not resolve")),
         _ => return Err("it is neither a dictionary nor a stream".to_string()),
     };
 
@@ -377,7 +370,7 @@ fn read_tiling(
     let bbox = dict
         .get(b"BBox")
         .ok()
-        .and_then(|bbox| parse_rect(deref(doc, bbox)).ok())
+        .and_then(|bbox| parse_rect(doc, bbox).ok())
         .ok_or_else(|| "it has no usable /BBox".to_string())?;
     if ![bbox.x.0, bbox.y.0, bbox.width.0, bbox.height.0]
         .iter()
@@ -600,7 +593,7 @@ fn read_shading_pattern(
         Ok(entry) => {
             let source = get_dict_or_resolve_ref("pattern /ExtGState", doc, entry, warnings, Some(page))
                 .ok_or_else(|| "its /ExtGState is not a dictionary".to_string())?;
-            let state = super::extgstate::parse_extgstate(source);
+            let state = super::extgstate::parse_extgstate(doc, source);
             if !extgstate_is_exact(source, &state) {
                 return Err("its /ExtGState has entries that are not modelled".to_string());
             }
@@ -726,11 +719,6 @@ fn category_dict<'a>(
     key: &[u8],
 ) -> Option<&'a LopdfDictionary> {
     dict_of(doc, resources.get(key).ok()?)
-}
-
-/// The dictionary behind `object`, which is a dictionary, a stream or a reference to one.
-fn dict_of<'a>(doc: &'a LopdfDocument, object: &'a Object) -> Option<&'a LopdfDictionary> {
-    crate::object::dict_of(deref(doc, object))
 }
 
 /// The integer entry `key` of `dict`.

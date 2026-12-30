@@ -259,7 +259,7 @@ fn page_index_of(doc: &Document) -> BTreeMap<ObjectId, usize> {
 }
 
 fn dict_of<'a>(doc: &'a Document, object: &'a Object) -> Option<&'a Dictionary> {
-    doc.dereference(object).ok()?.1.as_dict().ok()
+    crate::object::dict(doc, object)
 }
 
 /// The terminal fields under `/AcroForm /Fields`.
