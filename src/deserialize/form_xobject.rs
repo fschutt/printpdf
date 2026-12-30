@@ -34,13 +34,16 @@ use lopdf::{
     Dictionary as LopdfDictionary, Document as LopdfDocument, Object, ObjectId, Stream as LopdfStream,
 };
 
-use crate::object::{number, resolve as deref};
+use crate::object::resolve as deref;
 
-use super::pattern::{pattern_space_names, read_scope_patterns, PatternCtx};
+use super::pattern::{
+    category_dict, check_keys, extgstate_is_exact, integer, pattern_space_names, read_matrix,
+    read_scope_patterns, shading_is_exact, PatternCtx,
+};
 use super::{
-    convert_operations, decode_content, decode_limited, dictitem_from_lopdf_resolved, font_resources,
-    get_dict_or_resolve_ref, parse_rect, parse_xobjects_internal, parsefont, read_extgstates,
-    read_shadings, warn_if_budget_spent, Decoded, FontTextDecodeKind, InlineBudget,
+    convert_operations, decode_bounded_content, decode_content, dictitem_from_lopdf_resolved,
+    font_resources, get_dict_or_resolve_ref, parse_rect, parse_xobjects_internal, parsefont,
+    read_extgstates, read_shadings, warn_if_budget_spent, FontTextDecodeKind, InlineBudget,
     ParsedOrBuiltinFont, PdfWarnMsg, PendingXObject,
 };
 use crate::limits::{
@@ -244,16 +247,7 @@ fn read_form(
     warnings: &mut Vec<PdfWarnMsg>,
 ) -> Result<PendingForm, String> {
     let dict = &stream.dict;
-    if let Some(key) = dict
-        .iter()
-        .map(|(key, _)| key)
-        .find(|key| !FORM_KEYS.contains(&key.as_slice()))
-    {
-        return Err(format!(
-            "its dictionary has the entry /{}, which is not modelled",
-            String::from_utf8_lossy(key)
-        ));
-    }
+    check_keys(dict, FORM_KEYS, "its dictionary")?;
 
     let bbox = dict
         .get(b"BBox")
@@ -262,18 +256,11 @@ fn read_form(
         .ok_or_else(|| "it has no usable /BBox".to_string())?;
     let matrix = match dict.get(b"Matrix") {
         Err(_) => None,
-        Ok(matrix) => Some(
-            parse_matrix(deref(doc, matrix))
-                .ok_or_else(|| "its /Matrix is not six numbers".to_string())?,
-        ),
+        Ok(_) => Some(CurTransMat::Raw(read_matrix(doc, dict)?)),
     };
 
     let limit = ctx.bytes_left.min(MAX_STREAM_BYTES);
-    let content = match decode_limited(stream, limit) {
-        Decoded::Data(data) => data,
-        Decoded::Undecodable => return Err("its content stream cannot be decoded".to_string()),
-        Decoded::TooLarge => return Err("its content stream is too large".to_string()),
-    };
+    let content = decode_bounded_content(stream, limit)?;
     ctx.bytes_left = ctx.bytes_left.saturating_sub(content.len());
     let operations = decode_content(&content)?;
 
@@ -335,11 +322,6 @@ fn read_form(
             extra.insert((*key).to_string(), inline(doc, object, &mut ctx.budget));
         }
     }
-    let integer = |key: &[u8]| {
-        dict.get(key)
-            .ok()
-            .and_then(|object| deref(doc, object).as_i64().ok())
-    };
     let form_name = match dict.get(b"Name").ok().map(|object| deref(doc, object)) {
         Some(Object::String(bytes, _)) | Some(Object::Name(bytes)) => {
             Some(String::from_utf8_lossy(bytes).into_owned())
@@ -380,8 +362,8 @@ fn read_form(
             metadata: None,
             piece_info: None,
             last_modified: None,
-            struct_parent: integer(b"StructParent"),
-            struct_parents: integer(b"StructParents"),
+            struct_parent: integer(doc, dict, b"StructParent"),
+            struct_parents: integer(doc, dict, b"StructParents"),
             opi: None,
             oc: None,
             name: form_name,
@@ -424,16 +406,7 @@ fn read_scope(
     ctx: &mut XObjectCtx<'_>,
     warnings: &mut Vec<PdfWarnMsg>,
 ) -> Result<FormScope, String> {
-    if let Some(key) = resources
-        .iter()
-        .map(|(key, _)| key)
-        .find(|key| !RESOURCE_KEYS.contains(&key.as_slice()))
-    {
-        return Err(format!(
-            "its /Resources has the entry /{}, which is not modelled",
-            String::from_utf8_lossy(key)
-        ));
-    }
+    check_keys(resources, RESOURCE_KEYS, "its /Resources")?;
 
     let fonts =
         parsefont::parse_fonts_enhanced(doc, resources, warnings, Some(page), &BTreeMap::new());
@@ -504,21 +477,6 @@ fn check_content(ops: &[Op], scope: Option<ScopeNames<'_>>) -> Result<(), String
     Ok(())
 }
 
-/// `[a b c d e f]` as a matrix.
-fn parse_matrix(object: &Object) -> Option<CurTransMat> {
-    let Object::Array(entries) = object else {
-        return None;
-    };
-    let mut matrix = [0.0f32; 6];
-    if entries.len() != matrix.len() {
-        return None;
-    }
-    for (slot, entry) in matrix.iter_mut().zip(entries) {
-        *slot = number(entry)?;
-    }
-    Some(CurTransMat::Raw(matrix))
-}
-
 /// A copy of `object` with the references in it resolved, within the budget of the document.
 fn inline(doc: &LopdfDocument, object: &Object, budget: &mut InlineBudget) -> DictItem {
     dictitem_from_lopdf_resolved(doc, object, 0, &mut Vec::new(), budget)
@@ -531,16 +489,6 @@ fn is_plain_transparency_group(group: &DictItem) -> bool {
     };
     map.keys().all(|key| key == "Type" || key == "S")
         && matches!(map.get("S"), Some(DictItem::Name(name)) if name.as_slice() == b"Transparency")
-}
-
-/// The dictionary of the resource category `key`.
-fn category_dict<'a>(
-    doc: &'a LopdfDocument,
-    resources: &'a LopdfDictionary,
-    key: &[u8],
-) -> Option<&'a LopdfDictionary> {
-    let object = resources.get(key).ok()?;
-    get_dict_or_resolve_ref("form resources", doc, object, &mut Vec::new(), None)
 }
 
 /// Keeps the graphics states that the typed map cannot write again without loss (an entry the
@@ -565,11 +513,7 @@ fn keep_lossy_extgstates(
         else {
             continue;
         };
-        let written = crate::graphics::extgstate_to_dict(state);
-        if source
-            .iter()
-            .any(|(key, _)| key.as_slice() != b"Type" && !written.has(key))
-        {
+        if !extgstate_is_exact(source, state) {
             kept.insert(name.0.clone(), inline(doc, entry, budget));
         }
     }
@@ -595,11 +539,8 @@ fn keep_unmodelled_shadings(
         let name = String::from_utf8_lossy(key).into_owned();
         let lossy = match typed.get(&ShadingId(name.clone())) {
             None => true,
-            Some(shading) => {
-                let written = shading.to_dict();
-                get_dict_or_resolve_ref("form shading", doc, entry, &mut Vec::new(), None)
-                    .is_none_or(|source| source.iter().any(|(key, _)| !written.has(key)))
-            }
+            Some(shading) => get_dict_or_resolve_ref("form shading", doc, entry, &mut Vec::new(), None)
+                .is_none_or(|source| !shading_is_exact(doc, source, shading)),
         };
         if lossy {
             kept.insert(name, inline(doc, entry, budget));

@@ -37,9 +37,10 @@ use lopdf::{
 use crate::object::{dict as dict_of, number, resolve as deref};
 
 use super::{
-    convert_operations, decode_content, decode_limited, dictitem_from_lopdf_resolved,
+    convert_operations, decode_content, dictitem_from_lopdf_resolved,
     font_resources, get_dict_or_resolve_ref, parse_rect, parse_shading_dict, parsefont,
-    read_extgstates, read_shadings, resource_dicts, Decoded, InlineBudget, PdfWarnMsg,
+    decode_bounded_content, read_extgstates, read_shadings, resource_dicts, InlineBudget,
+    PdfWarnMsg,
 };
 use crate::{
     pattern::{PatternPaintType, IDENTITY_MATRIX},
@@ -371,11 +372,7 @@ fn read_tiling(
     let matrix = read_matrix(doc, dict)?;
 
     let limit = ctx.bytes_left.min(MAX_STREAM_BYTES);
-    let content = match decode_limited(stream, limit) {
-        Decoded::Data(data) => data,
-        Decoded::Undecodable => return Err("its content stream cannot be decoded".to_string()),
-        Decoded::TooLarge => return Err("its content stream is too large".to_string()),
-    };
+    let content = decode_bounded_content(stream, limit)?;
     ctx.bytes_left = ctx.bytes_left.saturating_sub(content.len());
     let operations = decode_content(&content)?;
 
@@ -590,7 +587,7 @@ fn read_shading_pattern(
 }
 
 /// Whether writing `state` gives every entry of `source`.
-fn extgstate_is_exact(source: &LopdfDictionary, state: &ExtendedGraphicsState) -> bool {
+pub(super) fn extgstate_is_exact(source: &LopdfDictionary, state: &ExtendedGraphicsState) -> bool {
     let written = crate::graphics::extgstate_to_dict(state);
     source
         .iter()
@@ -599,7 +596,7 @@ fn extgstate_is_exact(source: &LopdfDictionary, state: &ExtendedGraphicsState) -
 
 /// Whether writing `shading` gives what `source` says: no entries beyond the ones that are
 /// written, the color space DeviceRGB or DeviceGray, and functions that are read exactly.
-fn shading_is_exact(doc: &LopdfDocument, source: &LopdfDictionary, shading: &Shading) -> bool {
+pub(super) fn shading_is_exact(doc: &LopdfDocument, source: &LopdfDictionary, shading: &Shading) -> bool {
     let written = shading.to_dict();
     if !source.iter().all(|(key, _)| written.has(key)) {
         return false;
@@ -660,27 +657,20 @@ fn function_is_exact(doc: &LopdfDocument, f: &LopdfDictionary, allow_type3: bool
 }
 
 /// `/Matrix` as six numbers, the identity when there is none.
-fn read_matrix(doc: &LopdfDocument, dict: &LopdfDictionary) -> Result<[f32; 6], String> {
+pub(super) fn read_matrix(doc: &LopdfDocument, dict: &LopdfDictionary) -> Result<[f32; 6], String> {
     let Ok(object) = dict.get(b"Matrix") else {
         return Ok(IDENTITY_MATRIX);
     };
-    let Object::Array(entries) = deref(doc, object) else {
-        return Err("its /Matrix is not an array".to_string());
-    };
-    let mut matrix = [0.0f32; 6];
-    if entries.len() != matrix.len() {
-        return Err("its /Matrix is not six numbers".to_string());
-    }
-    for (slot, entry) in matrix.iter_mut().zip(entries) {
-        *slot = number(deref(doc, entry))
-            .filter(|v| v.is_finite())
-            .ok_or_else(|| "its /Matrix is not six finite numbers".to_string())?;
+    let matrix = crate::object::number_array::<6>(doc, object)
+        .ok_or_else(|| "its /Matrix is not six numbers".to_string())?;
+    if !matrix.iter().all(|v| v.is_finite()) {
+        return Err("its /Matrix is not six finite numbers".to_string());
     }
     Ok(matrix)
 }
 
 /// Whether every key of `dict` is in `allowed`.
-fn check_keys(dict: &LopdfDictionary, allowed: &[&[u8]], what: &str) -> Result<(), String> {
+pub(super) fn check_keys(dict: &LopdfDictionary, allowed: &[&[u8]], what: &str) -> Result<(), String> {
     match dict
         .iter()
         .map(|(key, _)| key)
@@ -695,7 +685,7 @@ fn check_keys(dict: &LopdfDictionary, allowed: &[&[u8]], what: &str) -> Result<(
 }
 
 /// The dictionary of the resource category `key`.
-fn category_dict<'a>(
+pub(super) fn category_dict<'a>(
     doc: &'a LopdfDocument,
     resources: &'a LopdfDictionary,
     key: &[u8],
@@ -704,8 +694,6 @@ fn category_dict<'a>(
 }
 
 /// The integer entry `key` of `dict`.
-fn integer(doc: &LopdfDocument, dict: &LopdfDictionary, key: &[u8]) -> Option<i64> {
-    dict.get(key)
-        .ok()
-        .and_then(|object| deref(doc, object).as_i64().ok())
+pub(super) fn integer(doc: &LopdfDocument, dict: &LopdfDictionary, key: &[u8]) -> Option<i64> {
+    crate::object::integer(doc, dict.get(key).ok()?)
 }

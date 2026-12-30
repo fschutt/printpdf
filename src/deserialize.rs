@@ -1408,6 +1408,19 @@ fn decode_limited(stream: &LopdfStream, limit: usize) -> Decoded {
     }
 }
 
+/// Decodes the content of a form or pattern stream within `limit`: the error says whether the
+/// filter could not be undone or the stream is larger than the limit.
+pub(super) fn decode_bounded_content(
+    stream: &LopdfStream,
+    limit: usize,
+) -> Result<Vec<u8>, String> {
+    match decode_limited(stream, limit) {
+        Decoded::Data(data) => Ok(data),
+        Decoded::Undecodable => Err("its content stream cannot be decoded".to_string()),
+        Decoded::TooLarge => Err("its content stream is too large".to_string()),
+    }
+}
+
 /// The decoded bytes of `stream`, or its stored bytes when a filter cannot be undone. Pushes a
 /// warning that names `what` and returns `None` when the decoded data is larger than `limit`
 /// bytes.
