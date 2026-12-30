@@ -110,7 +110,7 @@ use crate::{
     xobject::{ExternalStream, ExternalXObject},
     BuiltinFont, BuiltinOrExternalFontId, Color, DictItem, ExtendedGraphicsState,
     ExtendedGraphicsStateId, ExtendedGraphicsStateMap, FontId, LayerInternalId, Line,
-    LineDashPattern, LinePoint, LinkAnnotation, Op, PageAnnotId, PageAnnotMap, PaintMode,
+    LineCapStyle, LineDashPattern, LineJoinStyle, LinePoint, LinkAnnotation, Op, PageAnnotId, PageAnnotMap, PaintMode,
     PdfDocument, PdfDocumentInfo, PdfFontMap, PdfLayerMap, PdfMetadata, PdfPage, PdfResources,
     Point, Polygon, PolygonRing, Pt, RawImage, Rect, RenderingIntent, TextMatrix,
     TextRenderingMode, WindingOrder, XObject, XObjectId, XObjectMap,
@@ -2901,6 +2901,123 @@ fn open_marked_content(
     state.untracked_marked_content = state.untracked_marked_content.saturating_add(1);
 }
 
+/// The single operand of a one-operand operator, with a warning when the count is wrong.
+fn one_operand<'a>(
+    op: &'a lopdf::content::Operation,
+    page: usize,
+    op_id: usize,
+    warnings: &mut Vec<PdfWarnMsg>,
+) -> Option<&'a lopdf::Object> {
+    match op.operands.as_slice() {
+        [operand] => Some(operand),
+        _ => {
+            warnings.push(PdfWarnMsg::error(
+                page,
+                op_id,
+                format!("{} expects 1 operand", op.operator),
+            ));
+            None
+        }
+    }
+}
+
+/// The name that is the single operand of an operator, with a warning when it is missing or not
+/// a name.
+fn one_name(
+    op: &lopdf::content::Operation,
+    page: usize,
+    op_id: usize,
+    warnings: &mut Vec<PdfWarnMsg>,
+) -> Option<String> {
+    let operand = one_operand(op, page, op_id, warnings)?;
+    match as_name(operand) {
+        Some(name) => Some(name),
+        None => {
+            warnings.push(PdfWarnMsg::error(
+                page,
+                op_id,
+                format!("{} operand is not a name", op.operator),
+            ));
+            None
+        }
+    }
+}
+
+/// A device colour from one, three or four components: gray, RGB or CMYK.
+fn color_from_floats(floats: &[f32]) -> Option<Color> {
+    match floats {
+        [gray] => Some(Color::Greyscale(crate::Greyscale {
+            percent: *gray,
+            icc_profile: None,
+        })),
+        [r, g, b] => Some(Color::Rgb(crate::Rgb {
+            r: *r,
+            g: *g,
+            b: *b,
+            icc_profile: None,
+        })),
+        [c, m, y, k] => Some(Color::Cmyk(crate::Cmyk {
+            c: *c,
+            m: *m,
+            y: *y,
+            k: *k,
+            icc_profile: None,
+        })),
+        _ => None,
+    }
+}
+
+/// A device colour from operator operands, for the `sc`/`scn`/`SC`/`SCN` operators.
+fn color_from_operands(operands: &[lopdf::Object]) -> Option<Color> {
+    match operands {
+        [gray] => color_from_floats(&[to_f32(gray)]),
+        [r, g, b] => color_from_floats(&[to_f32(r), to_f32(g), to_f32(b)]),
+        [c, m, y, k] => color_from_floats(&[to_f32(c), to_f32(m), to_f32(y), to_f32(k)]),
+        _ => None,
+    }
+}
+
+/// Sets the fill or outline colour.
+fn set_color(stroke: bool, col: Color) -> Op {
+    if stroke {
+        Op::SetOutlineColor { col }
+    } else {
+        Op::SetFillColor { col }
+    }
+}
+
+/// Ends the current path with `paint` and winding rule, closing it first when `close` is set.
+fn finish_path(
+    state: &mut PageState,
+    paint: PaintMode,
+    winding: WindingOrder,
+    close: bool,
+) -> Option<Op> {
+    if close {
+        state.path_builder.close_path();
+    }
+    let path = state.path_builder.build(paint, winding);
+    let op = (!path.subpaths.is_empty()).then(|| path_to_op(&path));
+    state.path_builder.clear();
+    op
+}
+
+fn line_cap_style(number: f32) -> LineCapStyle {
+    match number.round() as i64 {
+        1 => LineCapStyle::Round,
+        2 => LineCapStyle::ProjectingSquare,
+        _ => LineCapStyle::Butt,
+    }
+}
+
+fn line_join_style(number: f32) -> LineJoinStyle {
+    match number.round() as i64 {
+        1 => LineJoinStyle::Round,
+        2 => LineJoinStyle::Bevel,
+        _ => LineJoinStyle::Miter,
+    }
+}
+
 /// Converts one content stream operator into zero or more [`Op`]s.
 ///
 /// `state` carries the current font, text position and open path between calls: path operators
@@ -2956,104 +3073,28 @@ pub fn parse_op(
             out_ops.push(Op::RestoreGraphicsState);
         }
         "MP" => {
-            let [operand] = op.operands.as_slice() else {
-                warnings.push(PdfWarnMsg::error(
-                    page,
-                    op_id,
-                    "MP expects 1 operand".to_string(),
-                ));
+            let Some(id) = one_name(op, page, op_id, warnings) else {
                 return Ok(Vec::new());
             };
-
-            let id = match as_name(operand) {
-                Some(name) => name,
-                None => {
-                    warnings.push(PdfWarnMsg::error(
-                        page,
-                        op_id,
-                        "MP operand is not a name".to_string(),
-                    ));
-                    return Ok(Vec::new());
-                }
-            };
-
             out_ops.push(Op::Marker { id });
         }
-        "CS" => {
-            let [operand] = op.operands.as_slice() else {
-                warnings.push(PdfWarnMsg::error(
-                    page,
-                    op_id,
-                    "CS expects 1 operand".to_string(),
-                ));
+        "CS" | "cs" => {
+            let Some(id) = one_name(op, page, op_id, warnings) else {
                 return Ok(Vec::new());
             };
-
-            let id = match as_name(operand) {
-                Some(name) => name,
-                None => {
-                    warnings.push(PdfWarnMsg::error(
-                        page,
-                        op_id,
-                        "CS operand is not a name".to_string(),
-                    ));
-                    return Ok(Vec::new());
-                }
-            };
-
-            // The pattern color space is implied by `Op::SetOutlinePattern`.
+            // The pattern color space is implied by `SetOutlinePattern` / `SetFillPattern`.
             if id == "Pattern" || state.pattern_spaces.contains(&id) {
                 return Ok(Vec::new());
             }
-            out_ops.push(Op::SetColorSpaceStroke { id });
-        }
-        "cs" => {
-            let [operand] = op.operands.as_slice() else {
-                warnings.push(PdfWarnMsg::error(
-                    page,
-                    op_id,
-                    "cs expects 1 operand".to_string(),
-                ));
-                return Ok(Vec::new());
-            };
-
-            let id = match as_name(operand) {
-                Some(name) => name,
-                None => {
-                    warnings.push(PdfWarnMsg::error(
-                        page,
-                        op_id,
-                        "cs operand is not a name".to_string(),
-                    ));
-                    return Ok(Vec::new());
-                }
-            };
-
-            // The pattern color space is implied by `Op::SetFillPattern`.
-            if id == "Pattern" || state.pattern_spaces.contains(&id) {
-                return Ok(Vec::new());
+            if op.operator == "CS" {
+                out_ops.push(Op::SetColorSpaceStroke { id });
+            } else {
+                out_ops.push(Op::SetColorSpaceFill { id });
             }
-            out_ops.push(Op::SetColorSpaceFill { id });
         }
         "ri" => {
-            let [operand] = op.operands.as_slice() else {
-                warnings.push(PdfWarnMsg::error(
-                    page,
-                    op_id,
-                    "ri expects 1 operand".to_string(),
-                ));
+            let Some(intent) = one_name(op, page, op_id, warnings) else {
                 return Ok(Vec::new());
-            };
-            let intent = match as_name(operand) {
-                Some(i) => i,
-                None => {
-                    warnings.push(PdfWarnMsg::error(
-                        page,
-                        op_id,
-                        "ri operand is not a name".to_string(),
-                    ));
-                    return Ok(Vec::new());
-                }
             };
             let intent = match intent.as_str() {
                 "AbsoluteColorimetric" => RenderingIntent::AbsoluteColorimetric,
@@ -3074,125 +3115,56 @@ pub fn parse_op(
             };
             out_ops.push(Op::SetRenderingIntent { intent });
         }
-        "rg" => {
+        "rg" | "RG" => {
+            let stroke = op.operator == "RG";
             if let [r, g, b] = op.operands.as_slice() {
-                let r = to_f32(r);
-                let g = to_f32(g);
-                let b = to_f32(b);
-                out_ops.push(Op::SetFillColor {
-                    col: Color::Rgb(crate::Rgb {
-                        r,
-                        g,
-                        b,
-                        icc_profile: None,
-                    }),
+                let col = Color::Rgb(crate::Rgb {
+                    r: to_f32(r),
+                    g: to_f32(g),
+                    b: to_f32(b),
+                    icc_profile: None,
                 });
+                out_ops.push(set_color(stroke, col));
             } else {
                 warnings.push(PdfWarnMsg::error(
                     page,
                     op_id,
-                    "Warning: 'rg' expects 3 operands".to_string(),
+                    format!("Warning: '{}' expects 3 operands", op.operator),
                 ));
             }
         }
-        "RG" => {
-            if let [r, g, b] = op.operands.as_slice() {
-                let r = to_f32(r);
-                let g = to_f32(g);
-                let b = to_f32(b);
-                out_ops.push(Op::SetOutlineColor {
-                    col: Color::Rgb(crate::Rgb {
-                        r,
-                        g,
-                        b,
-                        icc_profile: None,
-                    }),
-                });
-            } else {
-                warnings.push(PdfWarnMsg::error(
-                    page,
-                    op_id,
-                    "Warning: 'RG' expects 3 operands".to_string(),
-                ));
-            }
-        }
-        "k" => {
+        "k" | "K" => {
+            let stroke = op.operator == "K";
             if let [c, m, y, k] = op.operands.as_slice() {
-                let c = to_f32(c);
-                let m = to_f32(m);
-                let y = to_f32(y);
-                let k = to_f32(k);
-                out_ops.push(Op::SetFillColor {
-                    col: Color::Cmyk(crate::Cmyk {
-                        c,
-                        m,
-                        y,
-                        k,
-                        icc_profile: None,
-                    }),
+                let col = Color::Cmyk(crate::Cmyk {
+                    c: to_f32(c),
+                    m: to_f32(m),
+                    y: to_f32(y),
+                    k: to_f32(k),
+                    icc_profile: None,
                 });
+                out_ops.push(set_color(stroke, col));
             } else {
                 warnings.push(PdfWarnMsg::error(
                     page,
                     op_id,
-                    "Warning: 'k' expects 4 operands".to_string(),
+                    format!("Warning: '{}' expects 4 operands", op.operator),
                 ));
             }
         }
-        "K" => {
-            if let [c, m, y, k] = op.operands.as_slice() {
-                let c = to_f32(c);
-                let m = to_f32(m);
-                let y = to_f32(y);
-                let k = to_f32(k);
-                out_ops.push(Op::SetOutlineColor {
-                    col: Color::Cmyk(crate::Cmyk {
-                        c,
-                        m,
-                        y,
-                        k,
-                        icc_profile: None,
-                    }),
-                });
-            } else {
-                warnings.push(PdfWarnMsg::error(
-                    page,
-                    op_id,
-                    "Warning: 'K' expects 4 operands".to_string(),
-                ));
-            }
-        }
-        "g" => {
+        "g" | "G" => {
+            let stroke = op.operator == "G";
             if let [gray] = op.operands.as_slice() {
-                let gray = to_f32(gray);
-                out_ops.push(Op::SetFillColor {
-                    col: Color::Greyscale(crate::Greyscale {
-                        percent: gray,
-                        icc_profile: None,
-                    }),
+                let col = Color::Greyscale(crate::Greyscale {
+                    percent: to_f32(gray),
+                    icc_profile: None,
                 });
+                out_ops.push(set_color(stroke, col));
             } else {
                 warnings.push(PdfWarnMsg::error(
                     page,
                     op_id,
-                    "Warning: 'g' expects 1 operand".to_string(),
-                ));
-            }
-        }
-        "G" => {
-            if let [gray] = op.operands.as_slice() {
-                let gray = to_f32(gray);
-                out_ops.push(Op::SetOutlineColor {
-                    col: Color::Greyscale(crate::Greyscale {
-                        percent: gray,
-                        icc_profile: None,
-                    }),
-                });
-            } else {
-                warnings.push(PdfWarnMsg::error(
-                    page,
-                    op_id,
-                    "Warning: 'G' expects 1 operand".to_string(),
+                    format!("Warning: '{}' expects 1 operand", op.operator),
                 ));
             }
         }
@@ -3381,26 +3353,15 @@ pub fn parse_op(
             }
         }
         "Tc" => {
-            let [operand] = op.operands.as_slice() else {
-                warnings.push(PdfWarnMsg::error(
-                    page,
-                    op_id,
-                    "Tc expects 1 operand".to_string(),
-                ));
+            let Some(operand) = one_operand(op, page, op_id, warnings) else {
                 return Ok(Vec::new());
             };
-            let spacing = to_f32(operand);
             out_ops.push(Op::SetCharacterSpacing {
-                multiplier: spacing,
+                multiplier: to_f32(operand),
             });
         }
         "Tr" => {
-            let [operand] = op.operands.as_slice() else {
-                warnings.push(PdfWarnMsg::error(
-                    page,
-                    op_id,
-                    "Tr expects 1 operand".to_string(),
-                ));
+            let Some(operand) = one_operand(op, page, op_id, warnings) else {
                 return Ok(Vec::new());
             };
             let mode = match operand {
@@ -3420,27 +3381,9 @@ pub fn parse_op(
             });
         }
         "gs" => {
-            let [operand] = op.operands.as_slice() else {
-                warnings.push(PdfWarnMsg::error(
-                    page,
-                    op_id,
-                    "gs expects 1 operand".to_string(),
-                ));
+            let Some(gs_name) = one_name(op, page, op_id, warnings) else {
                 return Ok(Vec::new());
             };
-
-            let gs_name = match as_name(operand) {
-                Some(name) => name,
-                None => {
-                    warnings.push(PdfWarnMsg::error(
-                        page,
-                        op_id,
-                        "gs operand is not a name".to_string(),
-                    ));
-                    return Ok(Vec::new());
-                }
-            };
-
             out_ops.push(Op::LoadGraphicsState {
                 gs: ExtendedGraphicsStateId(gs_name),
             });
@@ -3593,24 +3536,8 @@ pub fn parse_op(
             open_marked_content(state, marked_content_nm, page, op_id, warnings);
         }
         "BMC" => {
-            let [operand] = op.operands.as_slice() else {
-                warnings.push(PdfWarnMsg::error(
-                    page,
-                    op_id,
-                    "BMC expects 1 operand".to_string(),
-                ));
+            let Some(marked_content_nm) = one_name(op, page, op_id, warnings) else {
                 return Ok(Vec::new());
-            };
-            let marked_content_nm = match as_name(operand) {
-                Some(t) => t,
-                None => {
-                    warnings.push(PdfWarnMsg::error(
-                        page,
-                        op_id,
-                        "BMC operand is not a name".to_string(),
-                    ));
-                    return Ok(Vec::new());
-                }
             };
             out_ops.push(Op::BeginMarkedContent {
                 tag: marked_content_nm.clone(),
@@ -3778,144 +3705,54 @@ pub fn parse_op(
                 ));
             }
         }
-        "S" => {
-            // Stroke - doesn't close the path
-            let path = state
-                .path_builder
-                .build(PaintMode::Stroke, WindingOrder::NonZero);
-            if !path.subpaths.is_empty() {
-                out_ops.push(path_to_op(&path));
+        "S" | "s" | "f" | "f*" | "B" | "B*" | "b" | "b*" => {
+            let (paint, winding, close) = match op.operator.as_str() {
+                "S" => (PaintMode::Stroke, WindingOrder::NonZero, false),
+                "s" => (PaintMode::Stroke, WindingOrder::NonZero, true),
+                "f" => (PaintMode::Fill, WindingOrder::NonZero, false),
+                "f*" => (PaintMode::Fill, WindingOrder::EvenOdd, false),
+                "B" => (PaintMode::FillStroke, WindingOrder::NonZero, false),
+                "B*" => (PaintMode::FillStroke, WindingOrder::EvenOdd, false),
+                "b" => (PaintMode::FillStroke, WindingOrder::NonZero, true),
+                _ => (PaintMode::FillStroke, WindingOrder::EvenOdd, true),
+            };
+            if let Some(painted) = finish_path(state, paint, winding, close) {
+                out_ops.push(painted);
             }
-            state.path_builder.clear();
-        }
-        "f" => {
-            // Fill with non-zero winding rule
-            let path = state
-                .path_builder
-                .build(PaintMode::Fill, WindingOrder::NonZero);
-            if !path.subpaths.is_empty() {
-                out_ops.push(path_to_op(&path));
-            }
-            state.path_builder.clear();
-        }
-        "f*" => {
-            // Fill with even-odd winding rule
-            let path = state
-                .path_builder
-                .build(PaintMode::Fill, WindingOrder::EvenOdd);
-            if !path.subpaths.is_empty() {
-                out_ops.push(path_to_op(&path));
-            }
-            state.path_builder.clear();
-        }
-        "B" => {
-            // Fill and stroke with non-zero winding
-            let path = state
-                .path_builder
-                .build(PaintMode::FillStroke, WindingOrder::NonZero);
-            if !path.subpaths.is_empty() {
-                out_ops.push(path_to_op(&path));
-            }
-            state.path_builder.clear();
-        }
-        "B*" => {
-            // Fill and stroke with even-odd winding
-            let path = state
-                .path_builder
-                .build(PaintMode::FillStroke, WindingOrder::EvenOdd);
-            if !path.subpaths.is_empty() {
-                out_ops.push(path_to_op(&path));
-            }
-            state.path_builder.clear();
-        }
-        "b" => {
-            // Close, fill, and stroke with non-zero winding
-            state.path_builder.close_path();
-            let path = state
-                .path_builder
-                .build(PaintMode::FillStroke, WindingOrder::NonZero);
-            if !path.subpaths.is_empty() {
-                out_ops.push(path_to_op(&path));
-            }
-            state.path_builder.clear();
-        }
-        "b*" => {
-            // Close, fill, and stroke with even-odd winding
-            state.path_builder.close_path();
-            let path = state
-                .path_builder
-                .build(PaintMode::FillStroke, WindingOrder::EvenOdd);
-            if !path.subpaths.is_empty() {
-                out_ops.push(path_to_op(&path));
-            }
-            state.path_builder.clear();
-        }
-        "s" => {
-            // Close and stroke
-            state.path_builder.close_path();
-            let path = state
-                .path_builder
-                .build(PaintMode::Stroke, WindingOrder::NonZero);
-            if !path.subpaths.is_empty() {
-                out_ops.push(path_to_op(&path));
-            }
-            state.path_builder.clear();
         }
         "n" => {
             // End path without filling or stroking (a preceding `W` / `W*`
             // already took it as the clip).
             state.path_builder.clear();
         }
-        "W" => {
-            // Set clip path using non-zero winding rule. `W` does not consume the path, so a
-            // second `W` on a growing path would emit the whole path again and the output would
-            // grow with the square of the input: a path is clipped once.
+        "W" | "W*" => {
+            // Clip path with the non-zero or even-odd rule. `W` does not consume the path, so
+            // clipping twice on a growing path would grow the output quadratically; a path is
+            // clipped once and the stored path is cleared by the painting operator or `n`.
+            let even_odd = op.operator == "W*";
+            let winding = if even_odd {
+                WindingOrder::EvenOdd
+            } else {
+                WindingOrder::NonZero
+            };
             if state.path_builder.clip_emitted {
                 warnings.push(PdfWarnMsg::warning(
                     page,
                     op_id,
-                    "'W' on a path that is already clipped; skipped".to_string(),
+                    format!("'{}' on a path that is already clipped; skipped", op.operator),
                 ));
             } else {
-                let path = state
-                    .path_builder
-                    .build(PaintMode::Clip, WindingOrder::NonZero);
-                if !path.subpaths.is_empty() {
+                let path = state.path_builder.build(PaintMode::Clip, winding);
+                let after_rect = even_odd
+                    && out_ops
+                        .last()
+                        .is_some_and(|last| matches!(last, Op::DrawRectangle { .. }));
+                if !path.subpaths.is_empty() || after_rect {
                     out_ops.push(path_to_op(&path));
                     state.path_builder.clip_emitted = true;
                 }
             }
-            // Note: We don't clear the path here since clipping doesn't consume the path
-            state
-                .rectangle_builder
-                .set_winding_order(WindingOrder::NonZero);
-        }
-        "W*" => {
-            // Set clip path using even-odd winding rule; a path is clipped once (see `W`).
-            if state.path_builder.clip_emitted {
-                warnings.push(PdfWarnMsg::warning(
-                    page,
-                    op_id,
-                    "'W*' on a path that is already clipped; skipped".to_string(),
-                ));
-            } else {
-                let path = state
-                    .path_builder
-                    .build(PaintMode::Clip, WindingOrder::EvenOdd);
-                if !path.subpaths.is_empty()
-                    || out_ops.last().is_some_and(|last_op| match last_op {
-                        Op::DrawRectangle { .. } => true,
-                        _ => false,
-                    })
-                {
-                    out_ops.push(path_to_op(&path));
-                    state.path_builder.clip_emitted = true;
-                }
-            }
-            // Note: We don't clear the path here since clipping doesn't consume the path
-            state
-                .rectangle_builder
-                .set_winding_order(WindingOrder::EvenOdd);
+            state.rectangle_builder.set_winding_order(winding);
         }
 
         "w" => {
@@ -3937,28 +3774,18 @@ pub fn parse_op(
         "j" => {
             // "0 j" => miter join, "1 j" => round join, "2 j" => bevel
             if let Some(val) = op.operands.first() {
-                let style_num = to_f32(val).round() as i64;
-                let style = match style_num {
-                    0 => crate::graphics::LineJoinStyle::Miter,
-                    1 => crate::graphics::LineJoinStyle::Round,
-                    2 => crate::graphics::LineJoinStyle::Bevel,
-                    _ => crate::graphics::LineJoinStyle::Miter, // fallback
-                };
-                out_ops.push(Op::SetLineJoinStyle { join: style });
+                out_ops.push(Op::SetLineJoinStyle {
+                    join: line_join_style(to_f32(val)),
+                });
             }
         }
 
         "J" => {
             // "0 J" => butt cap, "1 J" => round cap, "2 J" => projecting square
             if let Some(val) = op.operands.first() {
-                let style_num = to_f32(val).round() as i64;
-                let style = match style_num {
-                    0 => crate::graphics::LineCapStyle::Butt,
-                    1 => crate::graphics::LineCapStyle::Round,
-                    2 => crate::graphics::LineCapStyle::ProjectingSquare,
-                    _ => crate::graphics::LineCapStyle::Butt, // fallback
-                };
-                out_ops.push(Op::SetLineCapStyle { cap: style });
+                out_ops.push(Op::SetLineCapStyle {
+                    cap: line_cap_style(to_f32(val)),
+                });
             }
         }
 
@@ -3985,37 +3812,24 @@ pub fn parse_op(
             };
             let id = crate::PatternId(String::from_utf8_lossy(name).into_owned());
             let floats = components.iter().map(to_f32).collect::<Vec<_>>();
-            let color = match floats.as_slice() {
-                [] => None,
-                [gray] => Some(Color::Greyscale(crate::Greyscale {
-                    percent: *gray,
-                    icc_profile: None,
-                })),
-                [r, g, b] => Some(Color::Rgb(crate::Rgb {
-                    r: *r,
-                    g: *g,
-                    b: *b,
-                    icc_profile: None,
-                })),
-                [c, m, y, k] => Some(Color::Cmyk(crate::Cmyk {
-                    c: *c,
-                    m: *m,
-                    y: *y,
-                    k: *k,
-                    icc_profile: None,
-                })),
-                other => {
-                    warnings.push(PdfWarnMsg::warning(
-                        page,
-                        op_id,
-                        format!(
-                            "{} sets a pattern with {} color components, which is not 1, 3 or 4; \
-                             the color is dropped",
-                            op.operator,
-                            other.len()
-                        ),
-                    ));
-                    None
+            let color = if floats.is_empty() {
+                None
+            } else {
+                match color_from_floats(&floats) {
+                    Some(color) => Some(color),
+                    None => {
+                        warnings.push(PdfWarnMsg::warning(
+                            page,
+                            op_id,
+                            format!(
+                                "{} sets a pattern with {} color components, which is not 1, 3 or 4; \
+                                 the color is dropped",
+                                op.operator,
+                                floats.len()
+                            ),
+                        ));
+                        None
+                    }
                 }
             };
             out_ops.push(if stroke {
@@ -4025,91 +3839,15 @@ pub fn parse_op(
             });
         }
 
-        "sc" | "scn" => {
-            // The operand count picks the color space: 1 gray, 3 RGB, 4 CMYK.
-            let floats = op.operands.iter().map(to_f32).collect::<Vec<_>>();
-            match floats.as_slice() {
-                [gray] => {
-                    // grayscale
-                    out_ops.push(Op::SetFillColor {
-                        col: Color::Greyscale(crate::Greyscale {
-                            percent: *gray,
-                            icc_profile: None,
-                        }),
-                    });
-                }
-                [r, g, b] => {
-                    // rgb
-                    out_ops.push(Op::SetFillColor {
-                        col: Color::Rgb(crate::Rgb {
-                            r: *r,
-                            g: *g,
-                            b: *b,
-                            icc_profile: None,
-                        }),
-                    });
-                }
-                [c, m, y, k] => {
-                    // cmyk
-                    out_ops.push(Op::SetFillColor {
-                        col: Color::Cmyk(crate::Cmyk {
-                            c: *c,
-                            m: *m,
-                            y: *y,
-                            k: *k,
-                            icc_profile: None,
-                        }),
-                    });
-                }
-                _ => {
-                    // fallback
-                    out_ops.push(Op::Unknown {
-                        key: op.operator.clone(),
-                        value: op.operands.iter().map(DictItem::from_lopdf).collect(),
-                    });
-                }
-            }
-        }
-
-        // Stroke color; the operand count picks the color space as for `sc`.
-        "SC" | "SCN" => {
-            let floats = op.operands.iter().map(to_f32).collect::<Vec<_>>();
-            match floats.as_slice() {
-                [gray] => {
-                    out_ops.push(Op::SetOutlineColor {
-                        col: Color::Greyscale(crate::Greyscale {
-                            percent: *gray,
-                            icc_profile: None,
-                        }),
-                    });
-                }
-                [r, g, b] => {
-                    out_ops.push(Op::SetOutlineColor {
-                        col: Color::Rgb(crate::Rgb {
-                            r: *r,
-                            g: *g,
-                            b: *b,
-                            icc_profile: None,
-                        }),
-                    });
-                }
-                [c, m, y, k] => {
-                    out_ops.push(Op::SetOutlineColor {
-                        col: Color::Cmyk(crate::Cmyk {
-                            c: *c,
-                            m: *m,
-                            y: *y,
-                            k: *k,
-                            icc_profile: None,
-                        }),
-                    });
-                }
-                _ => {
-                    out_ops.push(Op::Unknown {
-                        key: op.operator.clone(),
-                        value: op.operands.iter().map(DictItem::from_lopdf).collect(),
-                    });
-                }
+        "sc" | "scn" | "SC" | "SCN" => {
+            let stroke = matches!(op.operator.as_str(), "SC" | "SCN");
+            if let Some(col) = color_from_operands(&op.operands) {
+                out_ops.push(set_color(stroke, col));
+            } else {
+                out_ops.push(Op::Unknown {
+                    key: op.operator.clone(),
+                    value: op.operands.iter().map(DictItem::from_lopdf).collect(),
+                });
             }
         }
 
