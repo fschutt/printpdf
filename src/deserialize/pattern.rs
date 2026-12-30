@@ -39,7 +39,7 @@ use crate::object::{dict as dict_of, number, resolve as deref};
 use super::{
     convert_operations, decode_content, decode_limited, dictitem_from_lopdf_resolved,
     font_resources, get_dict_or_resolve_ref, parse_rect, parse_shading_dict, parsefont,
-    read_extgstates, read_shadings, Decoded, InlineBudget, PdfWarnMsg,
+    read_extgstates, read_shadings, resource_dicts, Decoded, InlineBudget, PdfWarnMsg,
 };
 use crate::{
     pattern::{PatternPaintType, IDENTITY_MATRIX},
@@ -161,22 +161,9 @@ pub(super) fn extract_patterns(
     let mut map: BTreeMap<PatternId, Pattern> = BTreeMap::new();
     // The object each name was read from, to tell a name that two pages define differently.
     let mut origin: BTreeMap<PatternId, Option<ObjectId>> = BTreeMap::new();
-    for (obj, page_idx) in objs_to_search_for_resources {
-        let page = page_idx.unwrap_or(0);
-        let Some(dict) = dict_of(doc, obj) else {
-            continue;
-        };
-        let resources = match dict.get(b"Resources") {
-            Ok(res) => get_dict_or_resolve_ref(
-                &format!("extract_patterns Resources page {page}"),
-                doc,
-                res,
-                warnings,
-                Some(page),
-            ),
-            Err(_) => Some(dict),
-        };
-        let Some(resources) = resources else { continue };
+    for (resources, page) in
+        resource_dicts(doc, objs_to_search_for_resources, "extract_patterns", warnings)
+    {
         let Ok(category) = resources.get(b"Pattern") else {
             continue;
         };

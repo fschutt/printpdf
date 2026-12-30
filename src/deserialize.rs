@@ -630,6 +630,38 @@ fn get_dict_or_resolve_ref<'a>(
     None
 }
 
+/// The resource dictionaries of the objects to search for resources: the `/Resources` entry of
+/// a dictionary when it has one, or the dictionary itself (a resources dictionary added to the
+/// list directly). An invalid `/Resources` reference is reported with `what` and skipped.
+pub(super) fn resource_dicts<'a>(
+    doc: &'a LopdfDocument,
+    objs: &'a [(LopdfObject, Option<usize>)],
+    what: &str,
+    warnings: &mut Vec<PdfWarnMsg>,
+) -> Vec<(&'a LopdfDictionary, usize)> {
+    let mut out = Vec::new();
+    for (obj, page_idx) in objs {
+        let page_num = page_idx.unwrap_or(0);
+        let Some(dict) = crate::object::dict(doc, obj) else {
+            continue;
+        };
+        let resources = match dict.get(b"Resources") {
+            Ok(res) => get_dict_or_resolve_ref(
+                &format!("{what} Resources page {page_num}"),
+                doc,
+                res,
+                warnings,
+                Some(page_num),
+            ),
+            Err(_) => Some(dict),
+        };
+        if let Some(resources) = resources {
+            out.push((resources, page_num));
+        }
+    }
+    out
+}
+
 /// The stream behind `xobj_obj` (inline or by reference). Pushes an error to `warnings` and
 /// returns `None` for anything else.
 fn get_stream_or_resolve_ref<'a>(
@@ -806,23 +838,9 @@ fn extract_shadings(
     warnings: &mut Vec<PdfWarnMsg>,
 ) -> BTreeMap<crate::ShadingId, crate::Shading> {
     let mut map = BTreeMap::new();
-    for (obj, page_idx) in objs_to_search_for_resources {
-        let page_num = page_idx.unwrap_or(0);
-        let Some(dict) = crate::object::dict(doc, obj) else {
-            continue;
-        };
-        let resources = if let Ok(res) = dict.get(b"Resources") {
-            get_dict_or_resolve_ref(
-                &format!("extract_shadings Resources page {page_num}"),
-                doc,
-                res,
-                warnings,
-                Some(page_num),
-            )
-        } else {
-            Some(dict)
-        };
-        let Some(resources) = resources else { continue };
+    for (resources, page_num) in
+        resource_dicts(doc, objs_to_search_for_resources, "extract_shadings", warnings)
+    {
         read_shadings(doc, resources, page_num, &mut map, warnings);
     }
     map
@@ -1023,32 +1041,15 @@ fn extract_extgstates(
     objs_to_search_for_resources: &[(LopdfObject, Option<usize>)],
     warnings: &mut Vec<PdfWarnMsg>,
 ) -> BTreeMap<ExtendedGraphicsStateId, ExtendedGraphicsState> {
-    objs_to_search_for_resources
-        .iter()
-        .filter_map(|(obj, page_idx)| {
-            let page_num = page_idx.unwrap_or(0);
-
-            let dict = crate::object::dict(doc, obj)?;
-
-            let resources = if let Ok(res) = dict.get(b"Resources") {
-                get_dict_or_resolve_ref(
-                    &format!("extract_extgstates Resources page {page_num}"),
-                    doc,
-                    res,
-                    warnings,
-                    Some(page_num),
-                )
-            } else {
-                // If this is already a Resources dict
-                Some(dict)
-            }?;
-
-            read_extgstates(doc, resources, page_num, warnings)
-        })
-        .fold(BTreeMap::new(), |mut acc, extgstates| {
-            acc.extend(extgstates);
-            acc
-        })
+    let mut all = BTreeMap::new();
+    for (resources, page_num) in
+        resource_dicts(doc, objs_to_search_for_resources, "extract_extgstates", warnings)
+    {
+        if let Some(extgstates) = read_extgstates(doc, resources, page_num, warnings) {
+            all.extend(extgstates);
+        }
+    }
+    all
 }
 
 /// The `/ExtGState` resources of one resource dictionary.
@@ -1801,23 +1802,12 @@ fn parse_fonts_from_entire_pdf(
         })
         .collect::<BTreeMap<_, _>>();
 
-    for (obj, page_idx) in objs_to_search_for_resources {
-        let page_num = page_idx.unwrap_or(0);
-        let Some(dict) = crate::object::dict(doc, obj) else {
-            continue;
-        };
-        let Ok(resources_obj) = dict.get(b"Resources") else {
-            continue;
-        };
-        let Some(resources_dict) = get_dict_or_resolve_ref(
-            &format!("parse_fonts_from_entire_pdf 1 page {page_num}"),
-            doc,
-            resources_obj,
-            warnings,
-            Some(page_num),
-        ) else {
-            continue;
-        };
+    for (resources_dict, page_num) in resource_dicts(
+        doc,
+        objs_to_search_for_resources,
+        "parse_fonts_from_entire_pdf",
+        warnings,
+    ) {
         // The first definition of a font name wins, so names that are already in `map` are not
         // read again.
         let fonts =
@@ -1838,23 +1828,12 @@ fn parse_xobjects_from_entire_pdf(
 ) -> BTreeMap<XObjectId, PendingXObject> {
     let mut xobjects = BTreeMap::new();
     let mut ctx = XObjectCtx::new(font_decode);
-    for (obj, page_idx) in objs_to_search_for_resources {
-        let page_num = page_idx.unwrap_or(0);
-        let Some(dict) = crate::object::dict(doc, obj) else {
-            continue;
-        };
-        let Ok(resources_obj) = dict.get(b"Resources") else {
-            continue;
-        };
-        let Some(resources_dict) = get_dict_or_resolve_ref(
-            &format!("parse_xobjects_from_entire_pdf 1 page {page_num}"),
-            doc,
-            resources_obj,
-            warnings,
-            Some(page_num),
-        ) else {
-            continue;
-        };
+    for (resources_dict, page_num) in resource_dicts(
+        doc,
+        objs_to_search_for_resources,
+        "parse_xobjects_from_entire_pdf",
+        warnings,
+    ) {
         parse_xobjects_internal(
             doc,
             resources_dict,
