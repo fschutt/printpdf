@@ -2395,6 +2395,7 @@ impl PathBuilder {
         self.clip_emitted = false;
     }
 
+    /// Closes the current subpath (test helper).
     #[cfg(test)]
     pub fn finalize_subpath(&mut self) {
         if !self.current_subpath.is_empty() {
@@ -2405,6 +2406,7 @@ impl PathBuilder {
         }
     }
 
+    /// Whether there are no subpaths (test helper).
     #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.current_subpath.is_empty() && self.subpaths.is_empty()

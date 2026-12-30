@@ -109,6 +109,7 @@ pub(crate) enum JpegColor {
 }
 
 impl JpegColor {
+    #[cfg(feature = "images")]
     fn components(self) -> usize {
         match self {
             Self::Grey => 1,
