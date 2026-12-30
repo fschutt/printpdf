@@ -663,6 +663,64 @@ fn helvetica() -> Dictionary {
     font
 }
 
+/// Line spacing of a generated field appearance, in ems.
+const FIELD_LINE_HEIGHT: f32 = 1.15;
+/// Helvetica's cap height in ems, used to centre a single line vertically.
+const FIELD_CAP_HEIGHT: f32 = 0.72;
+/// Radio dot radius relative to the shorter widget side.
+const CHECK_DOT_RADIUS: f32 = 0.3;
+/// Check mark stroke width relative to the shorter widget side.
+const CHECK_STROKE: f32 = 0.12;
+/// Check mark points relative to the widget centre, in units of the shorter side (y up).
+const CHECK_MARK: [(f32, f32); 3] = [(-0.3, 0.0), (-0.08, -0.25), (0.32, 0.28)];
+
+/// The value shown in a text or choice field, with password characters masked.
+fn field_text(field: &FormField) -> String {
+    if field.password {
+        "*".repeat(field.value.chars().count())
+    } else {
+        field.value.clone()
+    }
+}
+
+/// The font size of a generated appearance: the field's own size, or auto-sized to fit `h`.
+fn field_font_size(field: &FormField, h: f32) -> f32 {
+    if field.font_size > 0.0 {
+        field.font_size
+    } else if field.multiline {
+        12.0_f32.min((h - 4.0).max(4.0))
+    } else {
+        ((h - 4.0) * 0.75).clamp(4.0, 12.0)
+    }
+}
+
+/// The lines a field value wraps into: split at newlines only for multiline fields.
+fn field_lines<'a>(text: &'a str, multiline: bool) -> Vec<&'a str> {
+    if multiline {
+        text.split('\n').collect()
+    } else {
+        vec![text.lines().next().unwrap_or("")]
+    }
+}
+
+/// The x offset of a line inside a field of width `w`.
+fn field_alignment_x(field: &FormField, w: f32, line_width: f32) -> f32 {
+    match field.alignment {
+        1 => (w - line_width) / 2.0,
+        2 => w - 2.0 - line_width,
+        _ => 2.0,
+    }
+}
+
+/// The baseline of line `line_index` in a widget of height `h`, in PDF points (y up).
+fn field_baseline(field: &FormField, h: f32, size: f32, line_index: usize) -> f32 {
+    if field.multiline {
+        h - 2.0 - size - line_index as f32 * size * FIELD_LINE_HEIGHT
+    } else {
+        (h - size * FIELD_CAP_HEIGHT) / 2.0
+    }
+}
+
 /// The content of a field's appearance, `w` x `h` points: its text (a text
 /// field or a choice) or its check mark / dot (a check box / radio button).
 fn appearance_content(field: &FormField, widget: &FormWidget, da: &[u8], w: f32, h: f32) -> Vec<u8> {
@@ -678,7 +736,7 @@ fn appearance_content(field: &FormField, widget: &FormWidget, da: &[u8], w: f32,
             ops.push(op("q", vec![]));
             if field.kind == FormFieldKind::RadioButton {
                 // A filled dot: four cubic arcs.
-                let r = s * 0.3;
+                let r = s * CHECK_DOT_RADIUS;
                 let k = r * 0.552_284_8;
                 let (x0, x1, y0, y1) = (cx - r, cx + r, cy - r, cy + r);
                 ops.push(colour.operation(false));
@@ -691,39 +749,23 @@ fn appearance_content(field: &FormField, widget: &FormWidget, da: &[u8], w: f32,
             } else {
                 // A check mark.
                 ops.push(colour.operation(true));
-                ops.push(op("w", reals([s * 0.12])));
+                ops.push(op("w", reals([s * CHECK_STROKE])));
                 ops.push(op("J", vec![1.into()]));
                 ops.push(op("j", vec![1.into()]));
-                ops.push(op("m", reals([cx - s * 0.3, cy])));
-                ops.push(op("l", reals([cx - s * 0.08, cy - s * 0.25])));
-                ops.push(op("l", reals([cx + s * 0.32, cy + s * 0.28])));
+                for (i, (dx, dy)) in CHECK_MARK.iter().enumerate() {
+                    ops.push(op(if i == 0 { "m" } else { "l" }, reals([cx + dx * s, cy + dy * s])));
+                }
                 ops.push(op("S", vec![]));
             }
             ops.push(op("Q", vec![]));
         }
         FormFieldKind::Text | FormFieldKind::ComboBox | FormFieldKind::ListBox => {
-            let text = if field.password {
-                "*".repeat(field.value.chars().count())
-            } else {
-                field.value.clone()
-            };
+            let text = field_text(field);
             if text.is_empty() {
                 return Vec::new();
             }
-            let lines: Vec<&str> = if field.multiline {
-                text.split('\n').collect()
-            } else {
-                vec![text.lines().next().unwrap_or("")]
-            };
-            let size = if field.font_size > 0.0 {
-                field.font_size
-            } else if field.multiline {
-                12.0_f32.min((h - 4.0).max(4.0))
-            } else {
-                // Auto: as big as fits the height (and 12 pt at most).
-                ((h - 4.0) * 0.75).clamp(4.0, 12.0)
-            };
-            let line_height = size * 1.15;
+            let lines = field_lines(&text, field.multiline);
+            let size = field_font_size(field, h);
             ops.push(op("BMC", vec![Object::Name(b"Tx".to_vec())]));
             ops.push(op("q", vec![]));
             ops.push(op("re", reals([1.0, 1.0, (w - 2.0).max(0.0), (h - 2.0).max(0.0)])));
@@ -734,17 +776,8 @@ fn appearance_content(field: &FormField, widget: &FormWidget, da: &[u8], w: f32,
             ops.push(colour.operation(false));
             for (i, line) in lines.iter().enumerate() {
                 let width = helvetica_width(line, size);
-                let x = match field.alignment {
-                    1 => (w - width) / 2.0,
-                    2 => w - 2.0 - width,
-                    _ => 2.0,
-                };
-                let y = if field.multiline {
-                    h - 2.0 - size - i as f32 * line_height
-                } else {
-                    // The cap height centred: Helvetica's ascent ~0.72 em.
-                    (h - size * 0.72) / 2.0
-                };
+                let x = field_alignment_x(field, w, width);
+                let y = field_baseline(field, h, size, i);
                 ops.push(op("Tm", reals([1.0, 0.0, 0.0, 1.0, x, y])));
                 ops.push(op("Tj", vec![win_ansi_string(line)]));
             }
@@ -783,19 +816,23 @@ pub fn fields_svg(fields: &[FormField], page: usize, page_height: f32) -> String
                             &[
                                 (N::known("cx"), &num(cx)),
                                 (N::known("cy"), &num(cy)),
-                                (N::known("r"), &num(s * 0.3)),
+                                (N::known("r"), &num(s * CHECK_DOT_RADIUS)),
                                 (N::known("fill"), black),
                             ],
                         );
                     } else {
+                        let points: Vec<(f32, f32)> = CHECK_MARK
+                            .iter()
+                            .map(|(dx, dy)| (cx + dx * s, cy - dy * s))
+                            .collect();
                         let d = format!(
                             "M{},{} L{},{} L{},{}",
-                            num(cx - s * 0.3),
-                            num(cy),
-                            num(cx - s * 0.08),
-                            num(cy + s * 0.25),
-                            num(cx + s * 0.32),
-                            num(cy - s * 0.28),
+                            num(points[0].0),
+                            num(points[0].1),
+                            num(points[1].0),
+                            num(points[1].1),
+                            num(points[2].0),
+                            num(points[2].1),
                         );
                         svg.empty(
                             N::known("path"),
@@ -803,7 +840,7 @@ pub fn fields_svg(fields: &[FormField], page: usize, page_height: f32) -> String
                                 (N::known("d"), &d),
                                 (N::known("fill"), "none"),
                                 (N::known("stroke"), black),
-                                (N::known("stroke-width"), &num(s * 0.12)),
+                                (N::known("stroke-width"), &num(s * CHECK_STROKE)),
                                 (N::known("stroke-linecap"), "round"),
                                 (N::known("stroke-linejoin"), "round"),
                             ],
@@ -813,34 +850,14 @@ pub fn fields_svg(fields: &[FormField], page: usize, page_height: f32) -> String
                 FormFieldKind::Text | FormFieldKind::ComboBox | FormFieldKind::ListBox
                     if !field.value.is_empty() =>
                 {
-                    let text = if field.password {
-                        "*".repeat(field.value.chars().count())
-                    } else {
-                        field.value.clone()
-                    };
-                    let size = if field.font_size > 0.0 {
-                        field.font_size
-                    } else {
-                        ((h - 4.0) * 0.75).clamp(4.0, 12.0)
-                    };
-                    let lines: Vec<&str> = if field.multiline {
-                        text.split('\n').collect()
-                    } else {
-                        vec![text.lines().next().unwrap_or("")]
-                    };
+                    let text = field_text(field);
+                    let size = field_font_size(field, h);
+                    let lines = field_lines(&text, field.multiline);
                     for (i, line) in lines.iter().enumerate() {
                         let width = helvetica_width(line, size);
-                        let x = llx
-                            + match field.alignment {
-                                1 => (w - width) / 2.0,
-                                2 => w - 2.0 - width,
-                                _ => 2.0,
-                            };
-                        let baseline = if field.multiline {
-                            top + 2.0 + size + i as f32 * size * 1.15
-                        } else {
-                            top + h - (h - size * 0.72) / 2.0
-                        };
+                        let x = llx + field_alignment_x(field, w, width);
+                        // SVG y grows downward; the PDF baseline flipped to the page box.
+                        let baseline = top + h - field_baseline(field, h, size, i);
                         svg.text_element(
                             N::known("text"),
                             &[
