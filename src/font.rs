@@ -1884,18 +1884,23 @@ fn build_sfnt(version: [u8; 4], tables: &[([u8; 4], &[u8])]) -> Vec<u8> {
     out
 }
 
-#[cfg(feature = "text_layout")]
-fn get_glyph_width(font: &ParsedFont, gid: u16) -> Option<u16> {
-    font.get_or_decode_glyph(gid).map(|g| g.horz_advance)
-}
-
-/// The factor from font units to the 1/1000 em of `/W`: 1000 divided by the units per em, or 1
-/// for a font that has none.
-#[cfg(feature = "text_layout")]
-fn width_scale(font: &ParsedFont) -> f32 {
-    match font.pdf_font_metrics.units_per_em {
-        0 => 1.0,
-        units_per_em => 1000.0 / f32::from(units_per_em),
+/// The advance width of `gid` in 1/1000 em, as written to `/W`.
+pub(crate) fn glyph_advance_1000(font: &ParsedFont, gid: u16) -> i64 {
+    #[cfg(feature = "text_layout")]
+    {
+        crate::text::glyph_pdf_width(font, gid)
+    }
+    #[cfg(not(feature = "text_layout"))]
+    {
+        let Some(raw_width) = font.get_glyph_width(gid) else {
+            return 0;
+        };
+        let units_per_em = f32::from(font.pdf_font_metrics.units_per_em);
+        if units_per_em <= 0.0 {
+            0
+        } else {
+            (f32::from(raw_width) * 1000.0 / units_per_em) as i64
+        }
     }
 }
 
@@ -1921,23 +1926,17 @@ pub fn get_normalized_widths_ttf(font: &ParsedFont, glyph_ids: &[(u16, String)])
 /// glyph id for TrueType and name-keyed CFF fonts, the charset CID for CID-keyed CFF fonts
 /// (see [`cff_charset_gid_to_cid_map`]).
 ///
-/// Requires the `text_layout` feature.
-#[cfg(feature = "text_layout")]
 pub fn get_normalized_widths_codes(
     font: &ParsedFont,
     entries: &[(u16, u16)],
 ) -> Vec<lopdf::Object> {
-    let percentage_font_scaling = width_scale(font);
-
     let mut widths_list = Vec::new();
     let mut current_low_code = 0u16;
     let mut current_high_code = 0u16;
     let mut current_width_vec: Vec<i64> = Vec::new();
 
     for &(code, gid) in entries {
-        let glyph_width = get_glyph_width(font, gid)
-            .map(|w| (w as f32 * percentage_font_scaling) as i64)
-            .unwrap_or(0);
+        let glyph_width = glyph_advance_1000(font, gid);
 
         if current_width_vec.is_empty() {
             current_low_code = code;
