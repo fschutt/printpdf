@@ -1594,51 +1594,6 @@ fn flate_encode(data: &[u8]) -> Option<Vec<u8>> {
     encoder.finish().ok()
 }
 
-#[allow(dead_code)]
-fn lzw_encode(data: &[u8]) -> Option<Vec<u8>> {
-    use weezl::{encode::Encoder, BitOrder};
-    // PDF uses MSB-first codes
-    let mut encoder = Encoder::new(BitOrder::Msb, 8);
-    encoder.encode(data).ok()
-}
-
-#[allow(dead_code)]
-fn rle_encode(data: &[u8]) -> Option<Vec<u8>> {
-    let mut result = Vec::with_capacity(data.len());
-    let mut i = 0;
-
-    while let Some(&current_byte) = data.get(i) {
-        let mut run_length = 1;
-
-        while run_length < 128 && data.get(i + run_length) == Some(&current_byte) {
-            run_length += 1;
-        }
-
-        if run_length > 1 {
-            result.push((run_length - 1) as u8);
-            result.push(current_byte);
-            i += run_length;
-        } else {
-            let literal_start = i;
-            let mut literal_count = 1;
-
-            i += 1;
-
-            while literal_count < 128 && data.get(i).is_some_and(|b| data.get(i + 1) != Some(b)) {
-                literal_count += 1;
-                i += 1;
-            }
-
-            result.push((257 - literal_count) as u8);
-            result.extend_from_slice(data.get(literal_start..i)?);
-        }
-    }
-
-    result.push(128);
-
-    Some(result)
-}
-
 // Splits the alpha channel off as its own image, for the `/SMask`. 16-bit samples become
 // big-endian bytes, as PDF reads them.
 fn split_rawimage_into_rgb_plus_alpha(im: RawImage) -> (RawImageU8, Option<RawImageU8>) {
@@ -1731,30 +1686,6 @@ fn bgra_to_bgr(rgba: Vec<u8>) -> (Vec<u8>, Vec<u8>) {
 }
 
 fn rgba_to_rgb(data: Vec<u8>) -> (Vec<u8>, Vec<u8>) {
-    let mut rgb = Vec::with_capacity(data.len() / 4 * 3);
-    let mut alpha = Vec::with_capacity(data.len() / 4);
-    for &[r, g, b, a] in data.as_chunks::<4>().0 {
-        rgb.extend_from_slice(&[r, g, b]);
-        alpha.push(a);
-    }
-
-    (rgb, alpha)
-}
-
-#[allow(dead_code)]
-fn rgba_to_rgb16(data: Vec<u16>) -> (Vec<u16>, Vec<u16>) {
-    let mut rgb = Vec::with_capacity(data.len() / 4 * 3);
-    let mut alpha = Vec::with_capacity(data.len() / 4);
-    for &[r, g, b, a] in data.as_chunks::<4>().0 {
-        rgb.extend_from_slice(&[r, g, b]);
-        alpha.push(a);
-    }
-
-    (rgb, alpha)
-}
-
-#[allow(dead_code)]
-fn rgba_to_rgbf32(data: Vec<f32>) -> (Vec<f32>, Vec<f32>) {
     let mut rgb = Vec::with_capacity(data.len() / 4 * 3);
     let mut alpha = Vec::with_capacity(data.len() / 4);
     for &[r, g, b, a] in data.as_chunks::<4>().0 {
