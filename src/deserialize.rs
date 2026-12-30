@@ -2157,7 +2157,12 @@ fn convert_operations(
 /// A4 portrait in PDF points, the fallback when a document specifies no
 /// usable MediaBox anywhere.
 fn default_media_box() -> Rect {
-    Rect::from_xywh(Pt(0.0), Pt(0.0), Pt(595.28), Pt(841.89))
+    Rect::from_xywh(
+        Pt(0.0),
+        Pt(0.0),
+        crate::units::Mm(crate::units::A4_WIDTH_MM).into_pt(),
+        crate::units::Mm(crate::units::A4_HEIGHT_MM).into_pt(),
+    )
 }
 
 /// State carried across operators while one page's content stream is converted by
@@ -4767,15 +4772,7 @@ mod layers {
                                 }
                                 _ => String::new(),
                             };
-                            let usage_subtype = match creator_info
-                                .get(b"Subtype")
-                                .ok()
-                                .and_then(|obj| crate::object::name(doc, obj))
-                            {
-                                Some(b"Artwork") => LayerSubtype::Artwork,
-                                _ => LayerSubtype::Artwork,
-                            };
-                            (creator, usage_subtype)
+                            (creator, LayerSubtype::Artwork)
                         } else {
                             (String::new(), LayerSubtype::Artwork)
                         }

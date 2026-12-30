@@ -478,7 +478,7 @@ pub fn display_list_to_printpdf_ops<T: ParsedFontTrait + 'static>(
 }
 
 // The layout engine works in CSS px (96 per inch), PDF in points (72 per inch).
-const CSS_PX_TO_PT: f32 = 72.0 / 96.0;
+use crate::units::CSS_PX_TO_PT;
 
 #[inline]
 fn pt_to_mm(pt: f32) -> Mm {
@@ -947,7 +947,7 @@ fn convert_display_list_item_with_margins<'a, T: ParsedFontTrait + 'static>(
             // The serializer maps the image's unit square to its natural size in
             // pt at `IMAGE_DPI` first (see `XObjectTransform::get_ctms`), so we
             // scale by target/natural to make the image fill `bounds` exactly.
-            const IMAGE_DPI: f32 = 300.0;
+            const IMAGE_DPI: f32 = crate::xobject::DEFAULT_IMAGE_DPI;
             let natural_w_pt = crate::Px(raw_image.width).into_pt(IMAGE_DPI).0;
             let natural_h_pt = crate::Px(raw_image.height).into_pt(IMAGE_DPI).0;
             if natural_w_pt <= 0.0 || natural_h_pt <= 0.0 {
@@ -1591,8 +1591,8 @@ pub fn apply_margin_offset(ops: &mut [Op], offset_x: crate::Mm, offset_y: crate:
         return;
     }
     
-    let offset_x_pt = crate::Pt(offset_x.0 * 2.83465);
-    let offset_y_pt = crate::Pt(offset_y.0 * 2.83465);
+    let offset_x_pt = crate::Pt(offset_x.0 * crate::units::PT_PER_MM);
+    let offset_y_pt = crate::Pt(offset_y.0 * crate::units::PT_PER_MM);
     
     for op in ops.iter_mut() {
         match op {
@@ -1755,7 +1755,7 @@ mod tests {
         assert_eq!(id, image_xobject_id("cat.jpg"), "id matches helper");
 
         // The image should be scaled to fill the 200x100 px box (= 150x75 pt).
-        const IMAGE_DPI: f32 = 300.0;
+        const IMAGE_DPI: f32 = crate::xobject::DEFAULT_IMAGE_DPI;
         let natural_w_pt = crate::Px(raw.width).into_pt(IMAGE_DPI).0;
         let natural_h_pt = crate::Px(raw.height).into_pt(IMAGE_DPI).0;
         let target_w_pt = 200.0 * (72.0 / 96.0);

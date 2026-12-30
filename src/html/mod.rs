@@ -449,11 +449,11 @@ fn page_size_error(
 }
 
 fn default_page_width() -> Mm {
-    Mm(210.0) // A4 width
+    Mm(crate::units::A4_WIDTH_MM)
 }
 
 fn default_page_height() -> Mm {
-    Mm(297.0) // A4 height
+    Mm(crate::units::A4_HEIGHT_MM)
 }
 
 // Page configuration shared by both render functions. All break rules are on: `break-inside:
@@ -547,7 +547,7 @@ pub(crate) fn xml_to_pdf_pages_with_images(
     };
 
     // Calculate content area (page size minus margins)
-    let mm_to_pt = 2.83465;
+    let mm_to_pt = crate::units::PT_PER_MM;
     let page_width_pt = options.page_width.0 * mm_to_pt;
     let page_height_pt = options.page_height.0 * mm_to_pt;
     let margin_top_pt = options.margins.top.0 * mm_to_pt;
@@ -568,9 +568,8 @@ pub(crate) fn xml_to_pdf_pages_with_images(
     // Layout runs in CSS px (96 per inch), not PDF points (72 per inch): the CSS resolver turns
     // every unit into px, so a viewport in pt would make CSS lengths 96/72 too large. The bridge
     // converts the coordinates back to pt.
-    const PT_TO_CSS_PX: f32 = 96.0 / 72.0;
-    let content_width_px = content_width_pt * PT_TO_CSS_PX;
-    let content_height_px = content_height_pt * PT_TO_CSS_PX;
+    let content_width_px = content_width_pt * crate::units::PT_TO_CSS_PX;
+    let content_height_px = content_height_pt * crate::units::PT_TO_CSS_PX;
 
     // Convert XML nodes to StyledDom with registered HTML components
     // Use content width in CSS px (not pt) for layout
@@ -965,7 +964,7 @@ pub(crate) fn xml_to_pdf_pages_debug_with_images(
     };
 
     // Calculate content area (page size minus margins)
-    let mm_to_pt = 2.83465;
+    let mm_to_pt = crate::units::PT_PER_MM;
     let page_width_pt = options.page_width.0 * mm_to_pt;
     let page_height_pt = options.page_height.0 * mm_to_pt;
     let margin_top_pt = options.margins.top.0 * mm_to_pt;
@@ -984,9 +983,8 @@ pub(crate) fn xml_to_pdf_pages_debug_with_images(
     }
 
     // Layout runs in CSS px, see `xml_to_pdf_pages_with_images`.
-    const PT_TO_CSS_PX: f32 = 96.0 / 72.0;
-    let content_width_px = content_width_pt * PT_TO_CSS_PX;
-    let content_height_px = content_height_pt * PT_TO_CSS_PX;
+    let content_width_px = content_width_pt * crate::units::PT_TO_CSS_PX;
+    let content_height_px = content_height_pt * crate::units::PT_TO_CSS_PX;
 
     // Convert XML nodes to StyledDom with registered HTML components
     eprintln!("[DEBUG xml_to_pdf_pages_debug] Converting to StyledDom...");

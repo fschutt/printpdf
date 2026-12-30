@@ -406,8 +406,8 @@ impl Default for GeneratePdfOptions {
     /// A4 portrait (210 x 297 mm) with no margins.
     fn default() -> Self {
         Self {
-            page_width: Some(210.0),
-            page_height: Some(297.0),
+            page_width: Some(crate::units::A4_WIDTH_MM),
+            page_height: Some(crate::units::A4_HEIGHT_MM),
             margin_top: None,
             margin_right: None,
             margin_bottom: None,
@@ -894,8 +894,8 @@ impl PdfDocument {
         let mut pdf = Self::new("PDF Document");
 
         let mut xml_options = XmlRenderOptions::default();
-        xml_options.page_width = Mm(options.page_width.unwrap_or(210.0));
-        xml_options.page_height = Mm(options.page_height.unwrap_or(297.0));
+        xml_options.page_width = Mm(options.page_width.unwrap_or(crate::units::A4_WIDTH_MM));
+        xml_options.page_height = Mm(options.page_height.unwrap_or(crate::units::A4_HEIGHT_MM));
 
         xml_options.margins = PageMargins {
             top: Mm(options.margin_top.unwrap_or(0.0)),
@@ -980,8 +980,8 @@ impl PdfDocument {
         let mut pdf = Self::new("PDF Document");
 
         let mut xml_options = XmlRenderOptions::default();
-        xml_options.page_width = Mm(options.page_width.unwrap_or(210.0));
-        xml_options.page_height = Mm(options.page_height.unwrap_or(297.0));
+        xml_options.page_width = Mm(options.page_width.unwrap_or(crate::units::A4_WIDTH_MM));
+        xml_options.page_height = Mm(options.page_height.unwrap_or(crate::units::A4_HEIGHT_MM));
 
         xml_options.margins = PageMargins {
             top: Mm(options.margin_top.unwrap_or(0.0)),

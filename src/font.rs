@@ -95,6 +95,9 @@ pub use azul_layout::ParsedFont as AzulParsedFont;
 #[cfg(feature = "text_layout")]
 pub use self::parsed_font::ParsedFont;
 
+/// Prefix of the `data:` URI a font is serialized as; the base64 of its source bytes follows.
+pub const FONT_B64_START: &str = "data:font/ttf;base64,";
+
 #[cfg(feature = "text_layout")]
 mod parsed_font {
     use std::{
@@ -104,10 +107,10 @@ mod parsed_font {
 
     use super::{AzulParsedFont, PdfFontParseWarning};
 
-    // Prefix of the `data:` URI a font is serialized as. printpdf has its own `Deserialize`
-    // because azul's goes through `AzulParsedFont::from_bytes`, which does not keep the source
-    // bytes, so a round-tripped font would not be embeddable.
-    const FONT_B64_START: &str = "data:font/ttf;base64,";
+    // printpdf has its own serde impls because azul's `Deserialize` goes through
+    // `AzulParsedFont::from_bytes`, which does not keep the source bytes, so a round-tripped
+    // font would not be embeddable.
+    use super::FONT_B64_START;
 
     /// A parsed font face that keeps the font file bytes it was parsed from.
     ///
@@ -2000,8 +2003,6 @@ pub fn get_normalized_widths_codes(
     widths_list
 }
 
-/// Prefix of the `data:` URI a font is serialized as; the base64 of its source bytes follows.
-pub const FONT_B64_START: &str = "data:font/ttf;base64,";
 
 #[cfg(all(test, feature = "text_layout"))]
 mod bare_cff_wrap_test {

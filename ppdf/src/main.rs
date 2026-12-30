@@ -242,10 +242,10 @@ struct HtmlArgs {
     #[arg(long, value_name = "FILE")]
     css: Vec<PathBuf>,
     /// Page width in mm
-    #[arg(long, default_value_t = 210.0)]
+    #[arg(long, default_value_t = printpdf::units::A4_WIDTH_MM)]
     width: f32,
     /// Page height in mm
-    #[arg(long, default_value_t = 297.0)]
+    #[arg(long, default_value_t = printpdf::units::A4_HEIGHT_MM)]
     height: f32,
     /// Margin on all sides in mm
     #[arg(long)]

@@ -179,7 +179,7 @@ impl Default for BorderStyles {
 
 // CSS px to PDF pt. Widths and radii come from CSS in px and must be scaled like the bounds,
 // which the bridge converts to pt before they reach this module.
-const CSS_PX_TO_PT: f32 = 72.0 / 96.0;
+use crate::units::CSS_PX_TO_PT;
 
 /// Reads the four border widths from azul's values, converted to points. A side without a width
 /// gets 0.
