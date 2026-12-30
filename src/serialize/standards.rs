@@ -298,6 +298,7 @@ pub(super) fn apply(
         }
     }
 
+    let claimed_level = conformance.claimed_pdfa_level(!pdf.structure.is_empty());
     if conformance.must_have_xmp_metadata() || has_extensions || pdf_ua {
         let mut metadata = std::borrow::Cow::Borrowed(&pdf.metadata);
         if pdf_ua {
@@ -310,7 +311,7 @@ pub(super) fn apply(
         }
         let xmp = Stream(LoStream::new(
             LoDictionary::from_iter(vec![("Type", "Metadata".into()), ("Subtype", "XML".into())]),
-            crate::xmp::packet(&metadata, warnings).into_bytes(),
+            crate::xmp::packet(&metadata, claimed_level, warnings).into_bytes(),
         )
         // PDF/A: the metadata stream has no filter.
         .with_compression(false));
@@ -669,9 +670,9 @@ fn warn(
     let mut push = |text: String| warnings.push(PdfWarnMsg::warning(0, 0, format!("{label}: {text}")));
 
     match conformance.pdfa_level() {
-        Some('A') => push(
-            "level a needs tagged document structure (/StructTreeRoot and /MarkInfo), which \
-             printpdf does not write. The file claims level b (pdfaid:conformance B)."
+        Some('A') if pdf.structure.is_empty() => push(
+            "level a needs tagged document structure (/StructTreeRoot and /MarkInfo), but the \
+             document has no structure elements. The file claims level b (pdfaid:conformance B)."
                 .to_string(),
         ),
         Some('U') => push(

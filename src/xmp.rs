@@ -167,7 +167,11 @@ const N_LANG: XmlName<'static> = XmlName::known("xml:lang");
 ///   `pdfaid`.
 /// - An extension with a prefix or property name that is not an XML name is left out with a
 ///   warning.
-pub(crate) fn packet(metadata: &PdfMetadata, warnings: &mut Vec<PdfWarnMsg>) -> String {
+pub(crate) fn packet(
+    metadata: &PdfMetadata,
+    claimed_pdfa_level: Option<char>,
+    warnings: &mut Vec<PdfWarnMsg>,
+) -> String {
     let info = &metadata.info;
     let conformance = &info.conformance;
     let xmp = metadata.xmp.as_ref();
@@ -190,8 +194,8 @@ pub(crate) fn packet(metadata: &PdfMetadata, warnings: &mut Vec<PdfWarnMsg>) -> 
         w.newline(9);
         w.text_element(XmlName::known("pdfaid:part"), &[], &part.to_string());
         w.newline(9);
-        // Level a (and u) needs tagged structure, which is not written: the file claims b.
-        w.text_element(XmlName::known("pdfaid:conformance"), &[], "B");
+        let level = claimed_pdfa_level.unwrap_or('B').to_string();
+        w.text_element(XmlName::known("pdfaid:conformance"), &[], &level);
         w.newline(6);
         w.end();
     }
@@ -379,7 +383,7 @@ mod tests {
         metadata.info.document_title = "a </dc:title> b".to_string();
         metadata.xmp = Some(XmpMetadata { extensions, ..Default::default() });
         let mut warnings = Vec::new();
-        (packet(&metadata, &mut warnings), warnings)
+        (packet(&metadata, Some('B'), &mut warnings), warnings)
     }
 
     #[test]

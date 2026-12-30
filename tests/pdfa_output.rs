@@ -1219,3 +1219,25 @@ fn verapdf_accepts_a_cmyk_only_a1b() {
     }
     assert_verapdf("1b", &doc, &PdfSaveOptions::default(), "a1b-cmyk");
 }
+
+#[test]
+fn a_tagged_a_variant_claims_level_a() {
+    for (conformance, part) in [
+        (PdfConformance::A1A_2005_PDF_1_4, "1"),
+        (PdfConformance::A2A_2011_PDF_1_7, "2"),
+    ] {
+        let mut doc = document(conformance.clone(), true);
+        doc.structure.add(StructElement::new(StructRole::Document, None));
+        let (bytes, warnings) = save(&doc);
+        let text = xmp(&load(&bytes));
+        assert!(text.contains(&format!("<pdfaid:part>{part}</pdfaid:part>")), "{text}");
+        assert!(
+            text.contains("<pdfaid:conformance>A</pdfaid:conformance>"),
+            "{conformance:?}: {text}"
+        );
+        assert!(
+            warnings.iter().all(|w| !w.msg.contains("level a")),
+            "{conformance:?}: {warnings:#?}"
+        );
+    }
+}

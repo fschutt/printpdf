@@ -63,10 +63,10 @@
 //! Printpdf writes tagged document structure (`/StructTreeRoot`, `/MarkInfo`), which level a of
 //! PDF/A (1a, 2a) and PDF/UA need, when [`PdfDocument::structure`](crate::PdfDocument::structure)
 //! has elements (see [`structure`](crate::structure)). It does not check that all content is
-//! tagged, so for the `a` variants it writes `pdfaid:conformance` as `B`, the file claims
-//! level b, and it warns on every save. For
-//! [`A2U_2011_PDF_1_7`](PdfConformance::A2U_2011_PDF_1_7) it writes `B` as well, because printpdf
-//! does not check that all text maps to Unicode.
+//! tagged: an `a` variant whose document has structure elements writes `pdfaid:conformance` as
+//! `A`; one without them writes `B`, the file claims level b, and the save warns. For
+//! [`A2U_2011_PDF_1_7`](PdfConformance::A2U_2011_PDF_1_7) it writes `B`, because printpdf does
+//! not check that all text maps to Unicode, and it warns.
 //!
 //! Printpdf never encrypts a file, so the PDF/A ban on encryption holds by construction. Fonts
 //! that you embed yourself are written as they are (subset or complete).
@@ -86,7 +86,7 @@
 //! * PDF/A-1 with an OpenType font that has CFF outlines: the `/CIDSet` is written for TrueType
 //!   (`CIDFontType2`) subsets only.
 //! * Content that the standard forbids: it is written as it is, and veraPDF will report it.
-//! * The levels `a` and `u`, which are written as `b`.
+//! * `a` documents without structure elements, which claim level b; and `u`, which claims b.
 //!
 //! PDF/A-1 is based on ICC version 2. For PDF/A-1 the output intent holds an sRGB profile of
 //! version 2.1 that printpdf builds from the sRGB colorants and transfer function; PDF/A-2 and 3
@@ -473,8 +473,9 @@ impl PdfConformance {
     /// The conformance level that the name of the variant asks for: `'A'`, `'B'` or `'U'`. `None`
     /// for everything that is not PDF/A. `PDF/A-2` and `PDF/A-3` without a level are `'B'`.
     ///
-    /// What the file claims can be lower: printpdf writes no tagged structure, so it writes
-    /// `pdfaid:conformance` as `B` for `'A'` and `'U'` (see the module docs).
+    /// What the file claims can be lower: an `'A'` variant without structure elements and
+    /// `'U'` claim `'B'`. See [`claimed_pdfa_level`](Self::claimed_pdfa_level) and the module
+    /// docs.
     pub fn pdfa_level(&self) -> Option<char> {
         match *self {
             PdfConformance::A1A_2005_PDF_1_4 | PdfConformance::A2A_2011_PDF_1_7 => Some('A'),
@@ -485,6 +486,15 @@ impl PdfConformance {
             | PdfConformance::A3_2012_PDF_1_7 => Some('B'),
             _ => None,
         }
+    }
+
+    /// The level written to `pdfaid:conformance`: `'A'` when the variant asks for level a and
+    /// the document has a structure tree (`has_structure`), `'B'` in every other PDF/A case.
+    /// Level u is written as `'B'` because printpdf does not check that all text maps to
+    /// Unicode. `None` for everything that is not PDF/A.
+    pub(crate) fn claimed_pdfa_level(&self, has_structure: bool) -> Option<char> {
+        let level = self.pdfa_level()?;
+        Some(if level == 'A' && has_structure { 'A' } else { 'B' })
     }
 
     /// Whether the standard requires every font to be embedded: true for the PDF/A and PDF/X
