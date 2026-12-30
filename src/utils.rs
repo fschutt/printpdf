@@ -55,13 +55,7 @@ pub(crate) fn random_character_string_32() -> String {
 }
 
 /// Formats `date` as a PDF date string such as `D:20170505150224+00'00'`. The time zone is always
-/// written as UTC. On wasm the result is the Unix epoch.
-#[cfg(target_family = "wasm")]
-pub(crate) fn to_pdf_time_stamp_metadata(_date: &OffsetDateTime) -> String {
-    "D:19700101000000+00'00'".to_string()
-}
-
-#[cfg(not(target_family = "wasm"))]
+/// written as UTC.
 pub(crate) fn to_pdf_time_stamp_metadata(date: &OffsetDateTime) -> String {
     format!(
         "D:{:04}{:02}{:02}{:02}{:02}{:02}+00'00'",
@@ -74,14 +68,8 @@ pub(crate) fn to_pdf_time_stamp_metadata(date: &OffsetDateTime) -> String {
     )
 }
 
-/// Formats `date` as an XMP date (ISO 8601) such as `2018-09-19T10:05:05+00:00`. On wasm the
-/// result is the Unix epoch. The XMP specification does not allow the `D:` prefix of PDF dates.
-#[cfg(target_family = "wasm")]
-pub(crate) fn to_pdf_xmp_date(_date: &OffsetDateTime) -> String {
-    "1970-01-01T00:00:00+00:00".to_string()
-}
-
-#[cfg(not(target_family = "wasm"))]
+/// Formats `date` as an XMP date (ISO 8601) such as `2018-09-19T10:05:05+00:00`. The XMP
+/// specification does not allow the `D:` prefix of PDF dates.
 pub(crate) fn to_pdf_xmp_date(date: &OffsetDateTime) -> String {
     // Since the time is in UTC, the offset is always +00:00.
     format!(
