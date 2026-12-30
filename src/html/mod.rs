@@ -75,7 +75,7 @@ use azul_layout::{
     font::loading::build_font_cache,
     paged::FragmentationContext,
     solver3::page_breaks::BreakPolicy,
-    solver3::paged_layout::{layout_document_paged_streaming, layout_document_paged_v2},
+    solver3::paged_layout::layout_document_paged_streaming,
     solver3::pagination::FakePageConfig,
     text3::cache::FontHash,
     font_traits::{TextLayoutCache, FontManager},
@@ -86,7 +86,7 @@ use serde_derive::{Deserialize, Serialize};
 
 use azul_layout::text3::cache::MemoryFontTier;
 
-use crate::{font::ParsedFont, BuiltinFont, Mm, PdfDocument, PdfPage, PdfWarnMsg};
+use crate::{font::ParsedFont, BuiltinFont, Mm, Op, PdfDocument, PdfPage, PdfWarnMsg};
 
 /// Re-export of `rust-fontconfig`, so callers of [`build_font_pool_with_memory_fonts`] can build
 /// `FcPattern` and `FcFont` values without depending on a matching version themselves.
@@ -526,7 +526,20 @@ pub(crate) fn xml_to_pdf_pages_with_images(
     options: &XmlRenderOptions,
     images: &dyn bridge::HtmlImageSource,
     image_warnings: &mut Vec<PdfWarnMsg>,
+    structure: Option<&mut crate::StructureTree>,
+) -> Result<(Vec<PdfPage>, BTreeMap<FontHash, ParsedFont>, bridge::ResolvedImages, bridge::BridgeResources), Vec<PdfWarnMsg>> {
+    xml_to_pdf_pages_inner(xml, options, images, image_warnings, structure, None)
+}
+
+/// The common implementation of the normal and the debug render path. With `debug`, the layout
+/// tree, the first page's display list and its ops are collected into it.
+pub(crate) fn xml_to_pdf_pages_inner(
+    xml: &str,
+    options: &XmlRenderOptions,
+    images: &dyn bridge::HtmlImageSource,
+    image_warnings: &mut Vec<PdfWarnMsg>,
     mut structure: Option<&mut crate::StructureTree>,
+    mut debug: Option<&mut PdfDebugInfo>,
 ) -> Result<(Vec<PdfPage>, BTreeMap<FontHash, ParsedFont>, bridge::ResolvedImages, bridge::BridgeResources), Vec<PdfWarnMsg>> {
     let mut warnings = Vec::new();
     // Type-safe preprocessing: RawHtml -> PreprocessedHtml
@@ -554,7 +567,7 @@ pub(crate) fn xml_to_pdf_pages_with_images(
     let margin_right_pt = options.margins.right.0 * mm_to_pt;
     let margin_bottom_pt = options.margins.bottom.0 * mm_to_pt;
     let margin_left_pt = options.margins.left.0 * mm_to_pt;
-    
+
     // Content area is the page minus margins
     let content_width_pt = page_width_pt - margin_left_pt - margin_right_pt;
     let content_height_pt = page_height_pt - margin_top_pt - margin_bottom_pt;
@@ -600,7 +613,7 @@ pub(crate) fn xml_to_pdf_pages_with_images(
         let pool = build_font_pool(&options.fonts, None);
         (pool.fc_cache, pool.parsed_fonts)
     };
-    
+
     let mut font_manager = match FontManager::from_arc_shared((*fc_cache_arc).clone(), parsed_fonts_arc) {
         Ok(fm) => fm,
         Err(e) => {
@@ -625,16 +638,16 @@ pub(crate) fn xml_to_pdf_pages_with_images(
     // Create layout cache and text cache
     let mut layout_cache = Solver3LayoutCache::default();
     let mut text_cache = TextLayoutCache::new();
-    
+
     // Viewport is the content area in CSS px (layout is done within margins)
     let viewport = LogicalRect {
         origin: LogicalPosition::zero(),
         size: content_size,
     };
-    
+
     // Perform paged layout - returns Vec<DisplayList>
     let renderer_resources = RendererResources::default();
-    let mut debug_messages = None; // None = skip debug format! overhead
+    let mut debug_messages = debug.as_ref().map(|_| Vec::new());
 
     // Create font loader closure
     use azul_layout::text3::default::PathLoader;
@@ -715,6 +728,13 @@ pub(crate) fn xml_to_pdf_pages_with_images(
             return Ok(());
         }
 
+        let first_page = pages.is_empty();
+        if first_page {
+            if let Some(info) = debug.as_deref_mut() {
+                info.display_list_debug.push(display_list_debug(display_list, 1));
+            }
+        }
+
         // Convert DisplayList to printpdf operations
         // We pass the FULL page size for Y-coordinate transformation (PDF origin is bottom-left)
         // The content was laid out in content_size, but coordinates need to be transformed
@@ -736,7 +756,13 @@ pub(crate) fn xml_to_pdf_pages_with_images(
                 return Err(azul_layout::solver3::LayoutError::DisplayListFailed);
             }
         };
-        
+
+        if first_page {
+            if let Some(info) = debug.as_deref_mut() {
+                info.pdf_ops_debug.push(pdf_ops_debug(&pdf_ops, 1));
+            }
+        }
+
         // Extract fonts from TextLayout items by collecting font hashes from the layout
         // and then looking them up in the font_manager
         for item in display_list.items.iter() {
@@ -752,7 +778,7 @@ pub(crate) fn xml_to_pdf_pages_with_images(
                             }
                         }
                     }
-                    
+
                     // Look up each font hash in the font_manager. The standard fonts are not
                     // embedded: their text names the font (see `font::layout_font_handle`).
                     for font_hash in used_font_hashes {
@@ -776,7 +802,7 @@ pub(crate) fn xml_to_pdf_pages_with_images(
                 }
             }
         }
-        
+
         // The links of the page, found in its text: an annotation over each line of a link,
         // and where the targets of `#id` links begin.
         let page_number = pages.len() + 1;
@@ -817,6 +843,8 @@ pub(crate) fn xml_to_pdf_pages_with_images(
         false, // print_timing
         &mut write_page,
     );
+    drop(write_page);
+
     if let Some(message) = conversion_error {
         return Err(vec![PdfWarnMsg::warning(0, 0, message)]);
     }
@@ -827,6 +855,10 @@ pub(crate) fn xml_to_pdf_pages_with_images(
             format!("Layout solving failed: {:?}", e),
         ));
         return Err(warnings);
+    }
+
+    if let Some(info) = debug.as_deref_mut() {
+        info.display_list_debug.insert(0, layout_tree_debug(&layout_cache));
     }
 
     // If no pages were generated, create at least one empty page
@@ -854,6 +886,90 @@ pub(crate) fn xml_to_pdf_pages_with_images(
         .collect();
 
     Ok((pages, font_data_map, resolved_images, bridge_res))
+}
+
+/// The layout tree of the first 100 nodes, with the positions the layout gave them.
+fn layout_tree_debug(layout_cache: &Solver3LayoutCache) -> String {
+    let mut out = String::from("=== Layout Tree Debug ===\n\n");
+    if let Some(ref tree) = layout_cache.tree {
+        out.push_str(&format!("Total nodes: {}\n", tree.nodes.len()));
+        out.push_str(&format!(
+            "Calculated positions: {}\n\n",
+            layout_cache.calculated_positions.len()
+        ));
+        for (idx, node) in tree.nodes.iter().enumerate().take(100) {
+            let pos = layout_cache.calculated_positions.get(idx);
+            let dom_id = node
+                .dom_node_id
+                .map(|id| format!("DOM#{}", id.index()))
+                .unwrap_or_else(|| "anonymous".to_string());
+            out.push_str(&format!(
+                "Node {}: {} fc={:?} pos={:?} size={:?}\n",
+                idx, dom_id, node.formatting_context, pos, node.used_size,
+            ));
+        }
+    } else {
+        out.push_str("Layout tree is None!\n");
+    }
+    out
+}
+
+/// A short dump of the first page's display list items.
+fn display_list_debug(
+    display_list: &azul_layout::solver3::display_list::DisplayList,
+    page_number: usize,
+) -> String {
+    use azul_layout::solver3::display_list::DisplayListItem;
+    let mut out = String::new();
+    out.push_str(&format!("=== Display List for Page {} ===\n", page_number));
+    out.push_str(&format!("Total items: {}\n\n", display_list.items.len()));
+    let (mut text_layout_count, mut text_count, mut rect_count, mut other_count) = (0, 0, 0, 0);
+    for (item_idx, item) in display_list.items.iter().enumerate() {
+        match item {
+            DisplayListItem::TextLayout { bounds, font_size_px, color, .. } => {
+                text_layout_count += 1;
+                out.push_str(&format!(
+                    "Item {}: TextLayout at ({:.1}, {:.1}) size {:.1}x{:.1} font_size={:.1} color=({},{},{},{})\n",
+                    item_idx, bounds.origin().x, bounds.origin().y, bounds.size().width,
+                    bounds.size().height, font_size_px, color.r, color.g, color.b, color.a,
+                ));
+            }
+            DisplayListItem::Text { glyphs, font_size_px, color, .. } => {
+                text_count += 1;
+                out.push_str(&format!(
+                    "Item {}: Text with {} glyphs, font_size={:.1} color=({},{},{},{})\n",
+                    item_idx, glyphs.len(), font_size_px, color.r, color.g, color.b, color.a,
+                ));
+            }
+            DisplayListItem::Rect { bounds, color, .. } => {
+                rect_count += 1;
+                if item_idx < 20 || bounds.size().width > 100.0 {
+                    out.push_str(&format!(
+                        "Item {}: Rect at ({:.1}, {:.1}) size {:.1}x{:.1} color=({},{},{},{})\n",
+                        item_idx, bounds.origin().x, bounds.origin().y, bounds.size().width,
+                        bounds.size().height, color.r, color.g, color.b, color.a,
+                    ));
+                }
+            }
+            _ => other_count += 1,
+        }
+    }
+    out.push_str(&format!(
+        "\n=== Summary: {} TextLayout, {} Text, {} Rect, {} other ===\n",
+        text_layout_count, text_count, rect_count, other_count,
+    ));
+    out
+}
+
+/// A dump of the first page's PDF operations.
+fn pdf_ops_debug(ops: &[Op], page_number: usize) -> String {
+    let mut out = String::new();
+    out.push_str(&format!("=== PDF Ops for Page {} ===\n", page_number));
+    out.push_str(&format!("Total ops: {}\n\n", ops.len()));
+    for (op_idx, op) in ops.iter().enumerate() {
+        out.push_str(&format!("Op {}: {:?}\n", op_idx, op));
+    }
+    out
 }
 
 /// Turns the links to `#id` on `pages` into jumps (`/GoTo`) to where the element with that
@@ -905,7 +1021,7 @@ fn resolve_internal_links(
 }
 
 /// Text dumps of the layout, for finding out why a document does not render as expected.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct PdfDebugInfo {
     /// A dump of the layout tree, then of the display list of the first page (before conversion
     /// to PDF ops).
@@ -914,8 +1030,7 @@ pub struct PdfDebugInfo {
     pub pdf_ops_debug: Vec<String>,
 }
 
-/// Like [`xml_to_pdf_pages`], but returns a [`PdfDebugInfo`] instead of the images, and prints
-/// progress to stderr.
+/// Like [`xml_to_pdf_pages`], but returns a [`PdfDebugInfo`] instead of the images.
 pub fn xml_to_pdf_pages_debug(
     xml: &str,
     options: &XmlRenderOptions,
@@ -933,370 +1048,16 @@ pub(crate) fn xml_to_pdf_pages_debug_with_images(
     images: &dyn bridge::HtmlImageSource,
     image_warnings: &mut Vec<PdfWarnMsg>,
 ) -> Result<(Vec<PdfPage>, BTreeMap<FontHash, ParsedFont>, PdfDebugInfo, bridge::BridgeResources, bridge::ResolvedImages), Vec<PdfWarnMsg>> {
-    eprintln!("[DEBUG xml_to_pdf_pages_debug] Starting, xml length={}", xml.len());
-    let mut warnings = Vec::new();
-    let mut debug_info = PdfDebugInfo {
-        display_list_debug: Vec::new(),
-        pdf_ops_debug: Vec::new(),
-    };
-
-    // Type-safe preprocessing: RawHtml -> PreprocessedHtml
-    eprintln!("[DEBUG xml_to_pdf_pages_debug] Preprocessing HTML...");
-    let preprocessed = RawHtml::new(xml).preprocess();
-    let inlined_xml = preprocessed.as_str();
-    eprintln!("[DEBUG xml_to_pdf_pages_debug] Preprocessed, length={}", inlined_xml.len());
-
-    // Parse XML to XmlNode tree
-    eprintln!("[DEBUG xml_to_pdf_pages_debug] Parsing XML...");
-    let root_nodes = match parse_xml_string(inlined_xml) {
-        Ok(nodes) => {
-            eprintln!("[DEBUG xml_to_pdf_pages_debug] XML parsed, got {} root nodes", nodes.len());
-            nodes
-        },
-        Err(e) => {
-            warnings.push(PdfWarnMsg::error(
-                0,
-                0,
-                format!("Failed to parse XML: {}", e),
-            ));
-            return Err(warnings);
-        }
-    };
-
-    // Calculate content area (page size minus margins)
-    let mm_to_pt = crate::units::PT_PER_MM;
-    let page_width_pt = options.page_width.0 * mm_to_pt;
-    let page_height_pt = options.page_height.0 * mm_to_pt;
-    let margin_top_pt = options.margins.top.0 * mm_to_pt;
-    let margin_right_pt = options.margins.right.0 * mm_to_pt;
-    let margin_bottom_pt = options.margins.bottom.0 * mm_to_pt;
-    let margin_left_pt = options.margins.left.0 * mm_to_pt;
-    
-    // Content area is the page minus margins
-    let content_width_pt = page_width_pt - margin_left_pt - margin_right_pt;
-    let content_height_pt = page_height_pt - margin_top_pt - margin_bottom_pt;
-    if let Some(error) =
-        page_size_error(page_width_pt, page_height_pt, content_width_pt, content_height_pt)
-    {
-        warnings.push(error);
-        return Err(warnings);
-    }
-
-    // Layout runs in CSS px, see `xml_to_pdf_pages_with_images`.
-    let content_width_px = content_width_pt * crate::units::PT_TO_CSS_PX;
-    let content_height_px = content_height_pt * crate::units::PT_TO_CSS_PX;
-
-    // Convert XML nodes to StyledDom with registered HTML components
-    eprintln!("[DEBUG xml_to_pdf_pages_debug] Converting to StyledDom...");
-    // Use content width in CSS px (not pt) for layout
-    let component_map = crate::components::printpdf_default_components();
-
-    let styled_dom = match str_to_dom(
-        root_nodes.as_ref(),
-        &component_map,
-        Some(content_width_px),
-    ) {
-        Ok(dom) => {
-            eprintln!("[DEBUG xml_to_pdf_pages_debug] StyledDom created with {} nodes", dom.node_data.as_container().len());
-            dom
-        },
-        Err(e) => {
-            warnings.push(PdfWarnMsg::error(
-                0,
-                0,
-                format!("Failed to convert XML to DOM: {}", e),
-            ));
-            return Err(warnings);
-        }
-    };
-
-    // Create font cache and font manager (reuse shared font pool if provided)
-    let (fc_cache_arc, parsed_fonts_arc) = if let Some(ref pool) = options.font_pool {
-        eprintln!("[DEBUG xml_to_pdf_pages_debug] Reusing shared font pool");
-        (Arc::clone(&pool.fc_cache), Arc::clone(&pool.parsed_fonts))
-    } else {
-        eprintln!("[DEBUG xml_to_pdf_pages_debug] Building font pool from scratch...");
-        let pool = build_font_pool(&options.fonts, None);
-        (pool.fc_cache, pool.parsed_fonts)
-    };
-    
-    eprintln!("[DEBUG xml_to_pdf_pages_debug] Creating font manager...");
-    let mut font_manager = match FontManager::from_arc_shared((*fc_cache_arc).clone(), parsed_fonts_arc) {
-        Ok(fm) => fm,
-        Err(e) => {
-            warnings.push(PdfWarnMsg::error(
-                0,
-                0,
-                format!("Failed to create font manager: {:?}", e),
-            ));
-            return Err(warnings);
-        }
-    };
-    register_input_fonts(&mut font_manager, &options.fonts);
-    register_builtin_fonts(&mut font_manager);
-    eprintln!("[DEBUG xml_to_pdf_pages_debug] Font manager created");
-
-    // Use content size in CSS px for layout (converted from pt above)
-    let content_size = LogicalSize::new(content_width_px, content_height_px);
-
-    // Create fragmentation context for paged layout using CONTENT size (in CSS px)
-    let fragmentation_context = FragmentationContext::new_paged(content_size);
-
-    // Create layout cache and text cache
-    let mut layout_cache = Solver3LayoutCache::default();
-    let mut text_cache = TextLayoutCache::new();
-    
-    // Viewport is the content area in CSS px (layout is done within margins)
-    let viewport = LogicalRect {
-        origin: LogicalPosition::zero(),
-        size: content_size,
-    };
-    
-    // Perform paged layout - returns Vec<DisplayList>
-    let renderer_resources = RendererResources::default();
-    let mut debug_messages = Some(Vec::new());
-
-    // Create font loader closure
-    use azul_layout::text3::default::PathLoader;
-    let loader = PathLoader::new();
-    let font_loader = |bytes: std::sync::Arc<rust_fontconfig::FontBytes>, index: usize| {
-        loader.load_font_shared(bytes, index)
-    };
-
-    // Build page config from options
-    let page_config = build_page_config(options);
-
-    eprintln!("[DEBUG xml_to_pdf_pages_debug] Starting paged layout...");
-    let display_lists = match layout_document_paged_v2(
-        &mut layout_cache,
-        &mut text_cache,
-        fragmentation_context,
-        &styled_dom,
-        viewport,
-        &mut font_manager,
-        &std::collections::BTreeMap::new(),
-        &mut debug_messages,
-        None,
-        &renderer_resources,
-        azul_core::resources::IdNamespace(0),
-        DomId::ROOT_ID,
-        font_loader,
-        page_config,
-        &azul_core::resources::ImageCache::default(),
-        azul_core::task::GetSystemTimeCallback { cb: azul_core::task::get_system_time_libstd },
-        false, // print_timing
-    ) {
-        Ok(result) => {
-            eprintln!(
-                "[DEBUG xml_to_pdf_pages_debug] Paged layout completed, got {} pages ({} breaks, content height {:.1}px)",
-                result.pages.len(),
-                result.breaks.len(),
-                result.total_content_height,
-            );
-            result.pages
-        },
-        Err(e) => {
-            warnings.push(PdfWarnMsg::error(
-                0,
-                0,
-                format!("Layout solving failed: {:?}", e),
-            ));
-            return Err(warnings);
-        }
-    };
-
-    // Debug: Dump layout tree and calculated positions
-    eprintln!("[DEBUG xml_to_pdf_pages_debug] Converting display lists to PDF...");
-    {
-        let mut tree_debug = String::new();
-        tree_debug.push_str("=== Layout Tree Debug ===\n\n");
-        
-        if let Some(ref tree) = layout_cache.tree {
-            tree_debug.push_str(&format!("Total nodes: {}\n", tree.nodes.len()));
-            tree_debug.push_str(&format!("Calculated positions: {}\n\n", layout_cache.calculated_positions.len()));
-            
-            // Dump first 100 nodes with their positions and formatting context
-            for (idx, node) in tree.nodes.iter().enumerate().take(100) {
-                let pos = layout_cache.calculated_positions.get(idx);
-                let dom_id_str = node.dom_node_id
-                    .map(|id| format!("DOM#{}", id.index()))
-                    .unwrap_or_else(|| "anonymous".to_string());
-                
-                tree_debug.push_str(&format!(
-                    "Node {}: {} fc={:?} pos={:?} size={:?}\n",
-                    idx,
-                    dom_id_str,
-                    node.formatting_context,
-                    pos,
-                    node.used_size,
-                ));
-            }
-        } else {
-            tree_debug.push_str("Layout tree is None!\n");
-        }
-        
-        debug_info.display_list_debug.push(tree_debug);
-    }
-
-    // Decode the `<img>` pictures the pages draw, once each and only those (same
-    // deterministic ids as the document-side XObject registration).
-    let resolved_images = bridge::resolve_referenced_html_images(
-        &bridge::referenced_image_srcs(&display_lists),
+    let mut debug_info = PdfDebugInfo::default();
+    let (pages, fonts, images, bridge_res) = xml_to_pdf_pages_inner(
+        xml,
+        options,
         images,
         image_warnings,
-    );
-    let mut bridge_res = bridge::BridgeResources::default();
-
-    // Convert each DisplayList to a PDF page
-    let mut pages = Vec::new();
-    let mut font_data_map: BTreeMap<FontHash, azul_layout::font::parsed::ParsedFont> = BTreeMap::new();
-    // See the sibling function: where each `#id` that a link points at begins.
-    let mut link_targets: BTreeMap<String, (usize, f32, f32)> = BTreeMap::new();
-    // The links of the document: the `<a href>` around each text node, the targeted ids.
-    let document_links = links::DocumentLinks::new(&styled_dom);
-
-    // Full page size for PDF coordinate transformation
-    let full_page_size = LogicalSize::new(page_width_pt, page_height_pt);
-
-    for (page_idx, display_list) in display_lists.iter().enumerate() {
-        // Debug: capture display list info for first page only
-        if page_idx == 0 {
-            let mut dl_debug = String::new();
-            dl_debug.push_str(&format!("=== Display List for Page {} ===\n", page_idx + 1));
-            dl_debug.push_str(&format!("Total items: {}\n\n", display_list.items.len()));
-            
-            // Count item types
-            let mut text_layout_count = 0;
-            let mut text_count = 0;
-            let mut rect_count = 0;
-            let mut other_count = 0;
-            
-            for (item_idx, item) in display_list.items.iter().enumerate() {
-                use azul_layout::solver3::display_list::DisplayListItem;
-                match item {
-                    DisplayListItem::TextLayout { bounds, font_hash: _, font_size_px, color, .. } => {
-                        text_layout_count += 1;
-                        dl_debug.push_str(&format!("Item {}: TextLayout at ({:.1}, {:.1}) size {:.1}x{:.1} font_size={:.1} color=({},{},{},{})\n",
-                            item_idx, bounds.origin().x, bounds.origin().y, bounds.size().width, bounds.size().height,
-                            font_size_px, color.r, color.g, color.b, color.a));
-                    }
-                    DisplayListItem::Text { glyphs, font_size_px, color, .. } => {
-                        text_count += 1;
-                        dl_debug.push_str(&format!("Item {}: Text with {} glyphs, font_size={:.1} color=({},{},{},{})\n", 
-                            item_idx, glyphs.len(), font_size_px, color.r, color.g, color.b, color.a));
-                    }
-                    DisplayListItem::Rect { bounds, color, .. } => {
-                        rect_count += 1;
-                        if item_idx < 20 || bounds.size().width > 100.0 {
-                            dl_debug.push_str(&format!("Item {}: Rect at ({:.1}, {:.1}) size {:.1}x{:.1} color=({},{},{},{})\n",
-                                item_idx, bounds.origin().x, bounds.origin().y, bounds.size().width, bounds.size().height,
-                                color.r, color.g, color.b, color.a));
-                        }
-                    }
-                    _ => {
-                        other_count += 1;
-                    }
-                }
-            }
-            dl_debug.push_str(&format!("\n=== Summary: {} TextLayout, {} Text, {} Rect, {} other ===\n", 
-                text_layout_count, text_count, rect_count, other_count));
-            debug_info.display_list_debug.push(dl_debug);
-        }
-        
-        // Convert DisplayList to printpdf operations
-        let mut pdf_ops = bridge::display_list_to_printpdf_ops_with_margins(
-            display_list,
-            full_page_size,
-            margin_left_pt,
-            margin_top_pt,
-            &font_manager,
-            &resolved_images,
-            &mut bridge_res,
-        ).map_err(|e| vec![PdfWarnMsg::warning(0, 0, format!("Failed to convert display list: {}", e))])?;
-
-        // Debug: capture PDF ops for first page only
-        if page_idx == 0 {
-            let mut ops_debug = String::new();
-            ops_debug.push_str(&format!("=== PDF Ops for Page {} ===\n", page_idx + 1));
-            ops_debug.push_str(&format!("Total ops: {}\n\n", pdf_ops.len()));
-            
-            for (op_idx, op) in pdf_ops.iter().enumerate() {
-                ops_debug.push_str(&format!("Op {}: {:?}\n", op_idx, op));
-            }
-            debug_info.pdf_ops_debug.push(ops_debug);
-        }
-        
-        // Extract fonts from TextLayout items
-        for item in display_list.items.iter() {
-            if let azul_layout::solver3::display_list::DisplayListItem::TextLayout { layout, .. } = item {
-                if let Some(unified_layout) = layout.downcast_ref::<azul_layout::text3::cache::UnifiedLayout>() {
-                    let mut used_font_hashes = std::collections::HashSet::new();
-                    for positioned_item in &unified_layout.items {
-                        if let azul_layout::text3::cache::ShapedItem::Cluster(cluster) = &positioned_item.item {
-                            for glyph in &cluster.glyphs {
-                                used_font_hashes.insert(glyph.font_hash);
-                            }
-                        }
-                    }
-                    
-                    for font_hash in used_font_hashes {
-                        if crate::font::builtin_for_font_hash(font_hash).is_some() {
-                            continue;
-                        }
-                        let font_hash_key = FontHash::from_hash(font_hash);
-                        if let std::collections::btree_map::Entry::Vacant(e) = font_data_map.entry(font_hash_key) {
-                            if let Some(font_ref) = font_manager.get_font_by_hash(font_hash) {
-                                let parsed_font = unsafe {
-                                    let parsed_ptr = font_ref.get_parsed();
-                                    let parsed_font = &*(parsed_ptr as *const azul_layout::font::parsed::ParsedFont);
-                                    parsed_font.clone()
-                                };
-                                e.insert(parsed_font);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        
-        // The links of the page, found in its text: an annotation over each line of a link,
-        // and where the targets of `#id` links begin.
-        let page_number = pages.len() + 1;
-        let (link_ops, targets) = bridge::page_link_ops(
-            &document_links.on_page(display_list),
-            page_height_pt,
-            margin_left_pt,
-            margin_top_pt,
-            None,
-        );
-        pdf_ops.extend(link_ops);
-        for (id, left, top) in targets {
-            link_targets.entry(id).or_insert((page_number, left, top));
-        }
-
-        // Create a page for this display list
-        let page = PdfPage::new(options.page_width, options.page_height, pdf_ops);
-        pages.push(page);
-    }
-    eprintln!("[DEBUG xml_to_pdf_pages_debug] Display lists converted to {} pages", pages.len());
-    
-    // If no pages were generated, create at least one empty page
-    if pages.is_empty() {
-        warnings.push(PdfWarnMsg::warning(0, 0, "No content generated, creating empty page".to_string()));
-        let page = PdfPage::new(options.page_width, options.page_height, Vec::new());
-        pages.push(page);
-    }
-
-    // As in the sibling function, once every page is known.
-    resolve_internal_links(&mut pages, &link_targets, page_height_pt, image_warnings);
-
-    // See the sibling function: adopt azul's faces as printpdf `ParsedFont`s.
-    let font_data_map = font_data_map
-        .into_iter()
-        .map(|(hash, font)| (hash, ParsedFont::from_azul(font)))
-        .collect();
-
-    Ok((pages, font_data_map, debug_info, bridge_res, resolved_images))
+        None,
+        Some(&mut debug_info),
+    )?;
+    Ok((pages, fonts, debug_info, bridge_res, images))
 }
 
 /// Renders HTML and appends the pages to `document`, registering the fonts, images and other

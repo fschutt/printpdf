@@ -891,67 +891,8 @@ impl PdfDocument {
         warnings: &mut Vec<PdfWarnMsg>,
         font_pool: Option<crate::html::SharedFontPool>,
     ) -> Result<Self, String> {
-        use crate::html::{XmlRenderOptions, PageMargins};
-
-        let mut pdf = Self::new("PDF Document");
-
-        let mut xml_options = XmlRenderOptions::default();
-        xml_options.page_width = Mm(options.page_width.unwrap_or(crate::units::A4_WIDTH_MM));
-        xml_options.page_height = Mm(options.page_height.unwrap_or(crate::units::A4_HEIGHT_MM));
-
-        xml_options.margins = PageMargins {
-            top: Mm(options.margin_top.unwrap_or(0.0)),
-            right: Mm(options.margin_right.unwrap_or(0.0)),
-            bottom: Mm(options.margin_bottom.unwrap_or(0.0)),
-            left: Mm(options.margin_left.unwrap_or(0.0)),
-        };
-
-        xml_options.show_page_numbers = options.show_page_numbers.unwrap_or(false);
-        xml_options.header_text = options.header_text.clone();
-        xml_options.footer_text = options.footer_text.clone();
-        xml_options.skip_first_page = options.skip_first_page.unwrap_or(false);
-
-        // Images are not copied into `xml_options`: the render looks up (and
-        // base64-decodes, and decodes) only the `<img src>` its pages draw, in
-        // `images` itself. An entry the page does not show costs nothing.
-        for (key, font) in fonts {
-            let bytes = font.decode_bytes().map_err(|e| format!("Base64 decode error: {e}"))?;
-            xml_options.fonts.insert(key.clone(), bytes);
-        }
-
-        xml_options.font_pool = font_pool;
-
-        let structure = if options.tagged.unwrap_or(false) {
-            Some(&mut pdf.structure)
-        } else {
-            None
-        };
-        match crate::html::xml_to_pdf_pages_with_images(html, &xml_options, images, warnings, structure) {
-            Ok((pages, font_data, images, bridge_res)) => {
-                // The font id matches the one the bridge wrote into the page ops.
-                for (font_hash, parsed_font) in font_data.iter() {
-                    let font_id = FontId(format!("F{}", font_hash.font_hash));
-
-                    let pdf_font = crate::font::PdfFont::new(parsed_font.clone());
-                    pdf.resources.fonts.map.insert(font_id, pdf_font);
-                }
-                // `<img>` images become image XObjects under the ids of the page's `UseXobject` ops.
-                for (_src, (xobject_id, raw_image)) in images.into_iter() {
-                    pdf.resources
-                        .xobjects
-                        .map
-                        .insert(xobject_id, crate::XObject::Image(raw_image));
-                }
-
-                // Opacity graphics states, gradient shadings and shadow XObjects that the
-                // page ops refer to.
-                bridge_res.register_into(&mut pdf.resources);
-
-                pdf.pages.extend(pages);
-                Ok(pdf)
-            }
-            Err(errs) => Err(html_conversion_failed(warnings, errs)),
-        }
+        Self::from_html_inner(html, images, fonts, options, warnings, font_pool, false)
+            .map(|(pdf, _)| pdf)
     }
 
     /// Like [`PdfDocument::from_html`], and also returns debug information about the display
@@ -977,7 +918,21 @@ impl PdfDocument {
         warnings: &mut Vec<PdfWarnMsg>,
         font_pool: Option<crate::html::SharedFontPool>,
     ) -> Result<(Self, crate::html::PdfDebugInfo), String> {
-        use crate::html::{XmlRenderOptions, PageMargins};
+        Self::from_html_inner(html, images, fonts, options, warnings, font_pool, true)
+            .map(|(pdf, debug)| (pdf, debug.unwrap_or_default()))
+    }
+
+    #[cfg(feature = "html")]
+    fn from_html_inner(
+        html: &str,
+        images: &BTreeMap<String, Base64OrRaw>,
+        fonts: &BTreeMap<String, Base64OrRaw>,
+        options: &GeneratePdfOptions,
+        warnings: &mut Vec<PdfWarnMsg>,
+        font_pool: Option<crate::html::SharedFontPool>,
+        debug: bool,
+    ) -> Result<(Self, Option<crate::html::PdfDebugInfo>), String> {
+        use crate::html::{PageMargins, XmlRenderOptions};
 
         let mut pdf = Self::new("PDF Document");
 
@@ -1007,13 +962,26 @@ impl PdfDocument {
 
         xml_options.font_pool = font_pool;
 
-        match crate::html::xml_to_pdf_pages_debug_with_images(html, &xml_options, images, warnings) {
-            Ok((pages, font_data, debug_info, bridge_res, images)) => {
+        let structure = options.tagged.unwrap_or(false).then_some(&mut pdf.structure);
+        let mut debug_info = debug.then(crate::html::PdfDebugInfo::default);
+        let result = crate::html::xml_to_pdf_pages_inner(
+            html,
+            &xml_options,
+            images,
+            warnings,
+            structure,
+            debug_info.as_mut(),
+        );
+        match result {
+            Ok((pages, font_data, images, bridge_res)) => {
+                // The font id matches the one the bridge wrote into the page ops.
                 for (font_hash, parsed_font) in font_data.iter() {
                     let font_id = FontId(format!("F{}", font_hash.font_hash));
+
                     let pdf_font = crate::font::PdfFont::new(parsed_font.clone());
                     pdf.resources.fonts.map.insert(font_id, pdf_font);
                 }
+                // `<img>` images become image XObjects under the ids of the page's `UseXobject` ops.
                 for (_src, (xobject_id, raw_image)) in images.into_iter() {
                     pdf.resources
                         .xobjects
@@ -1021,6 +989,8 @@ impl PdfDocument {
                         .insert(xobject_id, crate::XObject::Image(raw_image));
                 }
 
+                // Opacity graphics states, gradient shadings and shadow XObjects that the
+                // page ops refer to.
                 bridge_res.register_into(&mut pdf.resources);
 
                 pdf.pages.extend(pages);
