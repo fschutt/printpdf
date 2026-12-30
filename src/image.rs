@@ -9,6 +9,7 @@
 //! [`ImageOptimizationOptions`] applies when a document is saved.
 
 use core::fmt;
+use std::borrow::Cow;
 use std::io::Cursor;
 
 use image::{metadata::Orientation, DynamicImage, GenericImageView, ImageDecoder};
@@ -38,14 +39,14 @@ const MAX_OPERATION_IMAGE_PIXELS: usize = 1 << 28;
 // The JPEG quality if `ImageOptimizationOptions::quality` is not set.
 const DEFAULT_JPEG_QUALITY: f32 = 0.85;
 
-struct RawImageU8 {
-    pub pixels: Vec<u8>,
+struct RawImageU8<'a> {
+    pub pixels: Cow<'a, [u8]>,
     pub width: usize,
     pub height: usize,
     pub data_format: RawImageFormat,
 }
 
-impl fmt::Debug for RawImageU8 {
+impl fmt::Debug for RawImageU8<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RawImageU8")
             .field("pixels", &self.pixels.len())
@@ -1268,27 +1269,22 @@ pub(crate) fn image_to_stream(
     }
 
     let interpolate = im.interpolate;
-    let split = crate::image_types::split_raw_image(&im, crate::image_types::SampleDepth::Native);
     let width = im.width;
     let height = im.height;
+    let split = crate::image_types::split_raw_image(&im, crate::image_types::SampleDepth::Native);
+    let crate::image_types::SplitRawImage { color, color_format, alpha } = split;
     let rgb8 = RawImageU8 {
-        pixels: split.color,
+        pixels: color,
         width,
         height,
-        data_format: split.color_format,
+        data_format: color_format,
     };
-    let alpha = split.has_alpha.then(|| RawImageU8 {
-        pixels: split.alpha,
-        width,
-        height,
-        data_format: RawImageFormat::R8,
-    });
     let (bpc, cs) = rgb8.data_format.get_color_bits_and_space();
     // A greyscale picture that is only black and white (line art, or one that `dither_greyscale`
     // made so) is written with one bit per pixel: the same picture in an eighth of the data.
     let bits = pack_bilevel(&rgb8);
     let bpc = if bits.is_some() { ColorBits::Bit1 } else { bpc };
-    let pixels: &[u8] = bits.as_deref().unwrap_or(&rgb8.pixels);
+    let pixels: &[u8] = bits.as_deref().unwrap_or(rgb8.pixels.as_ref());
 
     let mut dict = crate::image_types::image_xobject_dict(
         rgb8.width,
@@ -1350,7 +1346,7 @@ pub(crate) fn image_to_stream(
         );
 
         // The alpha channel is always lossless.
-        let mut alpha_pixels = alpha.pixels.clone();
+        let mut alpha_pixels = alpha;
         let mut alpha_filter_applied = false;
 
         if let Some(opts) = options {
@@ -1405,7 +1401,7 @@ pub(crate) fn image_to_stream(
 // The PDF filter to encode the main image with, None for no filter.
 fn get_compression_filter(
     opts: &ImageOptimizationOptions,
-    image: &RawImageU8,
+    image: &RawImageU8<'_>,
 ) -> Option<&'static str> {
     let is_grayscale = matches!(image.data_format, RawImageFormat::R8 | RawImageFormat::RG8);
     let dithering_enabled = opts.dither_greyscale.unwrap_or_default();
@@ -1468,7 +1464,7 @@ fn get_compression_filter_by_format(format: ImageCompression) -> &'static str {
 }
 
 #[cfg(feature = "jpeg")]
-fn jpeg_encode(image: &RawImageU8, quality: f32) -> Option<Vec<u8>> {
+fn jpeg_encode(image: &RawImageU8<'_>, quality: f32) -> Option<Vec<u8>> {
     let quality = (quality * 100.0) as u8;
 
     let width = u32::try_from(image.width).ok()?;
@@ -1484,9 +1480,9 @@ fn jpeg_encode(image: &RawImageU8, quality: f32) -> Option<Vec<u8>> {
     }
 
     let img = match image.data_format {
-        RawImageFormat::RGB8 => image::RgbImage::from_raw(width, height, image.pixels.clone())
+        RawImageFormat::RGB8 => image::RgbImage::from_raw(width, height, image.pixels.to_vec())
             .map(image::DynamicImage::ImageRgb8),
-        RawImageFormat::R8 => image::GrayImage::from_raw(width, height, image.pixels.clone())
+        RawImageFormat::R8 => image::GrayImage::from_raw(width, height, image.pixels.to_vec())
             .map(image::DynamicImage::ImageLuma8),
         RawImageFormat::BGR8 => {
             let mut rgb_data = Vec::with_capacity(image.pixels.len());
@@ -1513,7 +1509,7 @@ fn jpeg_encode(image: &RawImageU8, quality: f32) -> Option<Vec<u8>> {
 /// The pixels of a greyscale picture that is only black and white, one bit per pixel (1 is
 /// white, as DeviceGray reads it) and each row padded to whole bytes, as /BitsPerComponent 1
 /// lays them out. None if the picture has a grey pixel, or colour.
-fn pack_bilevel(image: &RawImageU8) -> Option<Vec<u8>> {
+fn pack_bilevel(image: &RawImageU8<'_>) -> Option<Vec<u8>> {
     if image.data_format != RawImageFormat::R8
         || image.width == 0
         || image.width.checked_mul(image.height) != Some(image.pixels.len())

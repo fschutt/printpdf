@@ -38,6 +38,8 @@
 //! the `images` feature, pixels are written as 8-bit samples with `FlateDecode`.
 //! `optimize_images` applies the same encoding to a finished PDF.
 
+use std::borrow::Cow;
+
 use serde_derive::{Deserialize, Serialize};
 
 use crate::{ColorBits, ColorSpace};
@@ -591,14 +593,14 @@ pub(crate) enum SampleDepth {
 }
 
 /// A `RawImage` with alpha split off and colours in RGB order.
-pub(crate) struct SplitRawImage {
-    /// The colour samples without alpha, in `color_format`'s layout.
-    pub color: Vec<u8>,
+pub(crate) struct SplitRawImage<'a> {
+    /// The colour samples without alpha, in `color_format`'s layout. Borrowed when the input is
+    /// already in the output layout (`R8`/`RGB8` as 8-bit samples).
+    pub color: Cow<'a, [u8]>,
     /// The colour format without alpha: `R8`/`RGB8` or `R16`/`RGB16`.
     pub color_format: RawImageFormat,
-    /// One 8-bit alpha sample per pixel, or empty when there is no alpha channel.
-    pub alpha: Vec<u8>,
-    pub has_alpha: bool,
+    /// One 8-bit alpha sample per pixel, or `None` when the format has no alpha channel.
+    pub alpha: Option<Vec<u8>>,
 }
 
 fn sample_u8(data: &RawImageData, index: usize) -> u8 {
@@ -627,37 +629,43 @@ fn sample_u16(data: &RawImageData, index: usize) -> u16 {
 
 /// Splits the alpha channel off `im` and puts BGR/BGRA pixels into RGB order. Handles every
 /// channel layout and sample type, including mismatched buffer lengths without panicking.
-pub(crate) fn split_raw_image(im: &RawImage, depth: SampleDepth) -> SplitRawImage {
+pub(crate) fn split_raw_image<'a>(im: &'a RawImage, depth: SampleDepth) -> SplitRawImage<'a> {
     let format = im.data_format;
+    // `R8` and `RGB8` with 8-bit samples are already in output layout at both depths.
+    if matches!(format, RawImageFormat::R8 | RawImageFormat::RGB8) {
+        if let RawImageData::U8(data) = &im.pixels {
+            return SplitRawImage {
+                color: Cow::Borrowed(data.as_slice()),
+                color_format: format,
+                alpha: None,
+            };
+        }
+    }
     let channels = format.channels();
     let has_alpha = format.has_alpha();
     let base_channels = if channels >= 3 { 3 } else { 1 };
     let bgr = matches!(format, RawImageFormat::BGR8 | RawImageFormat::BGRA8);
-    let wide = depth == SampleDepth::Native
-        && matches!(format.get_color_bits_and_space().0, ColorBits::Bit16);
+    let wide =
+        depth == SampleDepth::Native && matches!(format.get_color_bits_and_space().0, ColorBits::Bit16);
     let sample_count = match &im.pixels {
         RawImageData::U8(v) => v.len(),
         RawImageData::U16(v) => v.len(),
         RawImageData::F32(v) => v.len(),
     };
     let pixel_count = sample_count / channels.max(1);
-    let bytes_per_pixel = base_channels * usize::from(wide) + usize::from(wide);
-    let mut color = Vec::with_capacity(pixel_count.saturating_mul(bytes_per_pixel.max(1)));
-    let mut alpha = if has_alpha {
-        Vec::with_capacity(pixel_count)
-    } else {
-        Vec::new()
-    };
-    let color_offsets = if base_channels == 1 {
-        [0, 0, 0]
+    let bytes_per_pixel = base_channels * if wide { 2 } else { 1 };
+    let mut color = Vec::with_capacity(pixel_count.saturating_mul(bytes_per_pixel));
+    let mut alpha = has_alpha.then(|| Vec::with_capacity(pixel_count));
+    let color_offsets: &[usize] = if base_channels == 1 {
+        &[0]
     } else if bgr {
-        [2, 1, 0]
+        &[2, 1, 0]
     } else {
-        [0, 1, 2]
+        &[0, 1, 2]
     };
     for pixel in 0..pixel_count {
         let base = pixel * channels;
-        for &offset in color_offsets.iter().take(base_channels) {
+        for &offset in color_offsets {
             let index = base + offset;
             if wide {
                 color.extend_from_slice(&sample_u16(&im.pixels, index).to_be_bytes());
@@ -665,7 +673,7 @@ pub(crate) fn split_raw_image(im: &RawImage, depth: SampleDepth) -> SplitRawImag
                 color.push(sample_u8(&im.pixels, index));
             }
         }
-        if has_alpha {
+        if let Some(alpha) = alpha.as_mut() {
             alpha.push(sample_u8(&im.pixels, base + channels - 1));
         }
     }
@@ -676,10 +684,9 @@ pub(crate) fn split_raw_image(im: &RawImage, depth: SampleDepth) -> SplitRawImag
         _ => RawImageFormat::RGB16,
     };
     SplitRawImage {
-        color,
+        color: Cow::Owned(color),
         color_format,
         alpha,
-        has_alpha,
     }
 }
 
@@ -731,7 +738,7 @@ pub(crate) fn raw_image_to_basic_stream(
         im.interpolate,
     );
     dict.set("Filter", Name("FlateDecode".into()));
-    if split.has_alpha {
+    if let Some(alpha) = &split.alpha {
         let mut smask_dict = image_xobject_dict(
             im.width,
             im.height,
@@ -740,7 +747,7 @@ pub(crate) fn raw_image_to_basic_stream(
             im.interpolate,
         );
         smask_dict.set("Filter", Name("FlateDecode".into()));
-        let smask_id = doc.add_object(lopdf::Stream::new(smask_dict, flate(&split.alpha)));
+        let smask_id = doc.add_object(lopdf::Stream::new(smask_dict, flate(alpha)));
         dict.set("SMask", Reference(smask_id));
     }
     lopdf::Stream::new(dict, flate(&split.color)).with_compression(false)

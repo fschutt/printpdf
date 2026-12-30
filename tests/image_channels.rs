@@ -4,7 +4,10 @@
 use lopdf::{Document, Object};
 use printpdf::*;
 
-fn save_image(image: &RawImage) -> Document {
+fn save_image_with(
+    image: &RawImage,
+    image_optimization: Option<ImageOptimizationOptions>,
+) -> Document {
     let mut doc = PdfDocument::new("channels");
     let id = doc.add_image(image);
     let page = PdfPage::new(
@@ -18,12 +21,16 @@ fn save_image(image: &RawImage) -> Document {
     doc.with_pages(vec![page]);
     let bytes = doc.save(
         &PdfSaveOptions {
-            image_optimization: None,
+            image_optimization,
             ..Default::default()
         },
         &mut Vec::new(),
     );
     Document::load_mem(&bytes).expect("the PDF loads")
+}
+
+fn save_image(image: &RawImage) -> Document {
+    save_image_with(image, None)
 }
 
 /// The image XObject and its `/SMask` samples, if it has one.
@@ -110,4 +117,28 @@ fn rgba16_keeps_sixteen_bit_colour_and_splits_alpha() {
         vec![0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05]
     );
     assert_eq!(mask.as_deref(), Some(&[0xdd, 0x12][..]));
+}
+
+
+#[test]
+fn lzw_and_run_length_options_still_write_the_soft_mask() {
+    let image = RawImage {
+        pixels: RawImageData::U8(vec![10, 20, 30, 40, 50, 60, 70, 128]),
+        width: 2,
+        height: 1,
+        data_format: RawImageFormat::RGBA8,
+        tag: Vec::new(),
+        jpeg: None,
+        interpolate: false,
+    };
+    for format in [ImageCompression::Lzw, ImageCompression::RunLength] {
+        let options = ImageOptimizationOptions {
+            format: Some(format),
+            auto_optimize: Some(false),
+            ..Default::default()
+        };
+        let (_, color, mask) = image_and_mask(&save_image_with(&image, Some(options)));
+        assert_eq!(color, vec![10, 20, 30, 50, 60, 70], "{format:?}");
+        assert_eq!(mask.as_deref(), Some(&[40, 128][..]), "{format:?}");
+    }
 }
