@@ -89,7 +89,7 @@ rust-fontconfig = { version = ">=5.4, <6", default-features = false, features = 
   "std",
   "parsing",
 ], optional = true }
-xmlparser = { version = "0.13.6", default-features = false, optional = true }
+xmlparser = { version = "0.13.6", default-features = false }
 web-sys = { version = "0.3.77", optional = true, default-features = false, features = [
   "console",
   "ImageData",
@@ -183,7 +183,6 @@ text_layout_hyphenation_all = ["text_layout_hyphenation", "azul-layout/text_layo
 # HTML/CSS layout
 html = [
   "text_layout_hyphenation",
-  "dep:xmlparser",
   "dep:rust-fontconfig",
   "azul-layout/xml",
   "azul-layout/pdf",

@@ -8,7 +8,9 @@
 //! - [`pdfa_id`] looks up `part` and `conformance` by the namespace URI, whatever prefix the
 //!   packet binds to it.
 
-use crate::xml::{is_name_char, is_name_start, is_xml_char};
+use xmlparser::{ElementEnd, Token, Tokenizer};
+
+use crate::xml::is_xml_char;
 use crate::xmp::{DC_XMP_NAMESPACE, PDFA_XMP_NAMESPACE, PDFUA_XMP_NAMESPACE};
 
 /// The deepest element nesting that is accepted.
@@ -30,12 +32,13 @@ pub(crate) enum Event<'a> {
     Text(String),
 }
 
-/// Reads an XML document event by event. Comments, processing instructions and declarations
-/// are skipped.
+/// Reads an XML document event by event with xmlparser's tokenizer, resolving references and
+/// checking nesting, root count and depth. Comments, processing instructions, declarations and
+/// DTD tokens are skipped without expanding entities.
 pub(crate) struct Reader<'a> {
     text: &'a str,
-    pos: usize,
-    open: Vec<&'a str>,
+    tokens: Tokenizer<'a>,
+    open: Vec<String>,
     roots: usize,
     /// The end of an empty-element tag, given by the next call.
     pending_end: Option<&'a str>,
@@ -44,9 +47,10 @@ pub(crate) struct Reader<'a> {
 
 impl<'a> Reader<'a> {
     pub(crate) fn new(text: &'a str) -> Self {
+        let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
         Reader {
-            text: text.strip_prefix('\u{FEFF}').unwrap_or(text),
-            pos: 0,
+            text,
+            tokens: Tokenizer::from(text),
             open: Vec::new(),
             roots: 0,
             pending_end: None,
@@ -67,209 +71,129 @@ impl<'a> Reader<'a> {
         event
     }
 
-    fn rest(&self) -> &'a str {
-        self.text.get(self.pos..).unwrap_or("")
-    }
-
-    /// The position after the first `needle` at or after `from`.
-    fn skip_past(&self, from: usize, needle: &str) -> Option<usize> {
-        let rest = self.text.get(from..)?;
-        rest.find(needle)
-            .map(|p| from.saturating_add(p).saturating_add(needle.len()))
-    }
-
     fn read(&mut self) -> Result<Option<Event<'a>>, String> {
         if let Some(name) = self.pending_end.take() {
             return Ok(Some(Event::End { name }));
         }
         loop {
-            let at = self.pos;
-            let rest = self.rest();
-            if rest.is_empty() {
-                if let Some(open) = self.open.last() {
-                    return Err(format!("the element <{open}> is not closed"));
-                }
-                if self.roots == 0 {
-                    return Err("there is no root element".to_string());
-                }
-                return Ok(None);
-            }
-
-            if !rest.starts_with('<') {
-                let len = rest.find('<').unwrap_or(rest.len());
-                let raw = rest.get(..len).unwrap_or("");
-                self.pos = at.saturating_add(len);
-                if self.open.is_empty() {
-                    if raw.chars().all(is_xml_space) {
-                        continue;
+            let token = match self.tokens.next() {
+                None => {
+                    if let Some(open) = self.open.last() {
+                        return Err(format!("the element <{open}> is not closed"));
                     }
-                    return Err(format!("text outside of the root element at byte {at}"));
+                    if self.roots == 0 {
+                        return Err("there is no root element".to_string());
+                    }
+                    return Ok(None);
                 }
-                return unescape(raw, at, false).map(|t| Some(Event::Text(t)));
-            }
-
-            if rest.starts_with("<!--") {
-                self.pos = self
-                    .skip_past(at.saturating_add(4), "-->")
-                    .ok_or_else(|| format!("the comment at byte {at} is not closed"))?;
-            } else if rest.starts_with("<![CDATA[") {
-                let start = at.saturating_add(9);
-                let end = self
-                    .skip_past(start, "]]>")
-                    .ok_or_else(|| format!("the CDATA section at byte {at} is not closed"))?;
-                if self.open.is_empty() {
-                    return Err(format!(
-                        "the CDATA section at byte {at} is outside of the root element"
-                    ));
-                }
-                self.pos = end;
-                let content = self.text.get(start..end.saturating_sub(3)).unwrap_or("");
-                return Ok(Some(Event::Text(content.to_string())));
-            } else if rest.starts_with("<?") {
-                self.pos = self.skip_past(at.saturating_add(2), "?>").ok_or_else(|| {
-                    format!("the processing instruction at byte {at} is not closed")
-                })?;
-            } else if rest.starts_with("<!") {
-                self.pos = self
-                    .skip_past(at.saturating_add(2), ">")
-                    .ok_or_else(|| format!("the declaration at byte {at} is not closed"))?;
-            } else if rest.starts_with("</") {
-                return self.closing_tag(at).map(Some);
-            } else {
-                return self.opening_tag(at).map(Some);
-            }
-        }
-    }
-
-    fn closing_tag(&mut self, at: usize) -> Result<Event<'a>, String> {
-        let name_start = at.saturating_add(2);
-        let close = self
-            .skip_past(name_start, ">")
-            .ok_or_else(|| format!("the closing tag at byte {at} is not closed"))?;
-        let inside = self
-            .text
-            .get(name_start..close.saturating_sub(1))
-            .unwrap_or("");
-        let name = inside.trim_end_matches(is_xml_space);
-        match self.open.pop() {
-            Some(open) if open == name => {}
-            Some(open) => {
-                return Err(format!(
-                    "the closing tag </{name}> at byte {at} does not match <{open}>"
-                ))
-            }
-            None => return Err(format!("the closing tag at byte {at} has no opening tag")),
-        }
-        self.pos = close;
-        Ok(Event::End { name })
-    }
-
-    /// A name at `from`, or an empty string if there is none.
-    fn name_at(&self, from: usize) -> &'a str {
-        let rest = self.text.get(from..).unwrap_or("");
-        let len = rest
-            .char_indices()
-            .find(|&(i, c)| {
-                let ok = if i == 0 {
-                    is_name_start(c) || c == ':'
-                } else {
-                    is_name_char(c) || c == ':'
-                };
-                !ok
-            })
-            .map_or(rest.len(), |(i, _)| i);
-        rest.get(..len).unwrap_or("")
-    }
-
-    fn skip_space(&self, mut from: usize) -> usize {
-        while self
-            .text
-            .get(from..)
-            .is_some_and(|r| r.starts_with(is_xml_space))
-        {
-            from = from.saturating_add(1);
-        }
-        from
-    }
-
-    fn opening_tag(&mut self, at: usize) -> Result<Event<'a>, String> {
-        let name = self.name_at(at.saturating_add(1));
-        if name.is_empty() {
-            return Err(format!(
-                "a < at byte {at} does not start a tag; write &lt; for the character"
-            ));
-        }
-        let mut j = at.saturating_add(1).saturating_add(name.len());
-        let mut attributes: Vec<(&'a str, String)> = Vec::new();
-        let empty = loop {
-            let after_name = j;
-            j = self.skip_space(j);
-            let rest = self.text.get(j..).unwrap_or("");
-            if rest.is_empty() {
-                return Err(format!("the tag at byte {at} is not closed"));
-            }
-            if let Some(r) = rest.strip_prefix('>') {
-                j = self.text.len().saturating_sub(r.len());
-                break false;
-            }
-            if let Some(r) = rest.strip_prefix("/>") {
-                j = self.text.len().saturating_sub(r.len());
-                break true;
-            }
-            let attr = self.name_at(j);
-            if attr.is_empty() {
-                return Err(format!("unexpected character in the tag at byte {j}"));
-            }
-            if j == after_name {
-                return Err(format!("the attribute at byte {j} has no space before it"));
-            }
-            if attributes.iter().any(|(n, _)| *n == attr) {
-                return Err(format!("the attribute {attr} at byte {j} is given twice"));
-            }
-            j = self.skip_space(j.saturating_add(attr.len()));
-            if !self.text.get(j..).is_some_and(|r| r.starts_with('=')) {
-                return Err(format!("the attribute at byte {j} has no value"));
-            }
-            j = self.skip_space(j.saturating_add(1));
-            let quote = match self.text.get(j..).and_then(|r| r.chars().next()) {
-                Some(q @ ('"' | '\'')) => q,
-                _ => return Err(format!("the attribute value at byte {j} is not quoted")),
+                Some(Ok(token)) => token,
+                Some(Err(e)) => return Err(e.to_string()),
             };
-            let value_start = j.saturating_add(1);
-            let len = self
-                .text
-                .get(value_start..)
-                .and_then(|r| r.find(quote))
-                .ok_or_else(|| format!("the attribute value at byte {j} is not closed"))?;
-            let raw = self
-                .text
-                .get(value_start..value_start.saturating_add(len))
-                .unwrap_or("");
-            if raw.contains('<') {
-                return Err(format!("the attribute value at byte {j} contains a <"));
-            }
-            attributes.push((attr, unescape(raw, value_start, true)?));
-            j = value_start.saturating_add(len).saturating_add(1);
-        };
-
-        if self.open.is_empty() {
-            self.roots = self.roots.saturating_add(1);
-            if self.roots > 1 {
-                return Err(format!("a second root element starts at byte {at}"));
+            match token {
+                Token::ElementStart { span, .. } => {
+                    // The tokenizer has read `<name`; the qname is the slice after `<`.
+                    let name = self
+                        .text
+                        .get(span.start().saturating_add(1)..span.end())
+                        .unwrap_or("");
+                    if name.is_empty() {
+                        return Err("a tag has no name".to_string());
+                    }
+                    let mut attributes: Vec<(&'a str, String)> = Vec::new();
+                    let empty = loop {
+                        match self.tokens.next() {
+                            Some(Ok(Token::Attribute { local, value, span, .. })) => {
+                                let attr = self
+                                    .text
+                                    .get(span.start()..local.end())
+                                    .unwrap_or("");
+                                if attributes.iter().any(|(n, _)| *n == attr) {
+                                    return Err(format!("the attribute {attr} is given twice"));
+                                }
+                                let decoded = unescape(value.as_str(), value.start(), true)?;
+                                attributes.push((attr, decoded));
+                            }
+                            Some(Ok(Token::ElementEnd { end: ElementEnd::Open, .. })) => break false,
+                            Some(Ok(Token::ElementEnd { end: ElementEnd::Empty, .. })) => break true,
+                            Some(Ok(_)) => {
+                                return Err("unexpected token inside a tag".to_string());
+                            }
+                            Some(Err(e)) => return Err(e.to_string()),
+                            None => return Err("unexpected end inside a tag".to_string()),
+                        }
+                    };
+                    if self.open.is_empty() {
+                        self.roots = self.roots.saturating_add(1);
+                        if self.roots > 1 {
+                            return Err("a second root element starts".to_string());
+                        }
+                    }
+                    if empty {
+                        self.pending_end = Some(name);
+                    } else {
+                        if self.open.len() >= MAX_DEPTH {
+                            return Err(format!(
+                                "the elements are nested more than {MAX_DEPTH} levels deep"
+                            ));
+                        }
+                        self.open.push(name.to_string());
+                    }
+                    return Ok(Some(Event::Start { name, attributes }));
+                }
+                Token::ElementEnd { end: ElementEnd::Close(..), span } => {
+                    let tag_start = span.start().saturating_add(2);
+                    let tag = self
+                        .text
+                        .get(tag_start..span.end().saturating_sub(1))
+                        .unwrap_or("");
+                    let name = tag.trim_end_matches(is_xml_space);
+                    match self.open.pop() {
+                        Some(open) if open == name => {}
+                        Some(open) => {
+                            return Err(format!(
+                                "the closing tag </{name}> does not match <{open}>"
+                            ))
+                        }
+                        None => return Err(format!("the closing tag </{name}> has no opening tag")),
+                    }
+                    let name = self
+                        .text
+                        .get(tag_start..tag_start.saturating_add(name.len()))
+                        .unwrap_or("");
+                    return Ok(Some(Event::End { name }));
+                }
+                Token::Text { text } => {
+                    if self.open.is_empty() {
+                        if text.as_str().chars().all(is_xml_space) {
+                            continue;
+                        }
+                        return Err(format!(
+                            "text outside of the root element at byte {}",
+                            text.start()
+                        ));
+                    }
+                    let decoded = unescape(text.as_str(), text.start(), false)?;
+                    return Ok(Some(Event::Text(decoded)));
+                }
+                Token::Cdata { text, .. } => {
+                    if self.open.is_empty() {
+                        return Err("a CDATA section is outside of the root element".to_string());
+                    }
+                    return Ok(Some(Event::Text(text.as_str().to_string())));
+                }
+                Token::Declaration { .. }
+                | Token::ProcessingInstruction { .. }
+                | Token::Comment { .. }
+                | Token::DtdStart { .. }
+                | Token::EmptyDtd { .. }
+                | Token::EntityDeclaration { .. }
+                | Token::DtdEnd { .. } => continue,
+                Token::Attribute { .. } => return Err("an attribute is outside of a tag".to_string()),
+                Token::ElementEnd { end: ElementEnd::Open | ElementEnd::Empty, .. } => {
+                    return Err("an element end is outside of a tag".to_string());
+                }
             }
         }
-        if empty {
-            self.pending_end = Some(name);
-        } else {
-            if self.open.len() >= MAX_DEPTH {
-                return Err(format!(
-                    "the elements are nested more than {MAX_DEPTH} levels deep"
-                ));
-            }
-            self.open.push(name);
-        }
-        self.pos = j;
-        Ok(Event::Start { name, attributes })
     }
 }
 
