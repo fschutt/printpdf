@@ -2964,12 +2964,16 @@ fn color_from_floats(floats: &[f32]) -> Option<Color> {
 
 /// A device colour from operator operands, for the `sc`/`scn`/`SC`/`SCN` operators.
 fn color_from_operands(operands: &[lopdf::Object]) -> Option<Color> {
-    match operands {
-        [gray] => color_from_floats(&[to_f32(gray)]),
-        [r, g, b] => color_from_floats(&[to_f32(r), to_f32(g), to_f32(b)]),
-        [c, m, y, k] => color_from_floats(&[to_f32(c), to_f32(m), to_f32(y), to_f32(k)]),
-        _ => None,
+    let floats: Vec<f32> = operands.iter().map(to_f32).collect();
+    color_from_floats(&floats)
+}
+
+/// A device colour from exactly `expected` operands (1 gray, 3 RGB or 4 CMYK).
+fn color_from_components(operands: &[lopdf::Object], expected: usize) -> Option<Color> {
+    if operands.len() != expected {
+        return None;
     }
+    color_from_operands(operands)
 }
 
 /// Sets the fill or outline colour.
@@ -3110,60 +3114,29 @@ pub fn parse_op(
             };
             out_ops.push(Op::SetRenderingIntent { intent });
         }
-        "rg" | "RG" => {
-            let stroke = op.operator == "RG";
-            if let [r, g, b] = op.operands.as_slice() {
-                let col = Color::Rgb(crate::Rgb {
-                    r: to_f32(r),
-                    g: to_f32(g),
-                    b: to_f32(b),
-                    icc_profile: None,
-                });
+        "rg" | "RG" | "k" | "K" | "g" | "G" => {
+            let stroke = matches!(op.operator.as_str(), "RG" | "K" | "G");
+            let expected = if matches!(op.operator.as_str(), "g" | "G") {
+                1
+            } else if matches!(op.operator.as_str(), "rg" | "RG") {
+                3
+            } else {
+                4
+            };
+            if let Some(col) = color_from_components(&op.operands, expected) {
                 out_ops.push(set_color(stroke, col));
             } else {
+                let plural = if expected == 1 { "" } else { "s" };
                 warnings.push(PdfWarnMsg::error(
                     page,
                     op_id,
-                    format!("Warning: '{}' expects 3 operands", op.operator),
+                    format!(
+                        "Warning: '{}' expects {expected} operand{plural}",
+                        op.operator
+                    ),
                 ));
             }
         }
-        "k" | "K" => {
-            let stroke = op.operator == "K";
-            if let [c, m, y, k] = op.operands.as_slice() {
-                let col = Color::Cmyk(crate::Cmyk {
-                    c: to_f32(c),
-                    m: to_f32(m),
-                    y: to_f32(y),
-                    k: to_f32(k),
-                    icc_profile: None,
-                });
-                out_ops.push(set_color(stroke, col));
-            } else {
-                warnings.push(PdfWarnMsg::error(
-                    page,
-                    op_id,
-                    format!("Warning: '{}' expects 4 operands", op.operator),
-                ));
-            }
-        }
-        "g" | "G" => {
-            let stroke = op.operator == "G";
-            if let [gray] = op.operands.as_slice() {
-                let col = Color::Greyscale(crate::Greyscale {
-                    percent: to_f32(gray),
-                    icc_profile: None,
-                });
-                out_ops.push(set_color(stroke, col));
-            } else {
-                warnings.push(PdfWarnMsg::error(
-                    page,
-                    op_id,
-                    format!("Warning: '{}' expects 1 operand", op.operator),
-                ));
-            }
-        }
-
         "TJ" => {
             if !state.in_text_mode {
                 warnings.push(PdfWarnMsg::error(
@@ -3700,21 +3673,54 @@ pub fn parse_op(
                 ));
             }
         }
-        "S" | "s" | "f" | "f*" | "B" | "B*" | "b" | "b*" => {
-            let (paint, winding, close) = match op.operator.as_str() {
-                "S" => (PaintMode::Stroke, WindingOrder::NonZero, false),
-                "s" => (PaintMode::Stroke, WindingOrder::NonZero, true),
-                "f" => (PaintMode::Fill, WindingOrder::NonZero, false),
-                "f*" => (PaintMode::Fill, WindingOrder::EvenOdd, false),
-                "B" => (PaintMode::FillStroke, WindingOrder::NonZero, false),
-                "B*" => (PaintMode::FillStroke, WindingOrder::EvenOdd, false),
-                "b" => (PaintMode::FillStroke, WindingOrder::NonZero, true),
-                _ => (PaintMode::FillStroke, WindingOrder::EvenOdd, true),
-            };
-            if let Some(painted) = finish_path(state, paint, winding, close) {
-                out_ops.push(painted);
-            }
-        }
+        "S" => out_ops.extend(finish_path(
+            state,
+            PaintMode::Stroke,
+            WindingOrder::NonZero,
+            false,
+        )),
+        "s" => out_ops.extend(finish_path(
+            state,
+            PaintMode::Stroke,
+            WindingOrder::NonZero,
+            true,
+        )),
+        "f" => out_ops.extend(finish_path(
+            state,
+            PaintMode::Fill,
+            WindingOrder::NonZero,
+            false,
+        )),
+        "f*" => out_ops.extend(finish_path(
+            state,
+            PaintMode::Fill,
+            WindingOrder::EvenOdd,
+            false,
+        )),
+        "B" => out_ops.extend(finish_path(
+            state,
+            PaintMode::FillStroke,
+            WindingOrder::NonZero,
+            false,
+        )),
+        "B*" => out_ops.extend(finish_path(
+            state,
+            PaintMode::FillStroke,
+            WindingOrder::EvenOdd,
+            false,
+        )),
+        "b" => out_ops.extend(finish_path(
+            state,
+            PaintMode::FillStroke,
+            WindingOrder::NonZero,
+            true,
+        )),
+        "b*" => out_ops.extend(finish_path(
+            state,
+            PaintMode::FillStroke,
+            WindingOrder::EvenOdd,
+            true,
+        )),
         "n" => {
             // End path without filling or stroking (a preceding `W` / `W*`
             // already took it as the clip).
@@ -3738,11 +3744,7 @@ pub fn parse_op(
                 ));
             } else {
                 let path = state.path_builder.build(PaintMode::Clip, winding);
-                let after_rect = even_odd
-                    && out_ops
-                        .last()
-                        .is_some_and(|last| matches!(last, Op::DrawRectangle { .. }));
-                if !path.subpaths.is_empty() || after_rect {
+                if !path.subpaths.is_empty() {
                     out_ops.push(path_to_op(&path));
                     state.path_builder.clip_emitted = true;
                 }
