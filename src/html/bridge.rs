@@ -33,7 +33,7 @@ use azul_layout::{
     text3::cache::{FontManager, ParsedFontTrait, UnifiedLayout},
 };
 
-use crate::{Color, Mm, Op, Pt, FontId, RawImage, XObjectId, XObjectTransform,
+use crate::{Color, Mm, Op, Pt, RawImage, XObjectId, XObjectTransform,
     ExtendedGraphicsState, ExtendedGraphicsStateId, XObject, PdfWarnMsg};
 use crate::shading::{GradientStop, Shading, ShadingGeometry, ShadingId};
 use super::tags::Tag;
@@ -354,8 +354,6 @@ pub(crate) fn display_list_ops<T: ParsedFontTrait + 'static>(
     let page_height = page_size.height;
     let transform = CoordTransform::new(page_height, margin_left_pt, margin_top_pt);
 
-    let mut current_text_layout: Option<(&azul_layout::text3::cache::UnifiedLayout, LogicalRect)> = None;
-
     // A text block is sequenced as `TextLayout` (the shaped glyphs), then the element backgrounds,
     // then the `Text` runs, so that backgrounds (`<span style="background-color: yellow">`)
     // paint under their text. The bridge draws text from the `TextLayout` item, because the
@@ -393,7 +391,6 @@ pub(crate) fn display_list_ops<T: ParsedFontTrait + 'static>(
                 layout.downcast_ref::<azul_layout::text3::cache::UnifiedLayout>()
             {
                 pending_text = Some((unified_layout, *bounds.inner(), *color, tag));
-                current_text_layout = Some((unified_layout, *bounds.inner()));
             }
             continue;
         }
@@ -405,8 +402,6 @@ pub(crate) fn display_list_ops<T: ParsedFontTrait + 'static>(
                 page_height,
                 margin_left_pt,
                 margin_top_pt,
-                &mut current_text_layout,
-                font_manager,
                 images,
                 bridge_res,
             )
@@ -682,15 +677,12 @@ fn svg_path_to_lines(
     lines
 }
 
-fn convert_display_list_item_with_margins<'a, T: ParsedFontTrait + 'static>(
+fn convert_display_list_item_with_margins<'a>(
     ops: &mut Vec<Op>,
     item: &'a DisplayListItem,
     page_height: f32,
     margin_left: f32,
     margin_top: f32,
-    current_text_layout: &mut Option<(&'a UnifiedLayout, LogicalRect)>,
-    // Text is emitted by the deferred flush in `display_list_to_printpdf_ops_with_margins`.
-    _font_manager: &FontManager<T>,
     images: &ResolvedImages,
     bridge_res: &mut BridgeResources,
 ) {
@@ -767,37 +759,20 @@ fn convert_display_list_item_with_margins<'a, T: ParsedFontTrait + 'static>(
             ops.push(Op::RestoreGraphicsState);
         }
 
-        DisplayListItem::TextLayout {
-            layout,
-            bounds,
-            font_hash: _,
-            font_size_px: _,
-            color: _,
-        } => {
-            // Not drawn here: `display_list_to_printpdf_ops_with_margins` defers the text so the
-            // backgrounds between the `TextLayout` and its `Text` runs paint under it.
-            if let Some(unified_layout) = layout.downcast_ref::<azul_layout::text3::cache::UnifiedLayout>() {
-                *current_text_layout = Some((unified_layout, *bounds.inner()));
-            }
+        DisplayListItem::TextLayout { .. } => {
+            // Not drawn here: `display_list_ops` defers the text so the backgrounds between the
+            // `TextLayout` and its `Text` runs paint under it.
         }
 
         DisplayListItem::Text { glyphs, font_hash, font_size_px, color, .. } => {
-            // `Text` items with font hash 0 are headers and footers: they use Unicode codepoints
-            // as glyph indices and are drawn with a standard PDF font. All other `Text` items
-            // repeat text that the `TextLayout` item draws, and are skipped.
-            if glyphs.is_empty() {
+            // `Text` items repeat text that the deferred `TextLayout` draws, except headers and
+            // footers (font hash 0), whose glyph indices are Unicode codepoints and which are
+            // drawn with Helvetica.
+            if glyphs.is_empty() || font_hash.font_hash != 0 {
                 return;
             }
-            
-            let use_builtin_font = font_hash.font_hash == 0;
-            
-            if !use_builtin_font {
-                return;
-            }
-            
+
             ops.push(Op::SaveGraphicsState);
-            
-            // Set text color
             ops.push(Op::SetFillColor {
                 col: convert_color(color),
             });
@@ -806,76 +781,33 @@ fn convert_display_list_item_with_margins<'a, T: ParsedFontTrait + 'static>(
                 0 => ops.push(Op::SetTextRenderingMode { mode: crate::TextRenderingMode::Invisible }),
                 _ => apply_fill_alpha(ops, bridge_res, color),
             }
-            
-            if use_builtin_font {
-                // Use Helvetica for system-generated text (headers/footers)
-                ops.push(Op::SetFont {
-                    font: crate::ops::PdfFontHandle::Builtin(crate::BuiltinFont::Helvetica),
-                    size: Pt(transform.dim(*font_size_px)),
-                });
-            } else {
-                // Use external font by hash
-                let font_id = FontId(format!("F{}", font_hash.font_hash));
-                ops.push(Op::SetFont {
-                    font: crate::ops::PdfFontHandle::External(font_id),
-                    size: Pt(transform.dim(*font_size_px)),
-                });
-            }
-            
-            // Start text section
+            ops.push(Op::SetFont {
+                font: crate::ops::PdfFontHandle::Builtin(crate::BuiltinFont::Helvetica),
+                size: Pt(transform.dim(*font_size_px)),
+            });
             ops.push(Op::StartTextSection);
-            
-            // Render glyphs - collect all characters into a single text string for better rendering
-            // Group glyphs by approximate y-position to handle potential line breaks
+
             let mut text_string = String::new();
             let mut first_glyph_pos: Option<(f32, f32)> = None;
-            
             for glyph in glyphs {
-                if first_glyph_pos.is_none() {
-                    first_glyph_pos = Some((glyph.point.x, glyph.point.y));
-                }
-                
-                // For builtin fonts, glyph.index is the Unicode codepoint
-                if use_builtin_font {
-                    if let Some(ch) = char::from_u32(glyph.index) {
-                        text_string.push(ch);
-                    }
+                first_glyph_pos.get_or_insert((glyph.point.x, glyph.point.y));
+                if let Some(ch) = char::from_u32(glyph.index) {
+                    text_string.push(ch);
                 }
             }
-            
             if let Some((x, y)) = first_glyph_pos {
-                // Convert coordinates
-                let pdf_x = transform.x(x);
-                let pdf_y = transform.y(y);
-                
-                // Set position for this text
                 ops.push(Op::SetTextMatrix {
                     matrix: crate::matrix::TextMatrix::Raw([
-                        1.0, 0.0,   // No scaling/rotation
-                        0.0, 1.0,
-                        pdf_x, pdf_y,
+                        1.0, 0.0, 0.0, 1.0, transform.x(x), transform.y(y),
                     ]),
                 });
-                
-                if use_builtin_font && !text_string.is_empty() {
+                if !text_string.is_empty() {
                     ops.push(Op::ShowText {
                         items: vec![crate::text::TextItem::Text(text_string)],
                     });
-                } else if !use_builtin_font {
-                    // For external fonts, use glyph IDs
-                    let glyph_ids: Vec<crate::text::Codepoint> = glyphs.iter().map(|g| {
-                        crate::text::Codepoint::new(g.index as u16, 0.0)
-                    }).collect();
-                    
-                    ops.push(Op::ShowText {
-                        items: vec![crate::text::TextItem::GlyphIds(glyph_ids)],
-                    });
                 }
             }
-            
-            // End text section
             ops.push(Op::EndTextSection);
-            
             ops.push(Op::RestoreGraphicsState);
         }
 

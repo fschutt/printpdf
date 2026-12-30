@@ -1108,9 +1108,7 @@ impl RawHtml {
     
     /// Removes the elements that cannot be drawn (`script`, `iframe`, `video` and so on).
     pub fn preprocess(self) -> PreprocessedHtml {
-        let cleaned = clean_html_elements(&self.0);
-        let inlined = inline_css_in_xml(&cleaned);
-        PreprocessedHtml(inlined)
+        PreprocessedHtml(clean_html_elements(&self.0))
     }
 }
 
@@ -1141,12 +1139,6 @@ pub struct HtmlExtractedConfig {
     pub metadata: BTreeMap<String, String>,
     /// Component definitions found in the document. Not filled in by the code in this module.
     pub components: Vec<ComponentDef>,
-}
-
-// Returns the markup unchanged: `<style>` blocks must stay in the document because azul's
-// `str_to_dom` applies them as global CSS, with full selector and cascade support.
-fn inline_css_in_xml(xml: &str) -> String {
-    xml.to_string()
 }
 
 // Reads the title and the `pdf.*` meta tags with plain string search.
@@ -1447,11 +1439,11 @@ mod tests {
             <div>Test</div>
         "#;
         
-        let inlined = inline_css_in_xml(xml);
+        let preprocessed = RawHtml::new(xml).preprocess();
         // <style> tags are preserved for str_to_dom() to process
-        assert!(inlined.contains("<style>"));
+        assert!(preprocessed.as_str().contains("<style>"));
         // The markup is returned as it is.
-        assert!(inlined.contains("<div>Test</div>"));
+        assert!(preprocessed.as_str().contains("<div>Test</div>"));
     }
 }
 

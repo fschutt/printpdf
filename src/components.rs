@@ -42,9 +42,9 @@ fn data_field(
     }
 }
 
-// `render_fn` only sees the typed data model, not the image bytes (those are in
-// `XmlRenderOptions::images`), so it renders an empty `<div>`. The bridge draws the image.
-fn img_render_fn(
+// `render_fn` only sees the typed data model, not the image bytes or an XML template, so both
+// components render an empty `<div>`; the bridge finds the `<img>` later in the display list.
+fn empty_render_fn(
     _def: &ComponentDef,
     _data: &ComponentDataModel,
     _component_map: &ComponentMap,
@@ -83,22 +83,10 @@ pub fn img_component_def() -> ComponentDef {
             ]
             .into(),
         },
-        render_fn: img_render_fn,
+        render_fn: empty_render_fn,
         codegen: ComponentCodegen::RenderFunction,
         render_fn_source: None.into(),
     }
-}
-
-// `render_fn` is a bare function pointer and the data model holds only typed field values, so
-// it cannot carry an XML template to instantiate. It renders an empty `<div>`.
-fn dynamic_xml_render_fn(
-    _def: &ComponentDef,
-    _data: &ComponentDataModel,
-    _component_map: &ComponentMap,
-) -> ResultStyledDomRenderDomError {
-    let mut dom = Dom::create_node(NodeType::Div);
-    let r: Result<StyledDom, RenderDomError> = Ok(StyledDom::create(&mut dom, Css::empty()));
-    r.into()
 }
 
 /// The `printpdf:component` component, a user-defined reusable element
@@ -131,7 +119,7 @@ pub fn dynamic_xml_component_def() -> ComponentDef {
             ]
             .into(),
         },
-        render_fn: dynamic_xml_render_fn,
+        render_fn: empty_render_fn,
         codegen: ComponentCodegen::RenderFunction,
         render_fn_source: None.into(),
     }

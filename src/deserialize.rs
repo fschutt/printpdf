@@ -570,15 +570,6 @@ impl ParsedOrBuiltinFont {
             },
         }
     }
-
-    #[allow(dead_code)]
-    fn cmap(&self) -> Option<&ToUnicodeCMap> {
-        match self {
-            ParsedOrBuiltinFont::P(p) => p.to_unicode.as_deref(),
-            ParsedOrBuiltinFont::B(_) => None,
-            ParsedOrBuiltinFont::CidStub(c, _) => c.as_deref(),
-        }
-    }
 }
 
 /// How the bytes of the text-showing operators (`Tj`, `TJ`, `'`, `"`) decode for one font
