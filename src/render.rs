@@ -1284,41 +1284,6 @@ impl<'a> SvgRenderer<'a> {
     }
 }
 
-fn color_to_svg(color: &Color) -> String {
-    match color {
-        Color::Rgb(rgb) => {
-            let r = (rgb.r * 255.0).round() as u8;
-            let g = (rgb.g * 255.0).round() as u8;
-            let b = (rgb.b * 255.0).round() as u8;
-            format!("rgb({}, {}, {})", r, g, b)
-        }
-        Color::Cmyk(cmyk) => {
-            // Convert CMYK to RGB for SVG
-            let r = (1.0 - cmyk.c) * (1.0 - cmyk.k);
-            let g = (1.0 - cmyk.m) * (1.0 - cmyk.k);
-            let b = (1.0 - cmyk.y) * (1.0 - cmyk.k);
-            let r = (r * 255.0).round() as u8;
-            let g = (g * 255.0).round() as u8;
-            let b = (b * 255.0).round() as u8;
-            format!("rgb({}, {}, {})", r, g, b)
-        }
-        Color::Greyscale(gs) => {
-            let v = (gs.percent * 255.0).round() as u8;
-            format!("rgb({}, {}, {})", v, v, v)
-        }
-        Color::SpotColor(spot) => {
-            // Convert spot color to RGB for SVG
-            let r = (1.0 - spot.c) * (1.0 - spot.k);
-            let g = (1.0 - spot.m) * (1.0 - spot.k);
-            let b = (1.0 - spot.y) * (1.0 - spot.k);
-            let r = (r * 255.0).round() as u8;
-            let g = (g * 255.0).round() as u8;
-            let b = (b * 255.0).round() as u8;
-            format!("rgb({}, {}, {})", r, g, b)
-        }
-    }
-}
-
 /// The `href` of a link to `uri`, or `None` when a browser could run it as script or it leaves
 /// the web (`javascript:`, `data:`, `vbscript:` and every other scheme).
 ///
@@ -1655,20 +1620,20 @@ fn text_space_to_svg(gst: &GraphicsStateVec, page_height: f32) -> [f32; 6] {
 /// SVG `fill` and `stroke` for the current text rendering mode.
 fn text_paint(gst: &GraphicsStateVec) -> (String, String) {
     match gst.get_text_rendering_mode() {
-        TextRenderingMode::Fill => (color_to_svg(&gst.get_fill_color()), "none".to_string()),
-        TextRenderingMode::Stroke => ("none".to_string(), color_to_svg(&gst.get_stroke_color())),
+        TextRenderingMode::Fill => (gst.get_fill_color().get_svg_id(), "none".to_string()),
+        TextRenderingMode::Stroke => ("none".to_string(), gst.get_stroke_color().get_svg_id()),
         TextRenderingMode::FillStroke => (
-            color_to_svg(&gst.get_fill_color()),
-            color_to_svg(&gst.get_stroke_color()),
+            gst.get_fill_color().get_svg_id(),
+            gst.get_stroke_color().get_svg_id(),
         ),
         TextRenderingMode::Invisible => ("none".to_string(), "none".to_string()),
-        TextRenderingMode::FillClip => (color_to_svg(&gst.get_fill_color()), "none".to_string()),
+        TextRenderingMode::FillClip => (gst.get_fill_color().get_svg_id(), "none".to_string()),
         TextRenderingMode::StrokeClip => {
-            ("none".to_string(), color_to_svg(&gst.get_stroke_color()))
+            ("none".to_string(), gst.get_stroke_color().get_svg_id())
         }
         TextRenderingMode::FillStrokeClip => (
-            color_to_svg(&gst.get_fill_color()),
-            color_to_svg(&gst.get_stroke_color()),
+            gst.get_fill_color().get_svg_id(),
+            gst.get_stroke_color().get_svg_id(),
         ),
         TextRenderingMode::Clip => ("none".to_string(), "none".to_string()),
     }
@@ -1701,7 +1666,7 @@ fn render_text_items_to_svg(
         TextLayer::Painted => text_paint(gst),
         // Still a fill (not `none`), so the text keeps receiving pointer events
         // for selection; the `fill-opacity="0"` below hides it.
-        TextLayer::Unpainted => (color_to_svg(&gst.get_fill_color()), "none".to_string()),
+        TextLayer::Unpainted => (gst.get_fill_color().get_svg_id(), "none".to_string()),
     };
     let (font_weight, font_style) = match font_id {
         BuiltinOrExternalFontId::Builtin(bf) => (bf.get_font_weight(), bf.get_font_style()),
@@ -1803,7 +1768,7 @@ fn render_line_to_svg(w: &mut XmlWriter, line: &Line, gst: &GraphicsStateVec, pa
     let attrs = Attrs::new()
         .with("d", path_data)
         .with("fill", "none")
-        .with("stroke", color_to_svg(&gst.get_stroke_color()))
+        .with("stroke", gst.get_stroke_color().get_svg_id())
         .num("stroke-width", gst.get_stroke_width().0)
         .with("stroke-linejoin", gst.get_line_join().to_svg_string())
         .with("stroke-linecap", gst.get_line_cap().get_svg_id());
@@ -1824,9 +1789,9 @@ fn render_polygon_to_svg(w: &mut XmlWriter, polygon: &Polygon, gst: &GraphicsSta
         path_data.push_str(" Z");
     }
     let (fill, stroke) = match polygon.mode {
-        PaintMode::Fill => (color_to_svg(&gst.get_fill_color()), "none".to_string()),
-        PaintMode::Stroke => ("none".to_string(), color_to_svg(&gst.get_stroke_color())),
-        PaintMode::FillStroke => (color_to_svg(&gst.get_fill_color()), color_to_svg(&gst.get_stroke_color())),
+        PaintMode::Fill => (gst.get_fill_color().get_svg_id(), "none".to_string()),
+        PaintMode::Stroke => ("none".to_string(), gst.get_stroke_color().get_svg_id()),
+        PaintMode::FillStroke => (gst.get_fill_color().get_svg_id(), gst.get_stroke_color().get_svg_id()),
         // A clip path draws nothing.
         PaintMode::Clip => ("none".to_string(), "none".to_string()),
     };

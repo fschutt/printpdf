@@ -33,7 +33,7 @@ use azul_layout::{
     text3::cache::{FontManager, ParsedFontTrait, UnifiedLayout},
 };
 
-use crate::{Color, Mm, Op, Pt, Rgb, FontId, RawImage, XObjectId, XObjectTransform,
+use crate::{Color, Mm, Op, Pt, FontId, RawImage, XObjectId, XObjectTransform,
     ExtendedGraphicsState, ExtendedGraphicsStateId, XObject, PdfWarnMsg};
 use crate::shading::{GradientStop, Shading, ShadingGeometry, ShadingId};
 use super::tags::Tag;
@@ -233,12 +233,7 @@ use super::border::{
 
 /// Convert azul ColorU to printpdf Color
 fn convert_color(color: &ColorU) -> Color {
-    Color::Rgb(Rgb {
-        r: color.r as f32 / 255.0,
-        g: color.g as f32 / 255.0,
-        b: color.b as f32 / 255.0,
-        icc_profile: None,
-    })
+    crate::color::coloru_to_color(color)
 }
 
 // Opens a `q` scope for a text run whose color is not fully opaque and sets the fill color

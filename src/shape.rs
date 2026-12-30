@@ -399,10 +399,5 @@ pub fn layout_to_ops_with_offset<T: ParsedFontTrait + 'static>(
 /// Converts an azul `ColorU` (0 to 255 per channel) to an RGB [`Color`].
 #[cfg(feature = "text_layout")]
 fn coloru_to_color(color: &ColorU) -> Color {
-    Color::Rgb(Rgb {
-        r: color.r as f32 / 255.0,
-        g: color.g as f32 / 255.0,
-        b: color.b as f32 / 255.0,
-        icc_profile: None,
-    })
+    crate::color::coloru_to_color(color)
 }

@@ -16,7 +16,7 @@ use azul_core::geom::{LogicalRect, LogicalPosition, LogicalSize};
 use azul_css::props::basic::{pixel::DEFAULT_FONT_SIZE, ColorU};
 use azul_layout::solver3::display_list::{StyleBorderColors, StyleBorderStyles, StyleBorderWidths};
 use azul_css::props::style::border_radius::StyleBorderRadius;
-use crate::{Color, Mm, Op, Pt, Rgb, LineCapStyle, LineDashPattern};
+use crate::{Color, Mm, Op, Pt, LineCapStyle, LineDashPattern};
 
 // A point from PDF-pt coordinates.
 #[inline]
@@ -26,12 +26,7 @@ fn pt_point(x: f32, y: f32) -> crate::graphics::Point {
 
 /// Converts an azul color to an RGB [`Color`]; the alpha channel is dropped.
 pub fn convert_color(color: &ColorU) -> Color {
-    Color::Rgb(Rgb {
-        r: color.r as f32 / 255.0,
-        g: color.g as f32 / 255.0,
-        b: color.b as f32 / 255.0,
-        icc_profile: None,
-    })
+    crate::color::coloru_to_color(color)
 }
 
 /// A corner of a box.
