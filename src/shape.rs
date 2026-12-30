@@ -329,4 +329,3 @@ pub fn layout_to_ops_with_offset<T: ParsedFontTrait + 'static>(
     );
     ops
 }
-
