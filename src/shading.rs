@@ -40,22 +40,9 @@
 use serde_derive::{Deserialize, Serialize};
 use lopdf::Dictionary as LoDictionary;
 
-/// Id of a shading in the document's resources, as returned by `PdfDocument::add_shading`.
-#[derive(Debug, PartialEq, Clone, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct ShadingId(pub String);
-
-impl ShadingId {
-    /// Creates a new random id.
-    pub fn new() -> Self {
-        Self(crate::utils::random_character_string_32())
-    }
-}
-
-impl Default for ShadingId {
-    fn default() -> Self {
-        Self::new()
-    }
+id_newtype! {
+    /// Id of a shading in the document's resources, as returned by `PdfDocument::add_shading`.
+    ShadingId
 }
 
 /// One color stop of a gradient: a color at a position along the gradient.

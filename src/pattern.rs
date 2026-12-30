@@ -63,24 +63,11 @@ use crate::{
     graphics::Rect, Color, DictItem, ExtendedGraphicsState, Op, PdfResources, Shading,
 };
 
-/// Id of a pattern in the document's resources, as returned by `PdfDocument::add_pattern`.
-///
-/// The wrapped string is the resource name used in the PDF.
-#[derive(Debug, PartialEq, Clone, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct PatternId(pub String);
-
-impl PatternId {
-    /// Creates a new random id.
-    pub fn new() -> Self {
-        Self(crate::utils::random_character_string_32())
-    }
-}
-
-impl Default for PatternId {
-    fn default() -> Self {
-        Self::new()
-    }
+id_newtype! {
+    /// Id of a pattern in the document's resources, as returned by `PdfDocument::add_pattern`.
+    ///
+    /// The wrapped string is the resource name used in the PDF.
+    PatternId
 }
 
 /// Where the color of a tiling pattern comes from (`/PaintType`, ISO 32000-1, 8.7.3.2).

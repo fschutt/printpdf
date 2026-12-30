@@ -253,6 +253,28 @@ use std::collections::BTreeMap;
 
 use serde_derive::{Deserialize, Serialize};
 
+macro_rules! id_newtype {
+    ($(#[$meta:meta])* $name:ident) => {
+        $(#[$meta])*
+        #[derive(Debug, PartialEq, Clone, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+        #[serde(transparent)]
+        pub struct $name(pub String);
+
+        impl $name {
+            /// Creates an id from a random 32 character string.
+            pub fn new() -> Self {
+                Self(crate::utils::random_character_string_32())
+            }
+        }
+
+        impl Default for $name {
+            fn default() -> Self {
+                Self::new()
+            }
+        }
+    };
+}
+
 pub mod annotation;
 pub use annotation::*;
 pub mod attachment;
@@ -479,135 +501,57 @@ fn get_base64_substr(input: &str) -> &str {
     }
 }
 
+id_newtype! {
 /// Id of a bookmark.
 ///
 /// It is the key in [`PdfDocument::bookmarks`].
 ///
 /// The wrapped string is the resource name used in the PDF.
-#[derive(Debug, PartialEq, Clone, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct PageAnnotId(pub String);
-
-impl PageAnnotId {
-    /// Creates an id from a random 32 character string.
-    pub fn new() -> Self {
-        Self(crate::utils::random_character_string_32())
-    }
+    PageAnnotId
 }
 
-impl Default for PageAnnotId {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
+id_newtype! {
 /// Id of an XObject, for [`Op::UseXobject`].
 ///
 /// It is the key in [`PdfResources::xobjects`]. An XObject is an image, an SVG or another reusable
 /// drawing.
 ///
 /// The wrapped string is the resource name used in the PDF.
-#[derive(Debug, PartialEq, Clone, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct XObjectId(pub String);
-
-impl XObjectId {
-    /// Creates an id from a random 32 character string.
-    pub fn new() -> Self {
-        Self(crate::utils::random_character_string_32())
-    }
+    XObjectId
 }
 
-impl Default for XObjectId {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
+id_newtype! {
 /// Id of an embedded font, for [`PdfFontHandle::External`].
 ///
 /// It is the key in [`PdfResources::fonts`].
 ///
 /// The wrapped string is the resource name used in the PDF.
-#[derive(Debug, PartialEq, Hash, Clone, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct FontId(pub String);
-
-impl FontId {
-    /// Creates an id from a random 32 character string.
-    pub fn new() -> Self {
-        Self(crate::utils::random_character_string_32())
-    }
+    FontId
 }
 
-impl Default for FontId {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
+id_newtype! {
 /// Id of a layer, for [`Op::BeginLayer`].
 ///
 /// A layer is an optional content group. The id is the key in [`PdfResources::layers`].
 ///
 /// The wrapped string is the resource name used in the PDF.
-#[derive(Debug, PartialEq, Clone, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct LayerInternalId(pub String);
-
-impl LayerInternalId {
-    /// Creates an id from a random 32 character string.
-    pub fn new() -> Self {
-        Self(crate::utils::random_character_string_32())
-    }
+    LayerInternalId
 }
 
-impl Default for LayerInternalId {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
+id_newtype! {
 /// Id of an extended graphics state, for [`Op::LoadGraphicsState`].
 ///
 /// It is the key in [`PdfResources::extgstates`].
 ///
 /// The wrapped string is the resource name used in the PDF.
-#[derive(Debug, PartialEq, Clone, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct ExtendedGraphicsStateId(pub String);
-
-impl ExtendedGraphicsStateId {
-    /// Creates an id from a random 32 character string.
-    pub fn new() -> Self {
-        Self(crate::utils::random_character_string_32())
-    }
+    ExtendedGraphicsStateId
 }
 
-impl Default for ExtendedGraphicsStateId {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
+id_newtype! {
 /// Id of an ICC color profile.
 ///
 /// The wrapped string is the resource name used in the PDF.
-#[derive(Debug, PartialEq, Clone, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct IccProfileId(pub String);
-
-impl IccProfileId {
-    /// Creates an id from a random 32 character string.
-    pub fn new() -> Self {
-        Self(crate::utils::random_character_string_32())
-    }
-}
-
-impl Default for IccProfileId {
-    fn default() -> Self {
-        Self::new()
-    }
+    IccProfileId
 }
 
 /// A PDF document with its pages and shared resources.

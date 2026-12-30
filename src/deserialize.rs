@@ -763,6 +763,37 @@ fn apply_smask_to_rawimage(mut img: RawImage, smask: SMaskData) -> RawImage {
     }
 }
 
+fn finish_decoded_image(
+    xobject_id: XObjectId,
+    decoded: Result<RawImage, String>,
+    smask: Option<SMaskData>,
+    interpolate: bool,
+    fallback: ExternalXObject,
+    bytes_len: usize,
+    warnings: &mut Vec<PdfWarnMsg>,
+) -> XObject {
+    match decoded {
+        Ok(mut image) => {
+            if let Some(sm) = smask {
+                image = apply_smask_to_rawimage(image, sm);
+            }
+            image.interpolate = interpolate;
+            XObject::Image(image)
+        }
+        Err(e) => {
+            warnings.push(PdfWarnMsg::warning(
+                0,
+                0,
+                format!(
+                    "could not decode image XObject {} ({} bytes): {e}; preserving original stream",
+                    xobject_id.0, bytes_len
+                ),
+            ));
+            XObject::External(fallback)
+        }
+    }
+}
+
 fn process_xobjects(
     xobjects: BTreeMap<XObjectId, PendingXObject>,
     warnings: &mut Vec<PdfWarnMsg>,
@@ -782,33 +813,18 @@ fn process_xobjects(
                 interpolate,
                 fallback,
             } => {
-                warnings.push(PdfWarnMsg::info(
-                    0,
-                    0,
-                    format!("process XObject {} ({} bytes)", xobject_id.0, bytes.len()),
-                ));
-                match RawImage::decode(&bytes, warnings, ExifOrientation::AsStored) {
-                    Ok(mut o) => {
-                        if let Some(sm) = smask {
-                            o = apply_smask_to_rawimage(o, sm);
-                        }
-                        o.interpolate = interpolate;
-                        map.insert(xobject_id, XObject::Image(o));
-                    }
-                    Err(e) => {
-                        warnings.push(PdfWarnMsg::warning(
-                            0,
-                            0,
-                            format!(
-                                "could not decode image XObject {} ({} bytes): {e}; preserving \
-                                 original stream",
-                                xobject_id.0,
-                                bytes.len()
-                            ),
-                        ));
-                        map.insert(xobject_id, XObject::External(fallback));
-                    }
-                }
+                let bytes_len = bytes.len();
+                let decoded = RawImage::decode(&bytes, warnings, ExifOrientation::AsStored);
+                let xobject = finish_decoded_image(
+                    xobject_id.clone(),
+                    decoded,
+                    smask,
+                    interpolate,
+                    fallback,
+                    bytes_len,
+                    warnings,
+                );
+                map.insert(xobject_id, xobject);
             }
         }
     }
@@ -1106,26 +1122,20 @@ async fn process_xobjects_async(
                 smask,
                 interpolate,
                 fallback,
-            } => match RawImage::decode_async(&bytes, warnings, ExifOrientation::AsStored).await {
-                Ok(mut o) => {
-                    if let Some(sm) = smask {
-                        o = apply_smask_to_rawimage(o, sm);
-                    }
-                    o.interpolate = interpolate;
-                    map.insert(xobject_id, XObject::Image(o));
-                }
-                Err(e) => {
-                    warnings.push(PdfWarnMsg::warning(
-                        0,
-                        0,
-                        format!(
-                            "could not decode image XObject {}: {e}; preserving original stream",
-                            xobject_id.0
-                        ),
-                    ));
-                    map.insert(xobject_id, XObject::External(fallback));
-                }
-            },
+            } => {
+                let bytes_len = bytes.len();
+                let decoded = RawImage::decode_async(&bytes, warnings, ExifOrientation::AsStored).await;
+                let xobject = finish_decoded_image(
+                    xobject_id.clone(),
+                    decoded,
+                    smask,
+                    interpolate,
+                    fallback,
+                    bytes_len,
+                    warnings,
+                );
+                map.insert(xobject_id, xobject);
+            }
         }
     }
     map
