@@ -1419,22 +1419,6 @@ fn get_svg_transform(
     transform
 }
 
-// Compose two affine transforms stored as PDF matrix arrays [a,b,c,d,e,f],
-// each mapping (x,y) -> (a*x + c*y + e, b*x + d*y + f). Returns `outer` applied
-// after `inner` (i.e. outer ∘ inner).
-fn compose_matrix(outer: &[f32; 6], inner: &[f32; 6]) -> [f32; 6] {
-    let [pa, pb, pc, pd, pe, pf] = *outer;
-    let [qa, qb, qc, qd, qe, qf] = *inner;
-    [
-        pa * qa + pc * qb,
-        pb * qa + pd * qb,
-        pa * qc + pc * qd,
-        pb * qc + pd * qd,
-        pa * qe + pc * qf + pe,
-        pb * qe + pd * qf + pf,
-    ]
-}
-
 /// Glyph outlines that text runs paint with `<use>`: one `<path>` per (font,
 /// glyph id), written once into a `<defs>` at the end of the page.
 #[derive(Debug, Default)]
@@ -1592,8 +1576,10 @@ fn render_glyph_outlines(
                         .or_insert_with(|| glyph_outline_path(font, g.gid).unwrap_or_default())
                         .is_empty();
                     if has_outline {
-                        let m =
-                            compose_matrix(&text_transform, &[scale, 0.0, 0.0, -scale, pen, 0.0]);
+                        let m = CurTransMat::combine_matrix(
+                            [scale, 0.0, 0.0, -scale, pen, 0.0],
+                            text_transform,
+                        );
                         uses.push((format!("#{id}"), m));
                         painted = true;
                     } else if g.cid.as_deref().is_some_and(|t| !t.trim().is_empty()) {
@@ -1654,7 +1640,7 @@ fn text_space_to_svg(gst: &GraphicsStateVec, page_height: f32) -> [f32; 6] {
     } else {
         tm_arr
     };
-    let m = compose_matrix(&gst.get_transform_matrix().as_array(), &eff_tm);
+    let m = CurTransMat::combine_matrix(eff_tm, gst.get_transform_matrix().as_array());
     let h_scale = gst.get_horizontal_scaling() / 100.0; // percentage -> multiplier
     [
         m[0] * h_scale,

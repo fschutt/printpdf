@@ -752,11 +752,7 @@ impl XObjectTransform {
             combined = CurTransMat::Raw(new_arr);
         }
 
-        let arr = combined.as_array();
-        format!(
-            "matrix({} {} {} {} {} {})",
-            arr[0], arr[1], arr[2], arr[3], arr[4], arr[5]
-        )
+        crate::xml::matrix(combined.as_array())
     }
 }
 

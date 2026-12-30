@@ -68,210 +68,22 @@ impl PartialEq for CurTransMat {
 impl CurTransMat {
     /// The matrix as a CSS `matrix(a b c d e f)` value.
     pub fn as_css_val(&self) -> String {
-        let m = self.as_array();
-        format!(
-            "matrix({} {} {} {} {} {})",
-            m[0], m[1], m[2], m[3], m[4], m[5]
-        )
+        crate::xml::matrix(self.as_array())
     }
 
     /// Multiplies two matrices given as `[a b c d e f]`. The result applies `a` first and then
     /// `b`.
     pub fn combine_matrix(a: [f32; 6], b: [f32; 6]) -> [f32; 6] {
-        let a = [
-            [a[0], a[1], 0.0, 0.0],
-            [a[2], a[3], 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [a[4], a[5], 0.0, 1.0],
-        ];
-
-        let b = [
-            [b[0], b[1], 0.0, 0.0],
-            [b[2], b[3], 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [b[4], b[5], 0.0, 1.0],
-        ];
-
-        let result = [
-            [
-                mul_add(
-                    a[0][0],
-                    b[0][0],
-                    mul_add(
-                        a[0][1],
-                        b[1][0],
-                        mul_add(a[0][2], b[2][0], a[0][3] * b[3][0]),
-                    ),
-                ),
-                mul_add(
-                    a[0][0],
-                    b[0][1],
-                    mul_add(
-                        a[0][1],
-                        b[1][1],
-                        mul_add(a[0][2], b[2][1], a[0][3] * b[3][1]),
-                    ),
-                ),
-                mul_add(
-                    a[0][0],
-                    b[0][2],
-                    mul_add(
-                        a[0][1],
-                        b[1][2],
-                        mul_add(a[0][2], b[2][2], a[0][3] * b[3][2]),
-                    ),
-                ),
-                mul_add(
-                    a[0][0],
-                    b[0][3],
-                    mul_add(
-                        a[0][1],
-                        b[1][3],
-                        mul_add(a[0][2], b[2][3], a[0][3] * b[3][3]),
-                    ),
-                ),
-            ],
-            [
-                mul_add(
-                    a[1][0],
-                    b[0][0],
-                    mul_add(
-                        a[1][1],
-                        b[1][0],
-                        mul_add(a[1][2], b[2][0], a[1][3] * b[3][0]),
-                    ),
-                ),
-                mul_add(
-                    a[1][0],
-                    b[0][1],
-                    mul_add(
-                        a[1][1],
-                        b[1][1],
-                        mul_add(a[1][2], b[2][1], a[1][3] * b[3][1]),
-                    ),
-                ),
-                mul_add(
-                    a[1][0],
-                    b[0][2],
-                    mul_add(
-                        a[1][1],
-                        b[1][2],
-                        mul_add(a[1][2], b[2][2], a[1][3] * b[3][2]),
-                    ),
-                ),
-                mul_add(
-                    a[1][0],
-                    b[0][3],
-                    mul_add(
-                        a[1][1],
-                        b[1][3],
-                        mul_add(a[1][2], b[2][3], a[1][3] * b[3][3]),
-                    ),
-                ),
-            ],
-            [
-                mul_add(
-                    a[2][0],
-                    b[0][0],
-                    mul_add(
-                        a[2][1],
-                        b[1][0],
-                        mul_add(a[2][2], b[2][0], a[2][3] * b[3][0]),
-                    ),
-                ),
-                mul_add(
-                    a[2][0],
-                    b[0][1],
-                    mul_add(
-                        a[2][1],
-                        b[1][1],
-                        mul_add(a[2][2], b[2][1], a[2][3] * b[3][1]),
-                    ),
-                ),
-                mul_add(
-                    a[2][0],
-                    b[0][2],
-                    mul_add(
-                        a[2][1],
-                        b[1][2],
-                        mul_add(a[2][2], b[2][2], a[2][3] * b[3][2]),
-                    ),
-                ),
-                mul_add(
-                    a[2][0],
-                    b[0][3],
-                    mul_add(
-                        a[2][1],
-                        b[1][3],
-                        mul_add(a[2][2], b[2][3], a[2][3] * b[3][3]),
-                    ),
-                ),
-            ],
-            [
-                mul_add(
-                    a[3][0],
-                    b[0][0],
-                    mul_add(
-                        a[3][1],
-                        b[1][0],
-                        mul_add(a[3][2], b[2][0], a[3][3] * b[3][0]),
-                    ),
-                ),
-                mul_add(
-                    a[3][0],
-                    b[0][1],
-                    mul_add(
-                        a[3][1],
-                        b[1][1],
-                        mul_add(a[3][2], b[2][1], a[3][3] * b[3][1]),
-                    ),
-                ),
-                mul_add(
-                    a[3][0],
-                    b[0][2],
-                    mul_add(
-                        a[3][1],
-                        b[1][2],
-                        mul_add(a[3][2], b[2][2], a[3][3] * b[3][2]),
-                    ),
-                ),
-                mul_add(
-                    a[3][0],
-                    b[0][3],
-                    mul_add(
-                        a[3][1],
-                        b[1][3],
-                        mul_add(a[3][2], b[2][3], a[3][3] * b[3][3]),
-                    ),
-                ),
-            ],
-        ];
-
+        let [a0, a1, a2, a3, a4, a5] = a;
+        let [b0, b1, b2, b3, b4, b5] = b;
         [
-            result[0][0],
-            result[0][1],
-            result[1][0],
-            result[1][1],
-            result[3][0],
-            result[3][1],
+            a0 * b0 + a1 * b2,
+            a0 * b1 + a1 * b3,
+            a2 * b0 + a3 * b2,
+            a2 * b1 + a3 * b3,
+            a4 * b0 + a5 * b2 + b4,
+            a4 * b1 + a5 * b3 + b5,
         ]
-    }
-}
-
-// Computes `a * b + c`. `f32::mul_add` is broken on arm-unknown-linux-gnueabi
-// (rust-lang/rust#46950), where a plain multiply and add is used.
-#[inline(always)]
-fn mul_add(a: f32, b: f32, c: f32) -> f32 {
-    if cfg!(all(
-        target_arch = "arm",
-        target_os = "linux",
-        target_env = "gnu"
-    )) {
-        // Workaround has two rounding errors and less accurate result,
-        // but for PDF it doesn't matter much.
-        (a * b) + c
-    } else {
-        a.mul_add(b, c)
     }
 }
 
@@ -307,17 +119,11 @@ impl TextMatrix {
     /// The matrix as a CSS `matrix(a b c d e f)` value. With `invert_y` the vertical
     /// translation `f` is negated, to convert from PDF's upward y axis to CSS's downward one.
     pub fn as_css_val(&self, invert_y: bool) -> String {
-        let m = self.as_array();
-        let factor = if invert_y { -1.0 } else { 1.0 };
-        format!(
-            "matrix({} {} {} {} {} {})",
-            m[0],
-            m[1],
-            m[2],
-            m[3],
-            m[4],
-            m[5] * factor
-        )
+        let mut m = self.as_array();
+        if invert_y {
+            m[5] = -m[5];
+        }
+        crate::xml::matrix(m)
     }
 
     /// The six numbers `[a b c d e f]` of the matrix, as written to the PDF.
@@ -365,6 +171,22 @@ impl CurTransMat {
             Identity => [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
         }
     }
+}
+
+#[test]
+fn combine_matrix_applies_a_then_b() {
+    let translate = [1.0, 0.0, 0.0, 1.0, 10.0, 20.0];
+    let scale = [2.0, 0.0, 0.0, 3.0, 0.0, 0.0];
+    // Scale after translating scales the translation too.
+    assert_eq!(
+        CurTransMat::combine_matrix(translate, scale),
+        [2.0, 0.0, 0.0, 3.0, 20.0, 60.0]
+    );
+    // Translating after scaling leaves the translation alone.
+    assert_eq!(
+        CurTransMat::combine_matrix(scale, translate),
+        [2.0, 0.0, 0.0, 3.0, 10.0, 20.0]
+    );
 }
 
 #[test]
