@@ -1908,44 +1908,8 @@ fn width_scale(font: &ParsedFont) -> f32 {
 /// Requires the `text_layout` feature.
 #[cfg(feature = "text_layout")]
 pub fn get_normalized_widths_ttf(font: &ParsedFont, glyph_ids: &[(u16, String)]) -> Vec<lopdf::Object> {
-    let mut widths_list = Vec::new();
-    let mut current_low_gid = 0u16;
-    let mut current_high_gid = 0u16;
-    let mut current_width_vec = Vec::new();
-
-    let percentage_font_scaling = width_scale(font);
-
-    for (gid, _) in glyph_ids {
-        let glyph_width = get_glyph_width(font, *gid)
-            .map(|w| (w as f32 * percentage_font_scaling) as i64)
-            .unwrap_or(0);
-
-        if current_width_vec.is_empty() {
-            current_low_gid = *gid;
-            current_high_gid = *gid;
-            current_width_vec.push(glyph_width);
-        } else if current_high_gid.checked_add(1) == Some(*gid) {
-            current_high_gid = *gid;
-            current_width_vec.push(glyph_width);
-        } else {
-            widths_list.push(lopdf::Object::Integer(current_low_gid as i64));
-            widths_list.push(lopdf::Object::Array(
-                current_width_vec.iter().map(|w| lopdf::Object::Integer(*w)).collect(),
-            ));
-            current_low_gid = *gid;
-            current_high_gid = *gid;
-            current_width_vec = vec![glyph_width];
-        }
-    }
-
-    if !current_width_vec.is_empty() {
-        widths_list.push(lopdf::Object::Integer(current_low_gid as i64));
-        widths_list.push(lopdf::Object::Array(
-            current_width_vec.iter().map(|w| lopdf::Object::Integer(*w)).collect(),
-        ));
-    }
-
-    widths_list
+    let entries: Vec<(u16, u16)> = glyph_ids.iter().map(|(gid, _)| (*gid, *gid)).collect();
+    get_normalized_widths_codes(font, &entries)
 }
 
 /// Builds the `/W` array of a CID font from `(code, gid)` pairs: the code is what the content
