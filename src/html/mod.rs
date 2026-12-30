@@ -490,6 +490,14 @@ fn build_page_config(options: &XmlRenderOptions) -> FakePageConfig {
     page_config
 }
 
+/// The pages, fonts, pictures and resources produced by an HTML render.
+pub(crate) struct RenderedPages {
+    pub pages: Vec<PdfPage>,
+    pub font_data: BTreeMap<FontHash, ParsedFont>,
+    pub images: bridge::ResolvedImages,
+    pub bridge_res: bridge::BridgeResources,
+}
+
 /// Renders HTML to pages.
 ///
 /// Returns the pages, the fonts the text uses (by font hash), the decoded `<img>` images and the
@@ -513,6 +521,7 @@ pub fn xml_to_pdf_pages(
     options: &XmlRenderOptions,
 ) -> Result<(Vec<PdfPage>, BTreeMap<FontHash, ParsedFont>, bridge::ResolvedImages, bridge::BridgeResources), Vec<PdfWarnMsg>> {
     xml_to_pdf_pages_with_images(xml, options, &options.images, &mut Vec::new(), None)
+        .map(|rendered| (rendered.pages, rendered.font_data, rendered.images, rendered.bridge_res))
 }
 
 /// [`xml_to_pdf_pages`], with the `<img>` bytes looked up in `images` (instead of
@@ -528,7 +537,7 @@ pub(crate) fn xml_to_pdf_pages_with_images(
     images: &dyn bridge::HtmlImageSource,
     image_warnings: &mut Vec<PdfWarnMsg>,
     structure: Option<&mut crate::StructureTree>,
-) -> Result<(Vec<PdfPage>, BTreeMap<FontHash, ParsedFont>, bridge::ResolvedImages, bridge::BridgeResources), Vec<PdfWarnMsg>> {
+) -> Result<RenderedPages, Vec<PdfWarnMsg>> {
     xml_to_pdf_pages_inner(xml, options, images, image_warnings, structure, None)
 }
 
@@ -541,7 +550,7 @@ pub(crate) fn xml_to_pdf_pages_inner(
     image_warnings: &mut Vec<PdfWarnMsg>,
     mut structure: Option<&mut crate::StructureTree>,
     mut debug: Option<&mut PdfDebugInfo>,
-) -> Result<(Vec<PdfPage>, BTreeMap<FontHash, ParsedFont>, bridge::ResolvedImages, bridge::BridgeResources), Vec<PdfWarnMsg>> {
+) -> Result<RenderedPages, Vec<PdfWarnMsg>> {
     let mut warnings = Vec::new();
     // Type-safe preprocessing: RawHtml -> PreprocessedHtml
     let preprocessed = RawHtml::new(xml).preprocess();
@@ -858,7 +867,7 @@ pub(crate) fn xml_to_pdf_pages_inner(
         return Err(warnings);
     }
 
-    if let Some(info) = debug.as_deref_mut() {
+    if let Some(info) = debug {
         info.display_list_debug.insert(0, layout_tree_debug(&layout_cache));
     }
 
@@ -886,7 +895,12 @@ pub(crate) fn xml_to_pdf_pages_inner(
         .map(|(hash, font)| (hash, ParsedFont::from_azul(font)))
         .collect();
 
-    Ok((pages, font_data_map, resolved_images, bridge_res))
+    Ok(RenderedPages {
+        pages,
+        font_data: font_data_map,
+        images: resolved_images,
+        bridge_res,
+    })
 }
 
 /// The layout tree of the first 100 nodes, with the positions the layout gave them.
@@ -1036,29 +1050,21 @@ pub fn xml_to_pdf_pages_debug(
     xml: &str,
     options: &XmlRenderOptions,
 ) -> Result<(Vec<PdfPage>, BTreeMap<FontHash, ParsedFont>, PdfDebugInfo, bridge::BridgeResources), Vec<PdfWarnMsg>> {
-    xml_to_pdf_pages_debug_with_images(xml, options, &options.images, &mut Vec::new())
-        .map(|(pages, fonts, debug_info, bridge_res, _images)| (pages, fonts, debug_info, bridge_res))
-}
-
-/// [`xml_to_pdf_pages_debug`] with the `<img>` lookup of
-/// [`xml_to_pdf_pages_with_images`]; also returns the decoded pictures, so
-/// `PdfDocument::from_html_debug*` registers them without decoding them again.
-pub(crate) fn xml_to_pdf_pages_debug_with_images(
-    xml: &str,
-    options: &XmlRenderOptions,
-    images: &dyn bridge::HtmlImageSource,
-    image_warnings: &mut Vec<PdfWarnMsg>,
-) -> Result<(Vec<PdfPage>, BTreeMap<FontHash, ParsedFont>, PdfDebugInfo, bridge::BridgeResources, bridge::ResolvedImages), Vec<PdfWarnMsg>> {
     let mut debug_info = PdfDebugInfo::default();
-    let (pages, fonts, images, bridge_res) = xml_to_pdf_pages_inner(
+    let rendered = xml_to_pdf_pages_inner(
         xml,
         options,
-        images,
-        image_warnings,
+        &options.images,
+        &mut Vec::new(),
         None,
         Some(&mut debug_info),
     )?;
-    Ok((pages, fonts, debug_info, bridge_res, images))
+    Ok((
+        rendered.pages,
+        rendered.font_data,
+        debug_info,
+        rendered.bridge_res,
+    ))
 }
 
 /// Renders HTML and appends the pages to `document`, registering the fonts, images and other

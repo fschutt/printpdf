@@ -630,9 +630,9 @@ fn svg_path_to_lines(
     lines
 }
 
-fn convert_display_list_item_with_margins<'a>(
+fn convert_display_list_item_with_margins(
     ops: &mut Vec<Op>,
-    item: &'a DisplayListItem,
+    item: &DisplayListItem,
     page_height: f32,
     margin_left: f32,
     margin_top: f32,

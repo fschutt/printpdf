@@ -837,8 +837,7 @@ impl PdfDocument {
         warnings: &mut Vec<PdfWarnMsg>,
         font_pool: Option<crate::html::SharedFontPool>,
     ) -> Result<Self, String> {
-        Self::from_html_inner(html, images, fonts, options, warnings, font_pool, false)
-            .map(|(pdf, _)| pdf)
+        Self::from_html_inner(html, images, fonts, options, warnings, font_pool, None)
     }
 
     /// Like [`PdfDocument::from_html`], and also returns debug information about the display
@@ -864,8 +863,17 @@ impl PdfDocument {
         warnings: &mut Vec<PdfWarnMsg>,
         font_pool: Option<crate::html::SharedFontPool>,
     ) -> Result<(Self, crate::html::PdfDebugInfo), String> {
-        Self::from_html_inner(html, images, fonts, options, warnings, font_pool, true)
-            .map(|(pdf, debug)| (pdf, debug.unwrap_or_default()))
+        let mut debug_info = crate::html::PdfDebugInfo::default();
+        let pdf = Self::from_html_inner(
+            html,
+            images,
+            fonts,
+            options,
+            warnings,
+            font_pool,
+            Some(&mut debug_info),
+        )?;
+        Ok((pdf, debug_info))
     }
 
     #[cfg(feature = "html")]
@@ -876,8 +884,8 @@ impl PdfDocument {
         options: &GeneratePdfOptions,
         warnings: &mut Vec<PdfWarnMsg>,
         font_pool: Option<crate::html::SharedFontPool>,
-        debug: bool,
-    ) -> Result<(Self, Option<crate::html::PdfDebugInfo>), String> {
+        debug: Option<&mut crate::html::PdfDebugInfo>,
+    ) -> Result<Self, String> {
         use crate::html::{PageMargins, XmlRenderOptions};
 
         let mut pdf = Self::new("PDF Document");
@@ -909,26 +917,25 @@ impl PdfDocument {
         xml_options.font_pool = font_pool;
 
         let structure = options.tagged.unwrap_or(false).then_some(&mut pdf.structure);
-        let mut debug_info = debug.then(crate::html::PdfDebugInfo::default);
         let result = crate::html::xml_to_pdf_pages_inner(
             html,
             &xml_options,
             images,
             warnings,
             structure,
-            debug_info.as_mut(),
+            debug,
         );
         match result {
-            Ok((pages, font_data, images, bridge_res)) => {
+            Ok(rendered) => {
                 // The font id matches the one the bridge wrote into the page ops.
-                for (font_hash, parsed_font) in font_data.iter() {
+                for (font_hash, parsed_font) in rendered.font_data.iter() {
                     let font_id = FontId(format!("F{}", font_hash.font_hash));
 
                     let pdf_font = crate::font::PdfFont::new(parsed_font.clone());
                     pdf.resources.fonts.map.insert(font_id, pdf_font);
                 }
                 // `<img>` images become image XObjects under the ids of the page's `UseXobject` ops.
-                for (_src, (xobject_id, raw_image)) in images.into_iter() {
+                for (_src, (xobject_id, raw_image)) in rendered.images.into_iter() {
                     pdf.resources
                         .xobjects
                         .map
@@ -937,10 +944,10 @@ impl PdfDocument {
 
                 // Opacity graphics states, gradient shadings and shadow XObjects that the
                 // page ops refer to.
-                bridge_res.register_into(&mut pdf.resources);
+                rendered.bridge_res.register_into(&mut pdf.resources);
 
-                pdf.pages.extend(pages);
-                Ok((pdf, debug_info))
+                pdf.pages.extend(rendered.pages);
+                Ok(pdf)
             }
             Err(errs) => Err(html_conversion_failed(warnings, errs)),
         }

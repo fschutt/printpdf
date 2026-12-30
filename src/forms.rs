@@ -695,7 +695,7 @@ fn field_font_size(field: &FormField, h: f32) -> f32 {
 }
 
 /// The lines a field value wraps into: split at newlines only for multiline fields.
-fn field_lines<'a>(text: &'a str, multiline: bool) -> Vec<&'a str> {
+fn field_lines(text: &str, multiline: bool) -> Vec<&str> {
     if multiline {
         text.split('\n').collect()
     } else {
