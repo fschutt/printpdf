@@ -37,6 +37,7 @@ use crate::{Color, Mm, Op, Pt, RawImage, XObjectId, XObjectTransform,
     ExtendedGraphicsState, ExtendedGraphicsStateId, XObject, PdfWarnMsg};
 use crate::shading::{GradientStop, Shading, ShadingGeometry, ShadingId};
 use super::tags::Tag;
+use crate::glyph_runs::CoordTransform;
 use azul_css::props::basic::{
     color::ColorOrSystem,
     geometry::{LayoutPoint, LayoutRect, LayoutSize},
@@ -282,7 +283,7 @@ fn make_clip_polygon(
         let y = transform.rect_y(bounds.origin.y, bounds.size.height);
         let w = transform.dim(bounds.size.width);
         let h = transform.dim(bounds.size.height);
-        let mut p = make_rect_polygon_pt(x, y, w, h);
+        let mut p = crate::graphics::rect_polygon_pt(x, y, w, h);
         p.mode = crate::graphics::PaintMode::Clip;
         p
     }
@@ -360,7 +361,7 @@ pub(crate) fn display_list_ops<T: ParsedFontTrait + 'static>(
     // `Text` runs carry no glyph ids. Drawing it at the `TextLayout` would paint the backgrounds
     // over it, so the layout is held here and emitted at the first following `Text` item, or
     // before the next `TextLayout`, the next clip or opacity scope change, or the end of the list.
-    let mut pending_text: Option<(&azul_layout::text3::cache::UnifiedLayout, LogicalRect, ColorU, Option<Tag>)> = None;
+    let mut pending_text: Option<(&azul_layout::text3::cache::UnifiedLayout, LogicalRect, Option<Tag>)> = None;
 
     for (index, item) in display_list.items.iter().enumerate() {
         // Flush the deferred text here so that it stays inside the graphics-state scope it was
@@ -374,10 +375,15 @@ pub(crate) fn display_list_ops<T: ParsedFontTrait + 'static>(
                 | DisplayListItem::PushOpacity { .. }
                 | DisplayListItem::PopOpacity
         ) {
-            if let Some((layout, bounds, color, tag)) = pending_text.take() {
+            if let Some((layout, bounds, tag)) = pending_text.take() {
                 tagged(&mut ops, tag, |ops| {
-                    render_unified_layout_with_margins(
-                        ops, layout, &bounds, color, &transform, font_manager, bridge_res,
+                    render_unified_layout(
+                        ops,
+                        layout,
+                        &bounds,
+                        &transform,
+                        font_manager,
+                        Some(bridge_res),
                     )
                 });
             }
@@ -386,11 +392,11 @@ pub(crate) fn display_list_ops<T: ParsedFontTrait + 'static>(
         let node = display_list.node_mapping.get(index).copied().flatten();
         let tag = tags.and_then(|t| t.tag(item, node));
 
-        if let DisplayListItem::TextLayout { layout, bounds, color, .. } = item {
+        if let DisplayListItem::TextLayout { layout, bounds, .. } = item {
             if let Some(unified_layout) =
                 layout.downcast_ref::<azul_layout::text3::cache::UnifiedLayout>()
             {
-                pending_text = Some((unified_layout, *bounds.inner(), *color, tag));
+                pending_text = Some((unified_layout, *bounds.inner(), tag));
             }
             continue;
         }
@@ -409,9 +415,16 @@ pub(crate) fn display_list_ops<T: ParsedFontTrait + 'static>(
     }
 
     // A `TextLayout` at the end of the list.
-    if let Some((layout, bounds, color, tag)) = pending_text.take() {
+    if let Some((layout, bounds, tag)) = pending_text.take() {
         tagged(&mut ops, tag, |ops| {
-            render_unified_layout_with_margins(ops, layout, &bounds, color, &transform, font_manager, bridge_res)
+            render_unified_layout(
+                ops,
+                layout,
+                &bounds,
+                &transform,
+                font_manager,
+                Some(bridge_res),
+            )
         });
     }
 
@@ -470,67 +483,7 @@ fn bounds_px_to_pt(b: &LogicalRect) -> LogicalRect {
     }
 }
 
-/// Build a filled rectangle polygon from PDF-pt coordinates.
-fn make_rect_polygon_pt(x: f32, y: f32, w: f32, h: f32) -> crate::graphics::Polygon {
-    let lp = |px: f32, py: f32| crate::graphics::LinePoint {
-        p: crate::graphics::Point::new(pt_to_mm(px), pt_to_mm(py)),
-        bezier: false,
-    };
-    crate::graphics::Polygon {
-        rings: vec![crate::graphics::PolygonRing {
-            points: vec![
-                lp(x, y),
-                lp(x + w, y),
-                lp(x + w, y + h),
-                lp(x, y + h),
-            ],
-        }],
-        mode: crate::graphics::PaintMode::Fill,
-        winding_order: crate::graphics::WindingOrder::NonZero,
-    }
-}
 
-// Converts layout coordinates (CSS px, origin top left) to PDF points (origin bottom left).
-#[derive(Clone, Copy)]
-struct CoordTransform {
-    /// Full page height in PDF pt (for Y-axis flip)
-    page_height: f32,
-    /// Left margin in PDF pt
-    margin_left: f32,
-    /// Top margin in PDF pt
-    margin_top: f32,
-}
-
-impl CoordTransform {
-    fn new(page_height: f32, margin_left: f32, margin_top: f32) -> Self {
-        Self { page_height, margin_left, margin_top }
-    }
-    
-    /// Transform X coordinate from layout space (CSS px) to PDF space (pt)
-    #[inline]
-    fn x(&self, layout_x: f32) -> f32 {
-        layout_x * CSS_PX_TO_PT + self.margin_left
-    }
-    
-    /// Transform Y coordinate from layout space (CSS px) to PDF space (pt)
-    /// Layout Y is from top (increases downward), PDF Y is from bottom (increases upward)
-    #[inline]
-    fn y(&self, layout_y: f32) -> f32 {
-        self.page_height - layout_y * CSS_PX_TO_PT - self.margin_top
-    }
-    
-    /// Transform a rectangle's Y position (accounts for rectangle height in CSS px)
-    #[inline]
-    fn rect_y(&self, layout_y: f32, height: f32) -> f32 {
-        self.page_height - (layout_y + height) * CSS_PX_TO_PT - self.margin_top
-    }
-    
-    /// Convert a dimension (width, height, font size) from CSS px to PDF pt
-    #[inline]
-    fn dim(&self, px_value: f32) -> f32 {
-        px_value * CSS_PX_TO_PT
-    }
-}
 
 /// Maps SVG geometry from the user space of its `<svg>` to PDF points on the page.
 ///
@@ -753,7 +706,7 @@ fn convert_display_list_item_with_margins<'a>(
                 ops.push(Op::SetFillColor {
                     col: convert_color(color),
                 });
-                ops.push(Op::DrawPolygon { polygon: make_rect_polygon_pt(x, y, w, h) });
+                ops.push(Op::DrawPolygon { polygon: crate::graphics::rect_polygon_pt(x, y, w, h) });
             }
             
             ops.push(Op::RestoreGraphicsState);
@@ -900,7 +853,7 @@ fn convert_display_list_item_with_margins<'a>(
                 ops.push(Op::SaveGraphicsState);
                 apply_fill_alpha(ops, bridge_res, color);
                 ops.push(Op::SetFillColor { col: convert_color(color) });
-                ops.push(Op::DrawPolygon { polygon: make_rect_polygon_pt(x, y, w, h) });
+                ops.push(Op::DrawPolygon { polygon: crate::graphics::rect_polygon_pt(x, y, w, h) });
                 ops.push(Op::RestoreGraphicsState);
             }
         }
@@ -1037,7 +990,7 @@ fn convert_display_list_item_with_margins<'a>(
                 let y = transform.rect_y(bounds.origin().y, bounds.size().height);
                 let w = transform.dim(bounds.size().width);
                 let h = transform.dim(bounds.size().height);
-                let mut p = make_rect_polygon_pt(x, y, w, h);
+                let mut p = crate::graphics::rect_polygon_pt(x, y, w, h);
                 p.mode = crate::graphics::PaintMode::Clip;
                 p
             };
@@ -1138,7 +1091,7 @@ fn convert_display_list_item_with_margins<'a>(
                 let mut polygon = if rings.is_empty() {
                     // A path that encloses nothing lets nothing through. A clip
                     // operator needs a path, so this one is a rectangle of no size.
-                    make_rect_polygon_pt(0.0, 0.0, 0.0, 0.0)
+                    crate::graphics::rect_polygon_pt(0.0, 0.0, 0.0, 0.0)
                 } else {
                     crate::graphics::Polygon {
                         rings,
@@ -1233,7 +1186,10 @@ pub(crate) fn page_link_ops(
 ///
 /// The layout is placed at the page origin: `bounds_width` and `bounds_height` give the size of
 /// its box, `page_height` is the page height used to flip y, and the coordinates are taken as
-/// they are, in the unit of the layout, without px to pt conversion or margins.
+/// they are, in the unit of the layout, without px to pt conversion or margins. Glyph runs emit
+/// `/ActualText` spans and synthetic bold like the HTML renderer; inline backgrounds are drawn
+/// only when fully opaque because there are no document resources to hold an ExtGState (partial
+/// alpha backgrounds are skipped).
 pub fn render_unified_layout_public<T: ParsedFontTrait + 'static>(
     layout: &UnifiedLayout,
     bounds_width: f32,
@@ -1258,24 +1214,6 @@ pub fn render_unified_layout_public<T: ParsedFontTrait + 'static>(
     ops
 }
 
-/// Applies run alpha in the HTML bridge: alpha 0 makes text invisible, partial alpha loads an
-/// ExtGState when document resources are available.
-struct BridgePaint<'a> {
-    resources: Option<&'a mut BridgeResources>,
-}
-
-impl crate::glyph_runs::GlyphRunPaint for BridgePaint<'_> {
-    fn apply_alpha(&mut self, ops: &mut Vec<Op>, color: &ColorU) {
-        match (color.a, self.resources.as_deref_mut()) {
-            (0, _) => ops.push(Op::SetTextRenderingMode {
-                mode: crate::graphics::TextRenderingMode::Invisible,
-            }),
-            (_, Some(resources)) => apply_fill_alpha(ops, resources, color),
-            (_, None) => {}
-        }
-    }
-}
-
 /// Renders a shaped text layout at `bounds`, converting layout px to PDF pt for `transform`.
 fn render_unified_layout<T: ParsedFontTrait + 'static>(
     ops: &mut Vec<Op>,
@@ -1286,29 +1224,26 @@ fn render_unified_layout<T: ParsedFontTrait + 'static>(
     resources: Option<&mut BridgeResources>,
 ) {
     let loaded_fonts = font_manager.get_loaded_fonts();
-    let geometry = crate::glyph_runs::GlyphGeometry {
-        bounds_x: bounds.origin.x,
-        bounds_y: bounds.origin.y,
-        scale: CSS_PX_TO_PT,
-        page_height: transform.page_height,
-        margin_left: transform.margin_left,
-        margin_top: transform.margin_top,
+    let transform = transform.with_origin(bounds.origin.x, bounds.origin.y);
+    let supports_partial_alpha = resources.is_some();
+    let mut resources = resources;
+    let mut paint_alpha = |ops: &mut Vec<Op>, color: &ColorU| {
+        match (color.a, resources.as_deref_mut()) {
+            (0, _) => ops.push(Op::SetTextRenderingMode {
+                mode: crate::graphics::TextRenderingMode::Invisible,
+            }),
+            (_, Some(resources)) => apply_fill_alpha(ops, resources, color),
+            (_, None) => {}
+        }
     };
-    let mut paint = BridgePaint { resources };
-    crate::glyph_runs::emit_glyph_runs(ops, layout, &loaded_fonts, geometry, &mut paint);
-}
-
-/// Render UnifiedLayout to PDF operations with margin support.
-fn render_unified_layout_with_margins<T: ParsedFontTrait + 'static>(
-    ops: &mut Vec<Op>,
-    layout: &UnifiedLayout,
-    bounds: &LogicalRect,
-    _color: ColorU,
-    transform: &CoordTransform,
-    font_manager: &FontManager<T>,
-    bridge_res: &mut BridgeResources,
-) {
-    render_unified_layout(ops, layout, bounds, transform, font_manager, Some(bridge_res));
+    crate::glyph_runs::emit_glyph_runs(
+        ops,
+        layout,
+        &loaded_fonts,
+        transform,
+        supports_partial_alpha,
+        &mut paint_alpha,
+    );
 }
 
 /// Moves the coordinates of the ops by `offset_x` to the right and `offset_y` up (PDF y points

@@ -255,8 +255,11 @@ impl ShapedText {
 ///
 /// For each glyph run (consecutive glyphs of one font, size and color) it emits
 /// `SetFillColor` when the color changes, `SetFont`, and a text section with one
-/// `SetTextMatrix` and `ShowText` per glyph. A run that asks for bold from a face without a
-/// bold cut is drawn filled and stroked, inside its own graphics state.
+/// `SetTextMatrix` and `ShowText` per glyph, wrapped in a `/ActualText` span with the run's
+/// text. A run that asks for bold from a face without a bold cut is drawn filled and stroked,
+/// inside its own graphics state. Inline backgrounds are drawn under the runs; without document
+/// resources a background with partial alpha is skipped (not drawn opaque), and a fully
+/// transparent run is marked invisible.
 ///
 /// Layout space has its origin at the top left with y down, PDF space at the bottom left, so
 /// every y is flipped with `page_height`. Layout lengths are used as pt.
@@ -300,32 +303,30 @@ pub fn layout_to_ops_with_offset<T: ParsedFontTrait + 'static>(
     offset_x: Pt,
     offset_y: Pt,
 ) -> Vec<Op> {
-    struct ShapePaint;
-    impl crate::glyph_runs::GlyphRunPaint for ShapePaint {
-        fn apply_alpha(&mut self, ops: &mut Vec<Op>, color: &ColorU) {
-            if color.a == 0 {
-                ops.push(Op::SetTextRenderingMode {
-                    mode: crate::graphics::TextRenderingMode::Invisible,
-                });
-            }
+    let mut paint_alpha = |ops: &mut Vec<Op>, color: &ColorU| {
+        if color.a == 0 {
+            ops.push(Op::SetTextRenderingMode {
+                mode: crate::graphics::TextRenderingMode::Invisible,
+            });
         }
-    }
+    };
 
     let mut ops = Vec::new();
-    let geometry = crate::glyph_runs::GlyphGeometry {
-        bounds_x: 0.0,
-        bounds_y: 0.0,
-        scale: 1.0,
+    let transform = crate::glyph_runs::CoordTransform {
         page_height: page_height.0,
         margin_left: offset_x.0,
         margin_top: offset_y.0,
+        scale: 1.0,
+        origin_x: 0.0,
+        origin_y: 0.0,
     };
     crate::glyph_runs::emit_glyph_runs(
         &mut ops,
         layout,
         loaded_fonts,
-        geometry,
-        &mut ShapePaint,
+        transform,
+        false,
+        &mut paint_alpha,
     );
     ops
 }

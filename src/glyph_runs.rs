@@ -13,82 +13,89 @@ use azul_layout::text3::{
 };
 
 use crate::color::coloru_to_color;
-use crate::graphics::{LinePoint, PaintMode, Point, Polygon, PolygonRing, TextRenderingMode, WindingOrder};
+use crate::graphics::{rect_polygon_pt, TextRenderingMode};
 use crate::text::actual_text_span;
 use crate::text_boxes::{FALLBACK_ASCENT_EM, FALLBACK_DESCENT_EM};
+use crate::units::CSS_PX_TO_PT;
 use crate::{Op, Pt};
 
 /// Maps layout coordinates (origin top left, y down) to PDF points (origin bottom left, y up).
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct GlyphGeometry {
-    /// X origin of the layout box in layout units.
-    pub bounds_x: f32,
-    /// Y origin of the layout box in layout units.
-    pub bounds_y: f32,
-    /// Layout units per PDF point (1 for layouts already in points, 72/96 for CSS pixels).
-    pub scale: f32,
-    /// Page height in PDF points, for the y flip.
+pub(crate) struct CoordTransform {
+    /// Full page height in PDF points, for the y flip.
     pub page_height: f32,
-    /// Left page margin in PDF points.
+    /// Left margin in PDF points.
     pub margin_left: f32,
-    /// Top page margin in PDF points.
+    /// Top margin in PDF points.
     pub margin_top: f32,
+    /// PDF points per layout unit: `CSS_PX_TO_PT` for CSS pixels, 1 for layouts in points.
+    pub scale: f32,
+    /// Layout origin added before scaling, in layout units (for example a box's top left).
+    pub origin_x: f32,
+    /// Layout origin added before scaling, in layout units.
+    pub origin_y: f32,
 }
 
-impl GlyphGeometry {
-    /// The PDF x coordinate of an absolute layout x coordinate.
+impl CoordTransform {
+    /// A transform for CSS layout pixels with the given page height and margins.
+    pub(crate) fn new(page_height: f32, margin_left: f32, margin_top: f32) -> Self {
+        Self {
+            page_height,
+            margin_left,
+            margin_top,
+            scale: CSS_PX_TO_PT,
+            origin_x: 0.0,
+            origin_y: 0.0,
+        }
+    }
+
+    /// The same transform with a layout-box origin that is added to every coordinate.
+    pub(crate) fn with_origin(self, origin_x: f32, origin_y: f32) -> Self {
+        Self {
+            origin_x,
+            origin_y,
+            ..self
+        }
+    }
+
+    /// Transform X coordinate from layout space to PDF points.
     #[inline]
     pub(crate) fn x(&self, layout_x: f32) -> f32 {
-        layout_x * self.scale + self.margin_left
+        (self.origin_x + layout_x) * self.scale + self.margin_left
     }
 
-    /// The PDF y coordinate of an absolute layout y coordinate.
+    /// Transform Y coordinate from layout space to PDF points.
     #[inline]
     pub(crate) fn y(&self, layout_y: f32) -> f32 {
-        self.page_height - layout_y * self.scale - self.margin_top
+        self.page_height - (self.origin_y + layout_y) * self.scale - self.margin_top
     }
 
-    /// A layout length in PDF points.
+    /// Transform the top edge of a rectangle to the PDF y of its bottom edge.
     #[inline]
-    pub(crate) fn dim(&self, layout_length: f32) -> f32 {
-        layout_length * self.scale
+    pub(crate) fn rect_y(&self, layout_y: f32, height: f32) -> f32 {
+        self.page_height - (self.origin_y + layout_y + height) * self.scale - self.margin_top
     }
-}
 
-/// Applies the alpha of a run or background to the graphics state opened by the emitter.
-pub(crate) trait GlyphRunPaint {
-    /// Called after `q` and `SetFillColor` for a colour with alpha below 255. For alpha 0 the
-    /// implementation should make text invisible; partial alpha needs an ExtGState resource.
-    fn apply_alpha(&mut self, ops: &mut Vec<Op>, color: &ColorU);
-}
-
-/// A rectangle in PDF points as a filled polygon (used for inline backgrounds).
-fn rect_polygon(x: f32, y: f32, width: f32, height: f32) -> Polygon {
-    let point = |px: f32, py: f32| LinePoint {
-        p: Point::new(crate::Mm::from(Pt(px)), crate::Mm::from(Pt(py))),
-        bezier: false,
-    };
-    Polygon {
-        rings: vec![PolygonRing {
-            points: vec![
-                point(x, y),
-                point(x + width, y),
-                point(x + width, y + height),
-                point(x, y + height),
-            ],
-        }],
-        mode: PaintMode::Fill,
-        winding_order: WindingOrder::NonZero,
+    /// Convert a layout dimension (width, height, font size) to PDF points.
+    #[inline]
+    pub(crate) fn dim(&self, value: f32) -> f32 {
+        value * self.scale
     }
 }
 
 /// Emits the glyph runs of `layout` into `ops`.
+///
+/// `apply_alpha` is called after `q` and `SetFillColor` for a colour with alpha below 255: for
+/// alpha 0 it should make text invisible, and for partial alpha it can load an ExtGState when
+/// `supports_partial_alpha` is true. Without partial-alpha support, translucent inline
+/// backgrounds are skipped rather than drawn opaque.
 pub(crate) fn emit_glyph_runs<T: ParsedFontTrait + 'static>(
     ops: &mut Vec<Op>,
     layout: &UnifiedLayout,
     loaded_fonts: &LoadedFonts<T>,
-    geometry: GlyphGeometry,
-    paint: &mut dyn GlyphRunPaint,
+    transform: CoordTransform,
+    supports_partial_alpha: bool,
+    apply_alpha: &mut dyn FnMut(&mut Vec<Op>, &ColorU),
 ) {
     let glyph_runs = get_glyph_runs_pdf(layout, loaded_fonts);
     if glyph_runs.is_empty() {
@@ -103,7 +110,7 @@ pub(crate) fn emit_glyph_runs<T: ParsedFontTrait + 'static>(
         let Some(bg_color) = run.background_color else {
             continue;
         };
-        if bg_color.a == 0 {
+        if bg_color.a == 0 || (bg_color.a < 255 && !supports_partial_alpha) {
             continue;
         }
         let (Some(first), Some(last)) = (run.glyphs.first(), run.glyphs.last()) else {
@@ -111,22 +118,27 @@ pub(crate) fn emit_glyph_runs<T: ParsedFontTrait + 'static>(
         };
         let ascent = run.font_size_px * FALLBACK_ASCENT_EM;
         let descent = run.font_size_px * -FALLBACK_DESCENT_EM;
-        let start_x = geometry.bounds_x + first.position.x;
-        let end_x = geometry.bounds_x + last.position.x + last.advance;
-        let baseline_y = geometry.bounds_y + first.position.y;
+        let start_x = first.position.x;
+        let end_x = last.position.x + last.advance;
+        let baseline_y = first.position.y;
         let top_y = baseline_y - ascent;
         let width = end_x - start_x;
         let height = ascent + descent;
-        let x = geometry.x(start_x);
-        let y = geometry.y(top_y + height);
-        let polygon = rect_polygon(x, y, geometry.dim(width), geometry.dim(height));
+        let x = transform.x(start_x);
+        let y = transform.y(top_y + height);
+        let polygon = rect_polygon_pt(
+            x,
+            y,
+            transform.dim(width),
+            transform.dim(height),
+        );
 
         ops.push(Op::SaveGraphicsState);
         ops.push(Op::SetFillColor {
             col: coloru_to_color(&bg_color),
         });
         if bg_color.a < 255 {
-            paint.apply_alpha(ops, &bg_color);
+            apply_alpha(ops, &bg_color);
         }
         ops.push(Op::DrawPolygon { polygon });
         ops.push(Op::RestoreGraphicsState);
@@ -145,7 +157,7 @@ pub(crate) fn emit_glyph_runs<T: ParsedFontTrait + 'static>(
             ops.push(Op::SetFillColor {
                 col: coloru_to_color(&run.color),
             });
-            paint.apply_alpha(ops, &run.color);
+            apply_alpha(ops, &run.color);
             current_color = None;
         } else if current_color != Some(run.color) {
             ops.push(Op::SetFillColor {
@@ -166,7 +178,7 @@ pub(crate) fn emit_glyph_runs<T: ParsedFontTrait + 'static>(
                 col: coloru_to_color(&run.color),
             });
             ops.push(Op::SetOutlineThickness {
-                pt: Pt(geometry.dim(run.font_size_px * SYNTHETIC_BOLD_STROKE_EM)),
+                pt: Pt(transform.dim(run.font_size_px * SYNTHETIC_BOLD_STROKE_EM)),
             });
             ops.push(Op::SetTextRenderingMode {
                 mode: TextRenderingMode::FillStroke,
@@ -175,7 +187,7 @@ pub(crate) fn emit_glyph_runs<T: ParsedFontTrait + 'static>(
 
         ops.push(Op::SetFont {
             font: crate::font::layout_font_handle(run.font_hash),
-            size: Pt(geometry.dim(run.font_size_px)),
+            size: Pt(transform.dim(run.font_size_px)),
         });
         ops.push(Op::StartTextSection);
 
@@ -192,16 +204,14 @@ pub(crate) fn emit_glyph_runs<T: ParsedFontTrait + 'static>(
         }
 
         for glyph in &run.glyphs {
-            let layout_x = geometry.bounds_x + glyph.position.x;
-            let layout_y = geometry.bounds_y + glyph.position.y;
             ops.push(Op::SetTextMatrix {
                 matrix: crate::matrix::TextMatrix::Raw([
                     1.0,
                     0.0,
                     0.0,
                     1.0,
-                    geometry.x(layout_x),
-                    geometry.y(layout_y),
+                    transform.x(glyph.position.x),
+                    transform.y(glyph.position.y),
                 ]),
             });
             ops.push(Op::ShowText {
