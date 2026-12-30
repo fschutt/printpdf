@@ -12,7 +12,7 @@ use crate::xml::{is_name_char, is_name_start, is_xml_char};
 use crate::xmp::{DC_XMP_NAMESPACE, PDFA_XMP_NAMESPACE, PDFUA_XMP_NAMESPACE};
 
 /// The deepest element nesting that is accepted.
-const MAX_DEPTH: usize = 256;
+use super::MAX_NESTING_DEPTH as MAX_DEPTH;
 
 /// One piece of an XML document, as [`Reader::next`] gives it.
 #[derive(Debug, Clone, PartialEq, Eq)]

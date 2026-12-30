@@ -38,7 +38,7 @@ const MAX_PAGE_UNITS: f64 = 14_400.0;
 /// Page boxes smaller than this are beyond the limit of Acrobat.
 const MIN_PAGE_UNITS: f64 = 3.0;
 /// The most annotations of a page whose appearance streams are walked.
-const MAX_ANNOTATIONS: usize = 10_000;
+use super::MAX_ANNOTATIONS_PER_PAGE as MAX_ANNOTATIONS;
 /// The most dangling references that are reported one by one.
 const MAX_DANGLING_REPORTED: usize = 25;
 

@@ -41,7 +41,10 @@ use super::{
     convert_operations, decode_content, decode_limited, dictitem_from_lopdf_resolved, font_resources,
     get_dict_or_resolve_ref, parse_rect, parse_xobjects_internal, parsefont, read_extgstates,
     read_shadings, warn_if_budget_spent, Decoded, FontTextDecodeKind, InlineBudget,
-    ParsedOrBuiltinFont, PdfWarnMsg, PendingXObject, MAX_STREAM_BYTES,
+    ParsedOrBuiltinFont, PdfWarnMsg, PendingXObject,
+};
+use crate::limits::{
+    MAX_DOCUMENT_ITEMS as MAX_FORMS, MAX_STREAM_BYTES as MAX_FORM_CONTENT_BYTES, MAX_STREAM_BYTES,
 };
 use crate::{
     form_walk::MAX_FORM_DEPTH,
@@ -52,12 +55,6 @@ use crate::{
     Pattern, PatternId, PatternMap, PdfFontMap, PdfLayerMap, PdfResources, Shading, ShadingId,
     ShadingMap, XObjectId, XObjectMap,
 };
-
-/// Most forms that are read from one document; the others stay as they are.
-const MAX_FORMS: usize = 100_000;
-
-/// Most bytes of decoded content that the forms of one document are read from.
-const MAX_FORM_CONTENT_BYTES: usize = 256 * 1024 * 1024;
 
 /// The entries of a form's dictionary that are read, or kept in [`FormXObject::extra`].
 const FORM_KEYS: &[&[u8]] = &[

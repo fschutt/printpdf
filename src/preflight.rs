@@ -244,6 +244,10 @@ pub(crate) const MAX_CONTENT_BYTES: usize = 128 * 1024 * 1024;
 pub(crate) const MAX_VALIDATION_BYTES: usize = 128 * 1024 * 1024;
 /// The largest output of one stream.
 pub(crate) const MAX_STREAM_BYTES: usize = 64 * 1024 * 1024;
+/// The most annotations of one page that the preflight checks.
+pub(crate) const MAX_ANNOTATIONS_PER_PAGE: usize = crate::limits::MAX_ANNOTATIONS_PER_PAGE;
+/// The deepest structure tree or XML nesting that the preflight follows.
+pub(crate) const MAX_NESTING_DEPTH: usize = crate::limits::MAX_NESTING_DEPTH;
 /// Content stream operators in all.
 pub(crate) const MAX_OPERATORS: usize = 20_000_000;
 

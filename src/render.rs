@@ -103,7 +103,7 @@ const MAX_GRAPHICS_STATE_DEPTH: usize = 256;
 
 // The most SVG, in bytes, a page is rendered to. Every `Do` writes the whole image again as a data
 // URL, so a page that draws one image many times would grow without a bound.
-const MAX_SVG_BYTES: usize = 256 * 1024 * 1024;
+use crate::limits::MAX_STREAM_BYTES as MAX_SVG_BYTES;
 
 // The graphics state of the page while it is rendered, pushed and popped by `q` and `Q`.
 #[derive(Debug, Clone, Default)]

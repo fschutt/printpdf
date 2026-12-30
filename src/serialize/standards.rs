@@ -34,10 +34,7 @@ use crate::{
 /// version 2 profile, which [`srgb_v2_profile`] builds.
 const SRGB_PROFILE: &[u8] = include_bytes!("../res/sRGB-v4.icc");
 
-/// The most nesting that the scan follows in one object.
-const MAX_DEPTH: usize = 32;
-/// The most decoded bytes of one content stream that the scan reads.
-const MAX_CONTENT: usize = 256 * 1024 * 1024;
+use crate::limits::{MAX_OBJECT_DEPTH as MAX_DEPTH, MAX_STREAM_BYTES as MAX_CONTENT};
 
 /// What the written objects use, as far as the standards care.
 #[derive(Debug, Default)]

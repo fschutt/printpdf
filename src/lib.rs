@@ -262,6 +262,8 @@ pub mod structure;
 pub use structure::{StructElement, StructId, StructRole, StructureTree, TableScope};
 // XML output with escaped values and checked names.
 pub(crate) mod xml;
+// Safety limits shared by reader, writer, renderer and preflight.
+pub(crate) mod limits;
 // Reading numbers, references and dictionaries of lopdf objects.
 pub(crate) mod object;
 // PDF text strings: UTF-16BE, UTF-8 and PDFDocEncoding.

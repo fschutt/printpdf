@@ -39,8 +39,7 @@ use crate::object::{dict as dict_of, number, resolve as deref};
 use super::{
     convert_operations, decode_content, decode_limited, dictitem_from_lopdf_resolved,
     font_resources, get_dict_or_resolve_ref, parse_rect, parse_shading_dict, parsefont,
-    read_extgstates, read_shadings, Decoded, InlineBudget, PdfWarnMsg, MAX_STREAM_BYTES,
-    MAX_INLINED_BYTES, MAX_INLINED_NODES,
+    read_extgstates, read_shadings, Decoded, InlineBudget, PdfWarnMsg,
 };
 use crate::{
     pattern::{PatternPaintType, IDENTITY_MATRIX},
@@ -49,15 +48,11 @@ use crate::{
     Shading, ShadingId,
 };
 
-/// Most patterns that are read from one document; the others are skipped.
-pub(super) const MAX_PATTERNS: usize = 100_000;
-
-/// Most bytes of decoded content that the patterns of one document are read from. A pattern
-/// object that is read again under another name counts again.
-pub(super) const MAX_PATTERN_CONTENT_BYTES: usize = 256 * 1024 * 1024;
-
-/// Most entries of a `/ColorSpace` category that are looked at for pattern color spaces.
-const MAX_COLOR_SPACES: usize = 100_000;
+use crate::limits::{
+    MAX_DOCUMENT_ITEMS as MAX_COLOR_SPACES, MAX_DOCUMENT_ITEMS as MAX_PATTERNS,
+    MAX_EXPANDED_ITEMS as MAX_INLINED_NODES, MAX_STREAM_BYTES as MAX_INLINED_BYTES,
+    MAX_STREAM_BYTES as MAX_PATTERN_CONTENT_BYTES, MAX_STREAM_BYTES,
+};
 
 /// The entries of a tiling pattern's dictionary that are modelled.
 const TILING_KEYS: &[&[u8]] = &[

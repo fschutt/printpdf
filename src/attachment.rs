@@ -206,7 +206,7 @@ pub(crate) fn write(pdf: &PdfDocument, doc: &mut Document, catalog: &mut LoDicti
 }
 
 /// Maximum `/Kids` depth of the name tree that [`read`] follows.
-const MAX_NAME_TREE_DEPTH: usize = 32;
+use crate::limits::MAX_NAME_TREE_DEPTH;
 
 /// Reads the files of the `/EmbeddedFiles` name tree of `doc`.
 pub(crate) fn read(doc: &Document, warnings: &mut Vec<PdfWarnMsg>) -> Vec<FileAttachment> {
@@ -286,7 +286,7 @@ fn read_filespec(doc: &Document, spec: &LoDictionary, warnings: &mut Vec<PdfWarn
     let stream = crate::object::stream(doc, stream_obj)?;
     let data = crate::deserialize::decode_stream(
         stream,
-        crate::deserialize::MAX_STREAM_BYTES,
+        crate::limits::MAX_STREAM_BYTES,
         &format!("the attachment {name:?}"),
         0,
         warnings,

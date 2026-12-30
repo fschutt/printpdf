@@ -15,11 +15,11 @@ use crate::structure::StructRole;
 /// The most structure elements that are visited.
 const MAX_ELEMENTS: usize = 1_000_000;
 /// The deepest structure tree that is followed.
-const MAX_DEPTH: usize = 256;
+use super::MAX_NESTING_DEPTH as MAX_DEPTH;
 /// The most steps through the role map for one type.
 const MAX_ROLE_HOPS: usize = 16;
 /// The most annotations of a page that are checked.
-const MAX_ANNOTATIONS: usize = 10_000;
+use super::MAX_ANNOTATIONS_PER_PAGE as MAX_ANNOTATIONS;
 
 /// The XMP metadata: `pdfuaid:part` and `dc:title`.
 pub(super) fn check_xmp(run: &mut Run<'_>, text: &str, loc: Loc) {

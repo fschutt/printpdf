@@ -6,7 +6,7 @@ use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 use super::Run;
 
 /// The most references that are followed in a row.
-const MAX_REF_HOPS: usize = 32;
+use crate::limits::MAX_REFERENCE_HOPS as MAX_REF_HOPS;
 
 /// The result of looking up a key or following a reference.
 #[derive(Debug, Clone, Copy)]

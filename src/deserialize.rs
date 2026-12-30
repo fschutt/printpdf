@@ -1138,10 +1138,10 @@ async fn process_xobjects_async(
 const MAX_RESOLVE_DEPTH: usize = 96;
 
 /// Most objects that inlining references into the preserved XObjects of one document may copy.
-const MAX_INLINED_NODES: usize = 2_000_000;
+use crate::limits::{MAX_EXPANDED_ITEMS as MAX_INLINED_NODES, MAX_STREAM_BYTES};
 
 /// Most bytes of nested streams and strings that the same inlining may copy for one document.
-const MAX_INLINED_BYTES: usize = 256 * 1024 * 1024;
+use crate::limits::MAX_STREAM_BYTES as MAX_INLINED_BYTES;
 
 /// What is left of the inlining budget of one document.
 ///
@@ -1386,7 +1386,6 @@ fn stream_filters(doc: &LopdfDocument, stream: &LopdfStream) -> Vec<Vec<u8>> {
 
 /// Most bytes one stream of the input document may decode to. A few kilobytes of Flate data can
 /// stand for gigabytes, so every stream that is decoded here is bounded.
-pub(crate) const MAX_STREAM_BYTES: usize = 256 * 1024 * 1024;
 
 /// How [`decode_limited`] ended.
 enum Decoded {
