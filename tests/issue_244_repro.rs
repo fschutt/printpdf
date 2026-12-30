@@ -21,10 +21,12 @@ use std::process::{Command, Stdio};
 use lopdf::{dictionary, Document, Object, Stream};
 use printpdf::{PdfDocument, PdfParseOptions, PdfSaveOptions};
 
+#[cfg(feature = "text_layout")]
 const MOCK_OTF: &[u8] = include_bytes!("assets/fonts/mock/mock_cff_named.otf");
 const MOCK_TTF: &[u8] = include_bytes!("assets/fonts/mock/mock_ttf.ttf");
 
 /// The `CFF ` table of an OpenType font.
+#[cfg(feature = "text_layout")]
 fn cff_table(otf: &[u8]) -> Vec<u8> {
     let count = usize::from(u16::from_be_bytes([otf[4], otf[5]]));
     for i in 0..count {
@@ -89,6 +91,7 @@ fn pdf_with_cmyk_background() -> Vec<u8> {
 }
 
 /// A one-page PDF whose only content is `ABCDE` in a simple Type1C font (`/FontFile3 /Type1C`).
+#[cfg(feature = "text_layout")]
 fn pdf_with_type1c_font() -> Vec<u8> {
     // Codes 0x41..=0x45 map to U+0041..=U+0045, as the reporter's analyzer reported
     // "unicode: yes" for the embedded Type1C fonts.
@@ -337,9 +340,26 @@ fn parse_ppm(data: &[u8]) -> Rendered {
     Rendered { width, height, rgb }
 }
 
+/// Whether `tool` is a real poppler binary. The Windows CI runner has a different
+/// `pdftotext` on its PATH, whose output is empty; require the poppler version banner.
+fn poppler_tool_ready(tool: &str) -> bool {
+    Command::new(tool)
+        .arg("-v")
+        .output()
+        .map(|out| {
+            let banner = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            banner.to_lowercase().contains("poppler")
+        })
+        .unwrap_or(false)
+}
+
 fn render_with_pdftoppm(pdf: &[u8]) -> Option<Rendered> {
-    if Command::new("pdftoppm").arg("-v").output().is_err() {
-        eprintln!("skipping render assertion: pdftoppm not installed");
+    if !poppler_tool_ready("pdftoppm") {
+        eprintln!("skipping render assertion: pdftoppm (poppler) not installed");
         return None;
     }
     let mut child = Command::new("pdftoppm")
@@ -355,6 +375,10 @@ fn render_with_pdftoppm(pdf: &[u8]) -> Option<Rendered> {
 }
 
 fn text_with_pdftotext(pdf: &[u8]) -> Option<String> {
+    if !poppler_tool_ready("pdftotext") {
+        eprintln!("skipping text assertion: pdftotext (poppler) not installed");
+        return None;
+    }
     let mut child = Command::new("pdftotext")
         .args(["-", "-"])
         .stdin(Stdio::piped())
@@ -424,6 +448,7 @@ fn issue_244_cmyk_background_is_not_black_after_parse_and_save() {
 }
 
 #[test]
+#[cfg(feature = "text_layout")]
 fn issue_244_type1c_font_and_text_survive_parse_and_save() {
     let input = pdf_with_type1c_font();
 
