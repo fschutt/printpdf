@@ -88,38 +88,9 @@ enum Cmd {
     Check(CheckArgs),
 }
 
-#[derive(Clone, Copy, ValueEnum)]
-enum ProfileArg {
-    /// Structure and resource integrity, no standard
-    General,
-    /// PDF/A-1b
-    #[value(name = "pdfa-1b")]
-    Pdfa1b,
-    /// PDF/A-2b
-    #[value(name = "pdfa-2b")]
-    Pdfa2b,
-    /// PDF/X-1a:2001
-    #[value(name = "pdfx-1a")]
-    Pdfx1a,
-    /// PDF/X-3:2002
-    #[value(name = "pdfx-3")]
-    Pdfx3,
-    /// PDF/UA-1
-    #[value(name = "pdfua-1")]
-    Pdfua1,
-}
-
-impl ProfileArg {
-    fn profile(self) -> PreflightProfile {
-        match self {
-            ProfileArg::General => PreflightProfile::General,
-            ProfileArg::Pdfa1b => PreflightProfile::PdfA1b,
-            ProfileArg::Pdfa2b => PreflightProfile::PdfA2b,
-            ProfileArg::Pdfx1a => PreflightProfile::PdfX1a_2001,
-            ProfileArg::Pdfx3 => PreflightProfile::PdfX3_2002,
-            ProfileArg::Pdfua1 => PreflightProfile::PdfUa1,
-        }
-    }
+fn parse_preflight_profile(name: &str) -> Result<PreflightProfile, String> {
+    PreflightProfile::from_name(name)
+        .ok_or_else(|| format!("unknown profile {name:?}; expected one of: {}", PreflightProfile::ALL.map(|p| p.name()).join(", ")))
 }
 
 #[derive(Args)]
@@ -127,8 +98,8 @@ struct CheckArgs {
     /// Input PDF ("-" or none: stdin)
     input: Option<PathBuf>,
     /// The rules to apply
-    #[arg(long, value_enum, default_value_t = ProfileArg::General)]
-    profile: ProfileArg,
+    #[arg(long, value_parser = parse_preflight_profile, default_value = "general")]
+    profile: PreflightProfile,
     /// Print the report as JSON
     #[arg(long)]
     json: bool,
@@ -311,7 +282,7 @@ fn cmd_check(a: &CheckArgs, verbose: bool) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let profile = a.profile.profile();
+    let profile = a.profile;
     let report = preflight_bytes(&bytes, profile);
     let unreadable = report.findings.iter().any(|f| f.rule == "file-unreadable");
 

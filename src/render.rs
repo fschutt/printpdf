@@ -1314,15 +1314,7 @@ fn safe_link_target(uri: &str) -> Option<String> {
 /// safe in an XML attribute, in XML text and in a CSS string, and two different names stay
 /// different.
 fn svg_font_family(name: &str) -> String {
-    let mut out = String::with_capacity(name.len());
-    for c in name.chars() {
-        if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+' | '_') {
-            out.push(c);
-        } else {
-            out.push_str(&format!("_{:x}", u32::from(c)));
-        }
-    }
-    out
+    crate::utils::escape_name_token(name)
 }
 
 /// SVG path data for `points` (PDF user space, y up) with the y axis

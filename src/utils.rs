@@ -31,6 +31,21 @@ pub(crate) fn random_number() -> usize {
     }
 }
 
+/// A name token for PDF/CMap/CSS contexts: ASCII letters and digits and `.`, `-`, `+`, `_` stay,
+/// every other character becomes `_` and its code point in hexadecimal. The result is safe in a
+/// PDF name or string, an XML attribute and a CSS string, and distinct names stay distinct.
+pub(crate) fn escape_name_token(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '+') {
+            out.push(c);
+        } else {
+            out.push_str(&format!("_{:x}", u32::from(c)));
+        }
+    }
+    out
+}
+
 /// 32 pseudo-random characters from `A` to `J` (the digits of [`random_number`], mapped to letters).
 pub(crate) fn random_character_string_32() -> String {
     const MAX_CHARS: usize = 32;
