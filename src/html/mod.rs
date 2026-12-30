@@ -8,7 +8,7 @@
 //! 2. [azul-layout](https://crates.io/crates/azul-layout) lays the DOM out and cuts it into
 //!    pages. The result is one display list per page: positioned text, boxes, borders, images
 //!    and gradients.
-//! 3. The [`bridge`] turns each display list into [`Op`](crate::Op)s of a [`PdfPage`]. It also
+//! 3. The [`bridge`] turns each display list into [`Op`]s of a [`PdfPage`]. It also
 //!    collects the fonts the text uses and the images the page draws, so they can be embedded.
 //!
 //! Most programs call `PdfDocument::from_html` and never use this module directly. Use

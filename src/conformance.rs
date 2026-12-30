@@ -668,8 +668,7 @@ impl PdfConformance {
     /// for everything that is not PDF/A. `PDF/A-2` and `PDF/A-3` without a level are `'B'`.
     ///
     /// What the file claims can be lower: an `'A'` variant without structure elements and
-    /// `'U'` claim `'B'`. See [`claimed_pdfa_level`](Self::claimed_pdfa_level) and the module
-    /// docs.
+    /// `'U'` claim `'B'`; see the module docs.
     pub fn pdfa_level(&self) -> Option<char> {
         self.standard().and_then(|standard| standard.pdfa_level)
     }

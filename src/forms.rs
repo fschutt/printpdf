@@ -821,18 +821,16 @@ pub fn fields_svg(fields: &[FormField], page: usize, page_height: f32) -> String
                             ],
                         );
                     } else {
-                        let points: Vec<(f32, f32)> = CHECK_MARK
-                            .iter()
-                            .map(|(dx, dy)| (cx + dx * s, cy - dy * s))
-                            .collect();
+                        let [p0, p1, p2] =
+                            CHECK_MARK.map(|(dx, dy)| (cx + dx * s, cy - dy * s));
                         let d = format!(
                             "M{},{} L{},{} L{},{}",
-                            num(points[0].0),
-                            num(points[0].1),
-                            num(points[1].0),
-                            num(points[1].1),
-                            num(points[2].0),
-                            num(points[2].1),
+                            num(p0.0),
+                            num(p0.1),
+                            num(p1.0),
+                            num(p1.1),
+                            num(p2.0),
+                            num(p2.1),
                         );
                         svg.empty(
                             N::known("path"),

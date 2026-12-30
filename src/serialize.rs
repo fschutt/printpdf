@@ -9,7 +9,7 @@
 //! 1.3, or 1.4 and 1.7 for PDF/A-1 and PDF/A-2; classic cross-reference table):
 //!
 //! - One resource dictionary with the fonts, XObjects, ExtGState dictionaries, shadings and patterns of the
-//!   document is shared by all pages. A form XObject ([`XObject::Form`]) is written as a form
+//!   document is shared by all pages. A form XObject ([`crate::XObject::Form`]) is written as a form
 //!   stream of its own, with a `/Resources` dictionary built from its own fonts (subset to the
 //!   glyphs it uses), nested XObjects, graphics states, shadings and patterns.
 //! - A tiling pattern is written as a stream with resources of its own, like a form, and a
