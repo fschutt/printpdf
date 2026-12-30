@@ -56,59 +56,6 @@ impl fmt::Debug for RawImageU8 {
     }
 }
 
-impl RawImageFormat {
-    /// The same format without the alpha channel: RGBA becomes RGB, grey and alpha (`RG`)
-    /// becomes grey (`R`). Other formats are returned as they are.
-    pub fn reduce_to_rgb(&self) -> Self {
-        use RawImageFormat::*;
-        match self {
-            RGBA8 => RGB8,
-            RGBA16 => RGB16,
-            RGBAF32 => RGBF32,
-            RG8 => R8,
-            RG16 => R16,
-            other => *other,
-        }
-    }
-
-    /// Whether the format has an alpha channel (RGBA, BGRA, and grey with alpha).
-    pub fn has_alpha(&self) -> bool {
-        use RawImageFormat::*;
-        matches!(self, RGBA8 | RGBA16 | RGBAF32 | RG8 | RG16)
-    }
-
-    /// Bits per sample and color space of the format. BGR counts as RGB, and the float formats
-    /// are reported as 16 bits.
-    pub fn get_color_bits_and_space(&self) -> (ColorBits, ColorSpace) {
-        use self::RawImageFormat::*;
-        match self {
-            R8 => (ColorBits::Bit8, ColorSpace::Greyscale),
-            RG8 => (ColorBits::Bit8, ColorSpace::GreyscaleAlpha),
-            RGB8 => (ColorBits::Bit8, ColorSpace::Rgb),
-            RGBA8 => (ColorBits::Bit8, ColorSpace::Rgba),
-            R16 => (ColorBits::Bit16, ColorSpace::Greyscale),
-            RG16 => (ColorBits::Bit16, ColorSpace::GreyscaleAlpha),
-            RGB16 => (ColorBits::Bit16, ColorSpace::Rgb),
-            RGBA16 => (ColorBits::Bit16, ColorSpace::Rgba),
-            BGR8 => (ColorBits::Bit8, ColorSpace::Rgb),
-            BGRA8 => (ColorBits::Bit8, ColorSpace::Rgba),
-            RGBF32 => (ColorBits::Bit16, ColorSpace::Rgb),
-            RGBAF32 => (ColorBits::Bit16, ColorSpace::Rgba),
-        }
-    }
-
-    // Samples per pixel.
-    fn channels(&self) -> usize {
-        use self::RawImageFormat::*;
-        match self {
-            R8 | R16 => 1,
-            RG8 | RG16 => 2,
-            RGB8 | RGB16 | BGR8 | RGBF32 => 3,
-            RGBA8 | RGBA16 | BGRA8 | RGBAF32 => 4,
-        }
-    }
-}
-
 impl RawImageData {
     /// An empty buffer of the sample type that `format` uses.
     pub fn empty(format: RawImageFormat) -> Self {
@@ -1321,7 +1268,21 @@ pub(crate) fn image_to_stream(
     }
 
     let interpolate = im.interpolate;
-    let (rgb8, alpha) = split_rawimage_into_rgb_plus_alpha(im);
+    let split = crate::image_types::split_raw_image(&im, crate::image_types::SampleDepth::Native);
+    let width = im.width;
+    let height = im.height;
+    let rgb8 = RawImageU8 {
+        pixels: split.color,
+        width,
+        height,
+        data_format: split.color_format,
+    };
+    let alpha = split.has_alpha.then(|| RawImageU8 {
+        pixels: split.alpha,
+        width,
+        height,
+        data_format: RawImageFormat::R8,
+    });
     let (bpc, cs) = rgb8.data_format.get_color_bits_and_space();
     // A greyscale picture that is only black and white (line art, or one that `dither_greyscale`
     // made so) is written with one bit per pixel: the same picture in an eighth of the data.
@@ -1329,15 +1290,13 @@ pub(crate) fn image_to_stream(
     let bpc = if bits.is_some() { ColorBits::Bit1 } else { bpc };
     let pixels: &[u8] = bits.as_deref().unwrap_or(&rgb8.pixels);
 
-    let mut dict = lopdf::Dictionary::from_iter(vec![
-        ("Type", Name("XObject".into())),
-        ("Subtype", Name("Image".into())),
-        ("Width", Integer(rgb8.width as i64)),
-        ("Height", Integer(rgb8.height as i64)),
-        ("BitsPerComponent", Integer(bpc.as_integer())),
-        ("ColorSpace", Name(cs.as_string().into())),
-        ("Interpolate", interpolate.into()),
-    ]);
+    let mut dict = crate::image_types::image_xobject_dict(
+        rgb8.width,
+        rgb8.height,
+        bpc.as_integer(),
+        cs.as_string(),
+        interpolate,
+    );
 
     let mut compressed_pixels = pixels.to_vec();
     if let Some(opts) = options {
@@ -1382,15 +1341,13 @@ pub(crate) fn image_to_stream(
     }
 
     if let Some(alpha) = alpha {
-        let mut smask_dict = lopdf::Dictionary::from_iter(vec![
-            ("Type", Name("XObject".into())),
-            ("Subtype", Name("Image".into())),
-            ("Width", Integer(rgb8.width as i64)),
-            ("Height", Integer(rgb8.height as i64)),
-            ("Interpolate", interpolate.into()),
-            ("BitsPerComponent", Integer(ColorBits::Bit8.as_integer())),
-            ("ColorSpace", Name(ColorSpace::Greyscale.as_string().into())),
-        ]);
+        let mut smask_dict = crate::image_types::image_xobject_dict(
+            rgb8.width,
+            rgb8.height,
+            ColorBits::Bit8.as_integer(),
+            ColorSpace::Greyscale.as_string(),
+            interpolate,
+        );
 
         // The alpha channel is always lossless.
         let mut alpha_pixels = alpha.pixels.clone();
@@ -1592,116 +1549,6 @@ fn flate_encode(data: &[u8]) -> Option<Vec<u8>> {
     let mut encoder = ZlibEncoder::new(Vec::new(), Compression::best());
     encoder.write_all(data).ok()?;
     encoder.finish().ok()
-}
-
-// Splits the alpha channel off as its own image, for the `/SMask`. 16-bit samples become
-// big-endian bytes, as PDF reads them.
-fn split_rawimage_into_rgb_plus_alpha(im: RawImage) -> (RawImageU8, Option<RawImageU8>) {
-    let has_alpha = im.data_format.has_alpha();
-    let (orig, alpha) = if has_alpha {
-        match im.data_format {
-            RawImageFormat::RGBA8 => {
-                if let RawImageData::U8(vec) = im.pixels {
-                    let (rgb, alpha) = rgba_to_rgb(vec);
-                    (rgb, alpha)
-                } else {
-                    (Vec::new(), Vec::new())
-                }
-            }
-            RawImageFormat::BGRA8 => {
-                if let RawImageData::U8(vec) = im.pixels {
-                    let (bgr, alpha) = bgra_to_bgr(vec);
-                    (bgr, alpha)
-                } else {
-                    (Vec::new(), Vec::new())
-                }
-            }
-            RawImageFormat::RG8 => {
-                if let RawImageData::U8(vec) = im.pixels {
-                    let mut grey = Vec::with_capacity(vec.len() / 2);
-                    let mut alpha = Vec::with_capacity(vec.len() / 2);
-                    for &[g, a] in vec.as_chunks::<2>().0 {
-                        grey.push(g);
-                        alpha.push(a);
-                    }
-                    (grey, alpha)
-                } else {
-                    (Vec::new(), Vec::new())
-                }
-            }
-            RawImageFormat::RG16 => {
-                if let RawImageData::U16(vec) = im.pixels {
-                    let mut grey = Vec::with_capacity(vec.len() / 2);
-                    let mut alpha = Vec::with_capacity(vec.len() / 2);
-                    for &[g, a] in vec.as_chunks::<2>().0 {
-                        grey.push(g);
-                        alpha.push(a);
-                    }
-                    (u16vec_to_u8(grey), u16vec_to_u8(alpha))
-                } else {
-                    (Vec::new(), Vec::new())
-                }
-            }
-            _ => (Vec::new(), Vec::new()),
-        }
-    } else {
-        match im.pixels {
-            RawImageData::U8(vec) => (vec, Vec::new()),
-            RawImageData::U16(vec) => (u16vec_to_u8(vec), Vec::new()),
-            RawImageData::F32(vec) => (f32vec_to_u8(vec), Vec::new()),
-        }
-    };
-
-    let orig = RawImageU8 {
-        pixels: orig,
-        width: im.width,
-        height: im.height,
-        data_format: im.data_format.reduce_to_rgb(),
-    };
-
-    let alpha_mask = if alpha.is_empty() {
-        None
-    } else {
-        Some(RawImageU8 {
-            pixels: alpha,
-            width: im.width,
-            height: im.height,
-            data_format: RawImageFormat::R8,
-        })
-    };
-
-    (orig, alpha_mask)
-}
-
-fn bgra_to_bgr(rgba: Vec<u8>) -> (Vec<u8>, Vec<u8>) {
-    let mut rgb = Vec::with_capacity(rgba.len() / 4 * 3);
-    let mut alpha = Vec::with_capacity(rgba.len() / 4);
-
-    for &[b, g, r, a] in rgba.as_chunks::<4>().0 {
-        rgb.extend_from_slice(&[b, g, r]);
-        alpha.push(a);
-    }
-
-    (rgb, alpha)
-}
-
-fn rgba_to_rgb(data: Vec<u8>) -> (Vec<u8>, Vec<u8>) {
-    let mut rgb = Vec::with_capacity(data.len() / 4 * 3);
-    let mut alpha = Vec::with_capacity(data.len() / 4);
-    for &[r, g, b, a] in data.as_chunks::<4>().0 {
-        rgb.extend_from_slice(&[r, g, b]);
-        alpha.push(a);
-    }
-
-    (rgb, alpha)
-}
-
-fn u16vec_to_u8(data: Vec<u16>) -> Vec<u8> {
-    data.iter().flat_map(|us| us.to_be_bytes()).collect()
-}
-
-fn f32vec_to_u8(data: Vec<f32>) -> Vec<u8> {
-    data.iter().flat_map(|us| us.to_be_bytes()).collect()
 }
 
 #[cfg(all(

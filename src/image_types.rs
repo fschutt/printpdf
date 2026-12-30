@@ -40,6 +40,8 @@
 
 use serde_derive::{Deserialize, Serialize};
 
+use crate::{ColorBits, ColorSpace};
+
 pub use crate::jpeg::JpegSource;
 
 /// How images are encoded when a document is saved: compression, quality and shrinking.
@@ -230,6 +232,60 @@ pub enum RawImageFormat {
     RGBF32,
     /// Red, green, blue, alpha as 32-bit floats.
     RGBAF32,
+}
+
+impl RawImageFormat {
+    /// The same format without the alpha channel: RGBA becomes RGB, grey and alpha (`RG`)
+    /// becomes grey (`R`). Other formats are returned as they are.
+    pub fn reduce_to_rgb(&self) -> Self {
+        use RawImageFormat::*;
+        match self {
+            RGBA8 => RGB8,
+            RGBA16 => RGB16,
+            RGBAF32 => RGBF32,
+            BGRA8 => BGR8,
+            RG8 => R8,
+            RG16 => R16,
+            other => *other,
+        }
+    }
+
+    /// Whether the format has an alpha channel (RGBA, BGRA, and grey with alpha).
+    pub fn has_alpha(&self) -> bool {
+        use RawImageFormat::*;
+        matches!(self, RGBA8 | BGRA8 | RGBA16 | RGBAF32 | RG8 | RG16)
+    }
+
+    /// Bits per sample and color space of the format. BGR counts as RGB, and the float formats
+    /// are reported as 16 bits.
+    pub fn get_color_bits_and_space(&self) -> (ColorBits, ColorSpace) {
+        use self::RawImageFormat::*;
+        match self {
+            R8 => (ColorBits::Bit8, ColorSpace::Greyscale),
+            RG8 => (ColorBits::Bit8, ColorSpace::GreyscaleAlpha),
+            RGB8 => (ColorBits::Bit8, ColorSpace::Rgb),
+            RGBA8 => (ColorBits::Bit8, ColorSpace::Rgba),
+            R16 => (ColorBits::Bit16, ColorSpace::Greyscale),
+            RG16 => (ColorBits::Bit16, ColorSpace::GreyscaleAlpha),
+            RGB16 => (ColorBits::Bit16, ColorSpace::Rgb),
+            RGBA16 => (ColorBits::Bit16, ColorSpace::Rgba),
+            BGR8 => (ColorBits::Bit8, ColorSpace::Rgb),
+            BGRA8 => (ColorBits::Bit8, ColorSpace::Rgba),
+            RGBF32 => (ColorBits::Bit16, ColorSpace::Rgb),
+            RGBAF32 => (ColorBits::Bit16, ColorSpace::Rgba),
+        }
+    }
+
+    // Samples per pixel.
+    pub(crate) fn channels(&self) -> usize {
+        use self::RawImageFormat::*;
+        match self {
+            R8 | R16 => 1,
+            RG8 | RG16 => 2,
+            RGB8 | RGB16 | BGR8 | RGBF32 => 3,
+            RGBA8 | RGBA16 | BGRA8 | RGBAF32 => 4,
+        }
+    }
 }
 
 /// The samples of a [`RawImage`], in the order [`RawImageFormat`] describes.
@@ -524,6 +580,129 @@ impl RawImage {
     }
 }
 
+/// The sample width of a split image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)]
+pub(crate) enum SampleDepth {
+    /// Always 8-bit samples, as the no-codec fallback writes them.
+    Eight,
+    /// Keep 16-bit samples for 16-bit and float formats; 8-bit formats stay 8-bit.
+    Native,
+}
+
+/// A `RawImage` with alpha split off and colours in RGB order.
+pub(crate) struct SplitRawImage {
+    /// The colour samples without alpha, in `color_format`'s layout.
+    pub color: Vec<u8>,
+    /// The colour format without alpha: `R8`/`RGB8` or `R16`/`RGB16`.
+    pub color_format: RawImageFormat,
+    /// One 8-bit alpha sample per pixel, or empty when there is no alpha channel.
+    pub alpha: Vec<u8>,
+    pub has_alpha: bool,
+}
+
+fn sample_u8(data: &RawImageData, index: usize) -> u8 {
+    match data {
+        RawImageData::U8(values) => values.get(index).copied().unwrap_or(0),
+        RawImageData::U16(values) => values.get(index).map_or(0, |v| (v >> 8) as u8),
+        RawImageData::F32(values) => values.get(index).map_or(0, |v| {
+            let v = if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
+            (v * 255.0).round() as u8
+        }),
+    }
+}
+
+fn sample_u16(data: &RawImageData, index: usize) -> u16 {
+    match data {
+        RawImageData::U8(values) => values
+            .get(index)
+            .map_or(0, |v| u16::from(*v) * 257),
+        RawImageData::U16(values) => values.get(index).copied().unwrap_or(0),
+        RawImageData::F32(values) => values.get(index).map_or(0, |v| {
+            let v = if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
+            (v * 65535.0).round() as u16
+        }),
+    }
+}
+
+/// Splits the alpha channel off `im` and puts BGR/BGRA pixels into RGB order. Handles every
+/// channel layout and sample type, including mismatched buffer lengths without panicking.
+pub(crate) fn split_raw_image(im: &RawImage, depth: SampleDepth) -> SplitRawImage {
+    let format = im.data_format;
+    let channels = format.channels();
+    let has_alpha = format.has_alpha();
+    let base_channels = if channels >= 3 { 3 } else { 1 };
+    let bgr = matches!(format, RawImageFormat::BGR8 | RawImageFormat::BGRA8);
+    let wide = depth == SampleDepth::Native
+        && matches!(format.get_color_bits_and_space().0, ColorBits::Bit16);
+    let sample_count = match &im.pixels {
+        RawImageData::U8(v) => v.len(),
+        RawImageData::U16(v) => v.len(),
+        RawImageData::F32(v) => v.len(),
+    };
+    let pixel_count = sample_count / channels.max(1);
+    let bytes_per_pixel = base_channels * usize::from(wide) + usize::from(wide);
+    let mut color = Vec::with_capacity(pixel_count.saturating_mul(bytes_per_pixel.max(1)));
+    let mut alpha = if has_alpha {
+        Vec::with_capacity(pixel_count)
+    } else {
+        Vec::new()
+    };
+    let color_offsets = if base_channels == 1 {
+        [0, 0, 0]
+    } else if bgr {
+        [2, 1, 0]
+    } else {
+        [0, 1, 2]
+    };
+    for pixel in 0..pixel_count {
+        let base = pixel * channels;
+        for &offset in color_offsets.iter().take(base_channels) {
+            let index = base + offset;
+            if wide {
+                color.extend_from_slice(&sample_u16(&im.pixels, index).to_be_bytes());
+            } else {
+                color.push(sample_u8(&im.pixels, index));
+            }
+        }
+        if has_alpha {
+            alpha.push(sample_u8(&im.pixels, base + channels - 1));
+        }
+    }
+    let color_format = match (base_channels, wide) {
+        (1, false) => RawImageFormat::R8,
+        (3, false) => RawImageFormat::RGB8,
+        (1, true) => RawImageFormat::R16,
+        _ => RawImageFormat::RGB16,
+    };
+    SplitRawImage {
+        color,
+        color_format,
+        alpha,
+        has_alpha,
+    }
+}
+
+/// The dictionary of an image XObject (ISO 32000-1, 8.9.5), without a `/Filter`.
+pub(crate) fn image_xobject_dict(
+    width: usize,
+    height: usize,
+    bits_per_component: i64,
+    color_space: &str,
+    interpolate: bool,
+) -> lopdf::Dictionary {
+    use lopdf::Object::{Boolean, Integer, Name};
+    lopdf::Dictionary::from_iter(vec![
+        ("Type", Name("XObject".into())),
+        ("Subtype", Name("Image".into())),
+        ("Width", Integer(width as i64)),
+        ("Height", Integer(height as i64)),
+        ("BitsPerComponent", Integer(bits_per_component)),
+        ("ColorSpace", Name(color_space.into())),
+        ("Interpolate", Boolean(interpolate)),
+    ])
+}
+
 /// Encodes a `RawImage` as an image XObject stream without an image codec: 8-bit samples with
 /// `FlateDecode`, so documents with images can be saved when the `images` feature is off.
 /// Alpha becomes a greyscale `/SMask`. 16-bit and float samples are reduced to 8 bits.
@@ -532,57 +711,7 @@ pub(crate) fn raw_image_to_basic_stream(
     im: &RawImage,
     doc: &mut lopdf::Document,
 ) -> lopdf::Stream {
-    use lopdf::Object::{Boolean, Integer, Name, Reference};
-
-    fn to_u8(px: &RawImageData) -> Vec<u8> {
-        match px {
-            RawImageData::U8(v) => v.clone(),
-            RawImageData::U16(v) => v.iter().map(|x| (x >> 8) as u8).collect(),
-            RawImageData::F32(v) => v
-                .iter()
-                .map(|x| (x.clamp(0.0, 1.0) * 255.0) as u8)
-                .collect(),
-        }
-    }
-
-    let raw = to_u8(&im.pixels);
-
-    // (color bytes per pixel, alpha present, needs BGR swizzle, colorspace)
-    let (ncolor, has_alpha, bgr, cs) = match im.data_format {
-        RawImageFormat::R8 | RawImageFormat::R16 => (1, false, false, "DeviceGray"),
-        RawImageFormat::RG8 | RawImageFormat::RG16 => (1, true, false, "DeviceGray"),
-        RawImageFormat::RGB8 | RawImageFormat::RGB16 | RawImageFormat::RGBF32 => {
-            (3, false, false, "DeviceRGB")
-        }
-        RawImageFormat::RGBA8 | RawImageFormat::RGBA16 | RawImageFormat::RGBAF32 => {
-            (3, true, false, "DeviceRGB")
-        }
-        RawImageFormat::BGR8 => (3, false, true, "DeviceRGB"),
-        RawImageFormat::BGRA8 => (3, true, true, "DeviceRGB"),
-    };
-
-    let stride = ncolor + usize::from(has_alpha);
-    // The capacities come from the samples, not from `width` and `height`: they need not agree.
-    let pixel_count = raw.len() / stride;
-    let mut color = Vec::with_capacity(pixel_count * ncolor);
-    let mut alpha = if has_alpha {
-        Vec::with_capacity(pixel_count)
-    } else {
-        Vec::new()
-    };
-    for px in raw.chunks_exact(stride) {
-        match (ncolor, bgr, px) {
-            (3, false, [r, g, b, ..]) => color.extend_from_slice(&[*r, *g, *b]),
-            (3, true, [b, g, r, ..]) => color.extend_from_slice(&[*r, *g, *b]),
-            (_, _, [grey, ..]) => color.push(*grey),
-            _ => {}
-        }
-        if has_alpha {
-            if let Some(&a) = px.last() {
-                alpha.push(a);
-            }
-        }
-    }
+    use lopdf::Object::{Name, Reference};
 
     fn flate(data: &[u8]) -> Vec<u8> {
         use std::io::Write;
@@ -592,31 +721,27 @@ pub(crate) fn raw_image_to_basic_stream(
         e.finish().unwrap_or_default()
     }
 
-    let mut dict = lopdf::Dictionary::from_iter(vec![
-        ("Type", Name("XObject".into())),
-        ("Subtype", Name("Image".into())),
-        ("Width", Integer(im.width as i64)),
-        ("Height", Integer(im.height as i64)),
-        ("BitsPerComponent", Integer(8)),
-        ("ColorSpace", Name(cs.into())),
-        ("Interpolate", Boolean(im.interpolate)),
-        ("Filter", Name("FlateDecode".into())),
-    ]);
-
-    if has_alpha {
-        let smask_dict = lopdf::Dictionary::from_iter(vec![
-            ("Type", Name("XObject".into())),
-            ("Subtype", Name("Image".into())),
-            ("Width", Integer(im.width as i64)),
-            ("Height", Integer(im.height as i64)),
-            ("BitsPerComponent", Integer(8)),
-            ("ColorSpace", Name("DeviceGray".into())),
-            ("Interpolate", Boolean(im.interpolate)),
-            ("Filter", Name("FlateDecode".into())),
-        ]);
-        let smask_id = doc.add_object(lopdf::Stream::new(smask_dict, flate(&alpha)));
+    let split = split_raw_image(im, SampleDepth::Eight);
+    let (_, space) = split.color_format.get_color_bits_and_space();
+    let mut dict = image_xobject_dict(
+        im.width,
+        im.height,
+        8,
+        space.as_string(),
+        im.interpolate,
+    );
+    dict.set("Filter", Name("FlateDecode".into()));
+    if split.has_alpha {
+        let mut smask_dict = image_xobject_dict(
+            im.width,
+            im.height,
+            8,
+            "DeviceGray",
+            im.interpolate,
+        );
+        smask_dict.set("Filter", Name("FlateDecode".into()));
+        let smask_id = doc.add_object(lopdf::Stream::new(smask_dict, flate(&split.alpha)));
         dict.set("SMask", Reference(smask_id));
     }
-
-    lopdf::Stream::new(dict, flate(&color)).with_compression(false)
+    lopdf::Stream::new(dict, flate(&split.color)).with_compression(false)
 }
