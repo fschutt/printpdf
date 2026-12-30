@@ -108,6 +108,7 @@ pub struct SharedFontPool {
 pub mod bridge;
 pub mod border;
 mod clean;
+mod dom;
 mod links;
 mod tags;
 

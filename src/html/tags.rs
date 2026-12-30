@@ -89,24 +89,10 @@ impl DocumentTags {
         // the structure tree gives it (the language of its element, or of the document).
         let mut lang_of: Vec<Option<String>> = vec![None; count];
         let mut said_of: Vec<Option<String>> = vec![None; count];
-        let mut done = vec![false; count];
-        let mut figure: Vec<bool> = Vec::new();
 
-        for start in 0..count {
-            // The ancestors of `start` not worked out yet, innermost first.
-            let mut chain = Vec::new();
-            let mut node = Some(NodeId::new(start));
-            while let Some(n) = node {
-                if done.get(n.index()).copied().unwrap_or(true) {
-                    break;
-                }
-                chain.push(n);
-                node = parent_of(n);
-            }
-            // Outermost first, so the element of every parent exists before its children.
-            for n in chain.into_iter().rev() {
+        let mut figure: Vec<bool> = Vec::new();
+        crate::html::dom::for_each_node_top_down(dom, |n, parent| {
                 let i = n.index();
-                let parent = parent_of(n).map(|p| p.index());
                 let around = parent.and_then(|p| element_of.get(p).copied().flatten());
                 let kind = node_type(n);
                 let head = matches!(kind, Some(NodeType::Head))
@@ -244,11 +230,7 @@ impl DocumentTags {
                 if let Some(slot) = in_thead.get_mut(i) {
                     *slot = thead;
                 }
-                if let Some(slot) = done.get_mut(i) {
-                    *slot = true;
-                }
-            }
-        }
+        });
         Self { element_of, figure }
     }
 
