@@ -5594,7 +5594,10 @@ mod parsefont {
         };
         match crate::object::resolve(doc, descendants) {
             Object::Array(arr) if !arr.is_empty() => {
-                if let Some(d) = crate::object::dict(doc, &arr[0]) {
+                if let Some(d) = arr
+                    .first()
+                    .and_then(|first| crate::object::dict(doc, first))
+                {
                     return Some(d);
                 }
                 warnings.push(PdfWarnMsg::warning(
