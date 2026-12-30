@@ -94,8 +94,14 @@ impl XmpProperty {
 /// XMP namespace of the TDMRep properties (W3C TDM Reservation Protocol).
 pub const TDMREP_XMP_NAMESPACE: &str = "http://www.w3.org/ns/tdmrep/";
 
+/// Namespace of the PDF/A identification (`pdfaid`), ISO 19005.
+pub const PDFA_XMP_NAMESPACE: &str = "http://www.aiim.org/pdfa/ns/id/";
+
 /// Namespace of the PDF/UA identification (`pdfuaid`), ISO 14289-1.
 pub const PDFUA_XMP_NAMESPACE: &str = "http://www.aiim.org/pdfua/ns/id/";
+
+/// Namespace of the Dublin Core metadata properties (`dc`).
+pub const DC_XMP_NAMESPACE: &str = "http://purl.org/dc/elements/1.1/";
 
 impl XmpExtension {
     /// Creates the `tdm` properties of the W3C TDM Reservation Protocol (TDMRep).
@@ -190,7 +196,13 @@ pub(crate) fn packet(
 
     if let Some(part) = conformance.pdfa_part() {
         w.newline(6);
-        w.start(N_DESCRIPTION, &[(N_ABOUT, ""), (XmlName::known("xmlns:pdfaid"), "http://www.aiim.org/pdfa/ns/id/")]);
+        w.start(
+            N_DESCRIPTION,
+            &[
+                (N_ABOUT, ""),
+                (XmlName::known("xmlns:pdfaid"), PDFA_XMP_NAMESPACE),
+            ],
+        );
         w.newline(9);
         w.text_element(XmlName::known("pdfaid:part"), &[], &part.to_string());
         w.newline(9);
@@ -202,7 +214,7 @@ pub(crate) fn packet(
 
     let mut namespaces = vec![
         (XmlName::known("xmlns:xmp"), "http://ns.adobe.com/xap/1.0/"),
-        (XmlName::known("xmlns:dc"), "http://purl.org/dc/elements/1.1/"),
+        (XmlName::known("xmlns:dc"), DC_XMP_NAMESPACE),
         (XmlName::known("xmlns:xmpMM"), "http://ns.adobe.com/xap/1.0/mm/"),
         (XmlName::known("xmlns:pdf"), "http://ns.adobe.com/pdf/1.3/"),
     ];

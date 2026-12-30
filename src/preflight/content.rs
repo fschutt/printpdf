@@ -13,24 +13,6 @@ use super::{Loc, Run, Seen, Severity};
 /// bytes in the stream.
 pub(crate) const MAX_PARSE_BYTES: usize = 16 * 1024 * 1024;
 
-/// The 14 fonts that a PDF reader has without a font file.
-const STANDARD_14: [&str; 14] = [
-    "Times-Roman",
-    "Times-Bold",
-    "Times-Italic",
-    "Times-BoldItalic",
-    "Helvetica",
-    "Helvetica-Bold",
-    "Helvetica-Oblique",
-    "Helvetica-BoldOblique",
-    "Courier",
-    "Courier-Bold",
-    "Courier-Oblique",
-    "Courier-BoldOblique",
-    "Symbol",
-    "ZapfDingbats",
-];
-
 /// A resource looked up by category and name.
 enum Res<'a> {
     /// The resources have no such category or no such name.
@@ -891,7 +873,8 @@ fn check_font(run: &mut Run<'_>, page: Option<usize>, id: Option<ObjectId>, o: &
         }
     };
 
-    let is_std = simple && STANDARD_14.contains(&plain_font_name(&base_font));
+    let plain = plain_font_name(&base_font);
+    let is_std = simple && crate::font::BuiltinFont::all_ids().iter().any(|font| font.get_id() == plain);
     let descriptor = look(doc, holder, "FontDescriptor");
     let desc = descriptor.dict();
 

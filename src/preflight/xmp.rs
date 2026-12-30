@@ -9,13 +9,10 @@
 //!   packet binds to it.
 
 use crate::xml::{is_name_char, is_name_start, is_xml_char};
+use crate::xmp::{DC_XMP_NAMESPACE, PDFA_XMP_NAMESPACE, PDFUA_XMP_NAMESPACE};
 
 /// The deepest element nesting that is accepted.
 const MAX_DEPTH: usize = 256;
-/// The namespace of `pdfaid:part` and `pdfaid:conformance`.
-const PDFAID_NS: &str = "http://www.aiim.org/pdfa/ns/id/";
-const PDFUAID_NS: &str = "http://www.aiim.org/pdfua/ns/id/";
-const DC_NS: &str = "http://purl.org/dc/elements/1.1/";
 
 /// One piece of an XML document, as [`Reader::next`] gives it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -374,20 +371,20 @@ fn local_in<'n>(
 /// any prefix bound to the PDF/A identification namespace. Values found before a
 /// well-formedness error are kept; empty values count as missing.
 pub(crate) fn pdfa_id(text: &str) -> (Option<String>, Option<String>) {
-    let [part, conformance] = properties(text, PDFAID_NS, ["part", "conformance"]);
+    let [part, conformance] = properties(text, PDFA_XMP_NAMESPACE, ["part", "conformance"]);
     (part, conformance)
 }
 
 /// `pdfuaid:part` of an XMP packet, read like [`pdfa_id`].
 pub(crate) fn pdfua_part(text: &str) -> Option<String> {
-    let [part] = properties(text, PDFUAID_NS, ["part"]);
+    let [part] = properties(text, PDFUA_XMP_NAMESPACE, ["part"]);
     part
 }
 
 /// The text of `dc:title` of an XMP packet (the text of all its language alternatives), read
 /// like [`pdfa_id`].
 pub(crate) fn dc_title(text: &str) -> Option<String> {
-    let [title] = properties(text, DC_NS, ["title"]);
+    let [title] = properties(text, DC_XMP_NAMESPACE, ["title"]);
     title
 }
 

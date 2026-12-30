@@ -236,6 +236,69 @@ pub enum StructRole {
 }
 
 impl StructRole {
+    /// Every standard structure type of ISO 32000-1, 14.8.4, in declaration order.
+    pub const ALL: [StructRole; 49] = [
+        StructRole::Document,
+        StructRole::Part,
+        StructRole::Art,
+        StructRole::Sect,
+        StructRole::Div,
+        StructRole::BlockQuote,
+        StructRole::Caption,
+        StructRole::TOC,
+        StructRole::TOCI,
+        StructRole::Index,
+        StructRole::NonStruct,
+        StructRole::Private,
+        StructRole::P,
+        StructRole::H,
+        StructRole::H1,
+        StructRole::H2,
+        StructRole::H3,
+        StructRole::H4,
+        StructRole::H5,
+        StructRole::H6,
+        StructRole::L,
+        StructRole::LI,
+        StructRole::Lbl,
+        StructRole::LBody,
+        StructRole::Table,
+        StructRole::TR,
+        StructRole::TH,
+        StructRole::TD,
+        StructRole::THead,
+        StructRole::TBody,
+        StructRole::TFoot,
+        StructRole::Span,
+        StructRole::Quote,
+        StructRole::Note,
+        StructRole::Reference,
+        StructRole::BibEntry,
+        StructRole::Code,
+        StructRole::Link,
+        StructRole::Annot,
+        StructRole::Ruby,
+        StructRole::RB,
+        StructRole::RT,
+        StructRole::RP,
+        StructRole::Warichu,
+        StructRole::WT,
+        StructRole::WP,
+        StructRole::Figure,
+        StructRole::Formula,
+        StructRole::Form,
+    ];
+
+    /// Looks up a standard structure type by its [`name`](Self::name).
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|role| role.name() == name)
+    }
+
+    /// Whether `name` is the name of a standard structure type.
+    pub(crate) fn is_standard_name(name: &[u8]) -> bool {
+        Self::ALL.iter().any(|role| role.name().as_bytes() == name)
+    }
+
     /// The name of the type, written as `/S`.
     pub fn name(self) -> &'static str {
         use StructRole::*;
