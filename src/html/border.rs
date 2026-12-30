@@ -238,80 +238,34 @@ pub fn extract_border_colors(colors: &StyleBorderColors) -> BorderColors {
 /// `hidden` becomes `None`.
 pub fn extract_border_styles(styles: &StyleBorderStyles) -> BorderStyles {
     use azul_css::props::style::BorderStyle;
-    
-    let convert_top = |s: Option<azul_css::css::CssPropertyValue<azul_css::props::style::StyleBorderTopStyle>>| -> BorderStyleType {
-        s.and_then(|v| v.get_property().cloned())
-            .map(|v| match v.inner {
-                BorderStyle::None => BorderStyleType::None,
-                BorderStyle::Solid => BorderStyleType::Solid,
-                BorderStyle::Double => BorderStyleType::Double,
-                BorderStyle::Dotted => BorderStyleType::Dotted,
-                BorderStyle::Dashed => BorderStyleType::Dashed,
-                BorderStyle::Hidden => BorderStyleType::None,
-                BorderStyle::Groove => BorderStyleType::Groove,
-                BorderStyle::Ridge => BorderStyleType::Ridge,
-                BorderStyle::Inset => BorderStyleType::Inset,
-                BorderStyle::Outset => BorderStyleType::Outset,
-            })
-            .unwrap_or(BorderStyleType::Solid)
-    };
-    
-    let convert_right = |s: Option<azul_css::css::CssPropertyValue<azul_css::props::style::StyleBorderRightStyle>>| -> BorderStyleType {
-        s.and_then(|v| v.get_property().cloned())
-            .map(|v| match v.inner {
-                BorderStyle::None => BorderStyleType::None,
-                BorderStyle::Solid => BorderStyleType::Solid,
-                BorderStyle::Double => BorderStyleType::Double,
-                BorderStyle::Dotted => BorderStyleType::Dotted,
-                BorderStyle::Dashed => BorderStyleType::Dashed,
-                BorderStyle::Hidden => BorderStyleType::None,
-                BorderStyle::Groove => BorderStyleType::Groove,
-                BorderStyle::Ridge => BorderStyleType::Ridge,
-                BorderStyle::Inset => BorderStyleType::Inset,
-                BorderStyle::Outset => BorderStyleType::Outset,
-            })
-            .unwrap_or(BorderStyleType::Solid)
-    };
-    
-    let convert_bottom = |s: Option<azul_css::css::CssPropertyValue<azul_css::props::style::StyleBorderBottomStyle>>| -> BorderStyleType {
-        s.and_then(|v| v.get_property().cloned())
-            .map(|v| match v.inner {
-                BorderStyle::None => BorderStyleType::None,
-                BorderStyle::Solid => BorderStyleType::Solid,
-                BorderStyle::Double => BorderStyleType::Double,
-                BorderStyle::Dotted => BorderStyleType::Dotted,
-                BorderStyle::Dashed => BorderStyleType::Dashed,
-                BorderStyle::Hidden => BorderStyleType::None,
-                BorderStyle::Groove => BorderStyleType::Groove,
-                BorderStyle::Ridge => BorderStyleType::Ridge,
-                BorderStyle::Inset => BorderStyleType::Inset,
-                BorderStyle::Outset => BorderStyleType::Outset,
-            })
-            .unwrap_or(BorderStyleType::Solid)
-    };
-    
-    let convert_left = |s: Option<azul_css::css::CssPropertyValue<azul_css::props::style::StyleBorderLeftStyle>>| -> BorderStyleType {
-        s.and_then(|v| v.get_property().cloned())
-            .map(|v| match v.inner {
-                BorderStyle::None => BorderStyleType::None,
-                BorderStyle::Solid => BorderStyleType::Solid,
-                BorderStyle::Double => BorderStyleType::Double,
-                BorderStyle::Dotted => BorderStyleType::Dotted,
-                BorderStyle::Dashed => BorderStyleType::Dashed,
-                BorderStyle::Hidden => BorderStyleType::None,
-                BorderStyle::Groove => BorderStyleType::Groove,
-                BorderStyle::Ridge => BorderStyleType::Ridge,
-                BorderStyle::Inset => BorderStyleType::Inset,
-                BorderStyle::Outset => BorderStyleType::Outset,
-            })
-            .unwrap_or(BorderStyleType::Solid)
-    };
+
+    fn convert(style: BorderStyle) -> BorderStyleType {
+        match style {
+            BorderStyle::None | BorderStyle::Hidden => BorderStyleType::None,
+            BorderStyle::Solid => BorderStyleType::Solid,
+            BorderStyle::Double => BorderStyleType::Double,
+            BorderStyle::Dotted => BorderStyleType::Dotted,
+            BorderStyle::Dashed => BorderStyleType::Dashed,
+            BorderStyle::Groove => BorderStyleType::Groove,
+            BorderStyle::Ridge => BorderStyleType::Ridge,
+            BorderStyle::Inset => BorderStyleType::Inset,
+            BorderStyle::Outset => BorderStyleType::Outset,
+        }
+    }
+    macro_rules! side {
+        ($side:expr) => {
+            $side
+                .and_then(|v| v.get_property().cloned())
+                .map(|v| convert(v.inner))
+                .unwrap_or(BorderStyleType::Solid)
+        };
+    }
 
     BorderStyles {
-        top: convert_top(styles.top),
-        right: convert_right(styles.right),
-        bottom: convert_bottom(styles.bottom),
-        left: convert_left(styles.left),
+        top: side!(styles.top),
+        right: side!(styles.right),
+        bottom: side!(styles.bottom),
+        left: side!(styles.left),
     }
 }
 
@@ -361,151 +315,87 @@ fn create_rounded_rect_path_with_margins_internal(
     margin_top: f32,
 ) -> Vec<crate::graphics::LinePoint> {
     const KAPPA: f32 = 0.552_284_8;
-    
-    let x = x + margin_left;
 
-    // Layout y counts from the top, PDF y from the bottom.
+    let clamp_radius = |r: (f32, f32)| {
+        (
+            r.0.min(width / 2.0).max(0.0),
+            r.1.min(height / 2.0).max(0.0),
+        )
+    };
+    let (tl_x, tl_y) = clamp_radius(radii.top_left);
+    let (tr_x, tr_y) = clamp_radius(radii.top_right);
+    let (br_x, br_y) = clamp_radius(radii.bottom_right);
+    let (bl_x, bl_y) = clamp_radius(radii.bottom_left);
+
+    let x = x + margin_left;
     let y_pdf = page_height - y - height - margin_top;
-    
-    // Extract corner radii
-    let tl_x = radii.top_left.0.min(width / 2.0).max(0.0);
-    let tl_y = radii.top_left.1.min(height / 2.0).max(0.0);
-    let tr_x = radii.top_right.0.min(width / 2.0).max(0.0);
-    let tr_y = radii.top_right.1.min(height / 2.0).max(0.0);
-    let br_x = radii.bottom_right.0.min(width / 2.0).max(0.0);
-    let br_y = radii.bottom_right.1.min(height / 2.0).max(0.0);
-    let bl_x = radii.bottom_left.0.min(width / 2.0).max(0.0);
-    let bl_y = radii.bottom_left.1.min(height / 2.0).max(0.0);
-    
+    let top = y_pdf + height;
+    let right = x + width;
+
     let mut points = Vec::new();
-    
-    // Start at top-left corner (after radius)
-    let start_x = x + tl_x;
-    let start_y = y_pdf + height;
-    points.push(crate::graphics::LinePoint {
-        p: pt_point(start_x, start_y),
-        bezier: false,
-    });
-    
-    // Top edge to top-right corner
-    let top_right_start_x = x + width - tr_x;
-    points.push(crate::graphics::LinePoint {
-        p: pt_point(top_right_start_x, y_pdf + height),
-        bezier: false,
-    });
-    
-    // Top-right corner curve (clockwise)
+    let corner = |points: &mut Vec<crate::graphics::LinePoint>,
+                      (cp1_x, cp1_y): (f32, f32),
+                      (cp2_x, cp2_y): (f32, f32),
+                      (end_x, end_y): (f32, f32)| {
+        for (px, py, bezier) in [
+            (cp1_x, cp1_y, true),
+            (cp2_x, cp2_y, true),
+            (end_x, end_y, false),
+        ] {
+            points.push(crate::graphics::LinePoint {
+                p: pt_point(px, py),
+                bezier,
+            });
+        }
+    };
+    let line = |points: &mut Vec<crate::graphics::LinePoint>, px, py| {
+        points.push(crate::graphics::LinePoint {
+            p: pt_point(px, py),
+            bezier: false,
+        });
+    };
+
+    // Top-left to top-right.
+    line(&mut points, x + tl_x, top);
+    line(&mut points, right - tr_x, top);
     if tr_x > 0.0 || tr_y > 0.0 {
-        let cp1_x = top_right_start_x + tr_x * KAPPA;
-        let cp1_y = y_pdf + height;
-        let cp2_x = x + width;
-        let cp2_y = y_pdf + height - tr_y * (1.0 - KAPPA);
-        let end_x = x + width;
-        let end_y = y_pdf + height - tr_y;
-        
-        points.push(crate::graphics::LinePoint {
-            p: pt_point(cp1_x, cp1_y),
-            bezier: true,
-        });
-        points.push(crate::graphics::LinePoint {
-            p: pt_point(cp2_x, cp2_y),
-            bezier: true,
-        });
-        points.push(crate::graphics::LinePoint {
-            p: pt_point(end_x, end_y),
-            bezier: false,
-        });
+        corner(
+            &mut points,
+            (right - tr_x + tr_x * KAPPA, top),
+            (right, top - tr_y * (1.0 - KAPPA)),
+            (right, top - tr_y),
+        );
     }
-    
-    // Right edge to bottom-right corner
-    let bottom_right_start_y = y_pdf + br_y;
-    points.push(crate::graphics::LinePoint {
-        p: pt_point(x + width, bottom_right_start_y),
-        bezier: false,
-    });
-    
-    // Bottom-right corner curve
+    // Right edge to bottom-right.
+    line(&mut points, right, y_pdf + br_y);
     if br_x > 0.0 || br_y > 0.0 {
-        let cp1_x = x + width;
-        let cp1_y = y_pdf + br_y * KAPPA;
-        let cp2_x = x + width - br_x * (1.0 - KAPPA);
-        let cp2_y = y_pdf;
-        let end_x = x + width - br_x;
-        let end_y = y_pdf;
-        
-        points.push(crate::graphics::LinePoint {
-            p: pt_point(cp1_x, cp1_y),
-            bezier: true,
-        });
-        points.push(crate::graphics::LinePoint {
-            p: pt_point(cp2_x, cp2_y),
-            bezier: true,
-        });
-        points.push(crate::graphics::LinePoint {
-            p: pt_point(end_x, end_y),
-            bezier: false,
-        });
+        corner(
+            &mut points,
+            (right, y_pdf + br_y * KAPPA),
+            (right - br_x * (1.0 - KAPPA), y_pdf),
+            (right - br_x, y_pdf),
+        );
     }
-    
-    // Bottom edge to bottom-left corner
-    let bottom_left_start_x = x + bl_x;
-    points.push(crate::graphics::LinePoint {
-        p: pt_point(bottom_left_start_x, y_pdf),
-        bezier: false,
-    });
-    
-    // Bottom-left corner curve
+    // Bottom edge to bottom-left.
+    line(&mut points, x + bl_x, y_pdf);
     if bl_x > 0.0 || bl_y > 0.0 {
-        let cp1_x = x + bl_x * KAPPA;
-        let cp1_y = y_pdf;
-        let cp2_x = x;
-        let cp2_y = y_pdf + bl_y * (1.0 - KAPPA);
-        let end_x = x;
-        let end_y = y_pdf + bl_y;
-        
-        points.push(crate::graphics::LinePoint {
-            p: pt_point(cp1_x, cp1_y),
-            bezier: true,
-        });
-        points.push(crate::graphics::LinePoint {
-            p: pt_point(cp2_x, cp2_y),
-            bezier: true,
-        });
-        points.push(crate::graphics::LinePoint {
-            p: pt_point(end_x, end_y),
-            bezier: false,
-        });
+        corner(
+            &mut points,
+            (x + bl_x * KAPPA, y_pdf),
+            (x, y_pdf + bl_y * (1.0 - KAPPA)),
+            (x, y_pdf + bl_y),
+        );
     }
-    
-    // Left edge back to start
-    points.push(crate::graphics::LinePoint {
-        p: pt_point(x, y_pdf + height - tl_y),
-        bezier: false,
-    });
-    
-    // Top-left corner curve
+    // Left edge back to top-left.
+    line(&mut points, x, top - tl_y);
     if tl_x > 0.0 || tl_y > 0.0 {
-        let cp1_x = x;
-        let cp1_y = y_pdf + height - tl_y * KAPPA;
-        let cp2_x = x + tl_x * (1.0 - KAPPA);
-        let cp2_y = y_pdf + height;
-        let end_x = x + tl_x;
-        let end_y = y_pdf + height;
-        
-        points.push(crate::graphics::LinePoint {
-            p: pt_point(cp1_x, cp1_y),
-            bezier: true,
-        });
-        points.push(crate::graphics::LinePoint {
-            p: pt_point(cp2_x, cp2_y),
-            bezier: true,
-        });
-        points.push(crate::graphics::LinePoint {
-            p: pt_point(end_x, end_y),
-            bezier: false,
-        });
+        corner(
+            &mut points,
+            (x, top - tl_y * KAPPA),
+            (x + tl_x * (1.0 - KAPPA), top),
+            (x + tl_x, top),
+        );
     }
-    
     points
 }
 
