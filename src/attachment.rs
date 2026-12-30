@@ -44,6 +44,7 @@ use lopdf::{
 };
 use serde_derive::{Deserialize, Serialize};
 
+use crate::object::dict as resolve_dict;
 use crate::{text_string::object as text_string, DateTime, PdfDocument, PdfWarnMsg};
 
 /// File embedded in the PDF.
@@ -224,10 +225,6 @@ pub(crate) fn read(doc: &Document, warnings: &mut Vec<PdfWarnMsg>) -> Vec<FileAt
     let mut visited = BTreeSet::new();
     walk(doc, tree, 0, &mut visited, &mut out, warnings);
     out
-}
-
-fn resolve_dict<'a>(doc: &'a Document, object: &'a Object) -> Option<&'a LoDictionary> {
-    crate::object::dict(doc, object)
 }
 
 fn walk(

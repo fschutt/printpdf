@@ -14,7 +14,7 @@
 //! [`array`], [`stream`], [`name`] and [`integer`], so a value written directly and the same
 //! value written as an indirect reference (or a chain of references) are read alike.
 
-use lopdf::{Dictionary, Document, Object, Stream};
+use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 
 /// `object` as an `f32` if it is an integer or a real other than NaN. Reals beyond the range of
 /// `f32` are clamped to it.
@@ -44,6 +44,120 @@ pub(crate) fn numbers_resolved(doc: &Document, array: &[Object]) -> Vec<f32> {
 /// `object` with its references followed, or `object` itself when a reference is dangling.
 pub(crate) fn resolve<'a>(doc: &'a Document, object: &'a Object) -> &'a Object {
     doc.dereference(object).map_or(object, |(_, target)| target)
+}
+
+/// The result of looking up a key or following a reference.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Look<'a> {
+    /// No such key, or the value is `null`.
+    Absent,
+    /// A reference to an object that does not exist, or a chain of references that is too long.
+    Dangling(ObjectId),
+    /// The object, and the id of the indirect object it was found in.
+    Found(Option<ObjectId>, &'a Object),
+}
+
+impl<'a> Look<'a> {
+    /// The resolved object, if it was found.
+    pub(crate) fn object(self) -> Option<&'a Object> {
+        match self {
+            Look::Found(_, o) => Some(o),
+            _ => None,
+        }
+    }
+
+    /// The id of the indirect object, or of the dangling reference.
+    pub(crate) fn id(self) -> Option<ObjectId> {
+        match self {
+            Look::Found(id, _) => id,
+            Look::Dangling(id) => Some(id),
+            Look::Absent => None,
+        }
+    }
+
+    pub(crate) fn is_absent(self) -> bool {
+        matches!(self, Look::Absent)
+    }
+
+    /// The dictionary of a dictionary or a stream.
+    pub(crate) fn dict(self) -> Option<&'a Dictionary> {
+        self.object().and_then(dict_of)
+    }
+
+    /// An integer or real as a finite `f64`.
+    pub(crate) fn number(self) -> Option<f64> {
+        match self.object()? {
+            Object::Integer(i) => Some(*i as f64),
+            Object::Real(r) if r.is_finite() => Some(*r),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn name(self) -> Option<&'a [u8]> {
+        match self.object() {
+            Some(Object::Name(n)) => Some(n),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn array(self) -> Option<&'a Vec<Object>> {
+        match self.object() {
+            Some(Object::Array(a)) => Some(a),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn integer(self) -> Option<i64> {
+        match self.object() {
+            Some(Object::Integer(i)) => Some(*i),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn boolean(self) -> Option<bool> {
+        match self.object() {
+            Some(Object::Boolean(b)) => Some(*b),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn string(self) -> Option<&'a [u8]> {
+        match self.object() {
+            Some(Object::String(s, _)) => Some(s),
+            _ => None,
+        }
+    }
+}
+
+/// Follows the references of `object`, reporting absent values and dangling references.
+pub(crate) fn resolve_checked<'a>(doc: &'a Document, object: &'a Object) -> Look<'a> {
+    let mut current = object;
+    let mut id = None;
+    for _ in 0..crate::limits::MAX_REFERENCE_HOPS {
+        match current {
+            Object::Reference(reference) => match doc.objects.get(reference) {
+                Some(next) => {
+                    id = Some(*reference);
+                    current = next;
+                }
+                None => return Look::Dangling(*reference),
+            },
+            Object::Null => return Look::Absent,
+            other => return Look::Found(id, other),
+        }
+    }
+    match id {
+        Some(id) => Look::Dangling(id),
+        None => Look::Absent,
+    }
+}
+
+/// The value of `key` in `dict`, with references followed.
+pub(crate) fn look<'a>(doc: &'a Document, dict: &'a Dictionary, key: &str) -> Look<'a> {
+    match dict.get(key.as_bytes()) {
+        Ok(object) => resolve_checked(doc, object),
+        Err(_) => Look::Absent,
+    }
 }
 
 /// The `N` numbers of the array that `object` is or refers to. `None` if it is no array, or if

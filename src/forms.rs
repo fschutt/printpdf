@@ -55,6 +55,7 @@ use lopdf::{
     Dictionary, Document, Object, ObjectId, Stream, StringFormat,
 };
 
+use crate::object::dict as dict_of;
 use crate::object::{number, rect as rect_of};
 
 /// The kind of a form field, from its `/FT` entry and field flags (ISO 32000-1, 12.7.4).
@@ -256,10 +257,6 @@ fn page_index_of(doc: &Document) -> BTreeMap<ObjectId, usize> {
         .into_iter()
         .map(|(num, id)| (id, num.saturating_sub(1)))
         .collect()
-}
-
-fn dict_of<'a>(doc: &'a Document, object: &'a Object) -> Option<&'a Dictionary> {
-    crate::object::dict(doc, object)
 }
 
 /// The terminal fields under `/AcroForm /Fields`.
