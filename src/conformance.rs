@@ -304,39 +304,276 @@ impl Default for CustomPdfConformance {
     }
 }
 
+/// The fixed settings of one named standard variant.
+#[derive(Clone)]
+struct Standard {
+    variant: PdfConformance,
+    identifier: &'static str,
+    pdfa_part: Option<u8>,
+    pdfa_level: Option<char>,
+    xmp: bool,
+    icc: bool,
+    embed_fonts: bool,
+    transparency: bool,
+    layers: bool,
+    three_d: bool,
+}
+
+/// The single metadata table of the named standards: identifier, PDF/A part and level, and
+/// what saving writes and checks for each variant.
+const STANDARDS: [Standard; 19] = [
+    Standard {
+        variant: PdfConformance::A1B_2005_PDF_1_4,
+        identifier: "PDF/A-1b:2005",
+        pdfa_part: Some(1),
+        pdfa_level: Some('B'),
+        xmp: true,
+        icc: true,
+        embed_fonts: true,
+        transparency: false,
+        layers: false,
+        three_d: false,
+    },
+    Standard {
+        variant: PdfConformance::A1A_2005_PDF_1_4,
+        identifier: "PDF/A-1a:2005",
+        pdfa_part: Some(1),
+        pdfa_level: Some('A'),
+        xmp: true,
+        icc: true,
+        embed_fonts: true,
+        transparency: false,
+        layers: false,
+        three_d: false,
+    },
+    Standard {
+        variant: PdfConformance::A2_2011_PDF_1_7,
+        identifier: "PDF/A-2:2011",
+        pdfa_part: Some(2),
+        pdfa_level: Some('B'),
+        xmp: true,
+        icc: true,
+        embed_fonts: true,
+        transparency: true,
+        layers: true,
+        three_d: false,
+    },
+    Standard {
+        variant: PdfConformance::A2A_2011_PDF_1_7,
+        identifier: "PDF/A-2a:2011",
+        pdfa_part: Some(2),
+        pdfa_level: Some('A'),
+        xmp: true,
+        icc: true,
+        embed_fonts: true,
+        transparency: true,
+        layers: true,
+        three_d: false,
+    },
+    Standard {
+        variant: PdfConformance::A2B_2011_PDF_1_7,
+        identifier: "PDF/A-2b:2011",
+        pdfa_part: Some(2),
+        pdfa_level: Some('B'),
+        xmp: true,
+        icc: true,
+        embed_fonts: true,
+        transparency: true,
+        layers: true,
+        three_d: false,
+    },
+    Standard {
+        variant: PdfConformance::A2U_2011_PDF_1_7,
+        identifier: "PDF/A-2u:2011",
+        pdfa_part: Some(2),
+        pdfa_level: Some('U'),
+        xmp: true,
+        icc: true,
+        embed_fonts: true,
+        transparency: true,
+        layers: true,
+        three_d: false,
+    },
+    Standard {
+        variant: PdfConformance::A3_2012_PDF_1_7,
+        identifier: "PDF/A-3:2012",
+        pdfa_part: Some(3),
+        pdfa_level: Some('B'),
+        xmp: true,
+        icc: true,
+        embed_fonts: true,
+        transparency: true,
+        layers: true,
+        three_d: false,
+    },
+    Standard {
+        variant: PdfConformance::UA_2014_PDF_1_6,
+        identifier: "PDF/UA",
+        pdfa_part: None,
+        pdfa_level: None,
+        xmp: false,
+        icc: true,
+        embed_fonts: false,
+        transparency: true,
+        layers: true,
+        three_d: false,
+    },
+    Standard {
+        variant: PdfConformance::X1A_2001_PDF_1_3,
+        identifier: "PDF/X-1a:2001",
+        pdfa_part: None,
+        pdfa_level: None,
+        xmp: true,
+        icc: true,
+        embed_fonts: true,
+        transparency: false,
+        layers: false,
+        three_d: false,
+    },
+    Standard {
+        variant: PdfConformance::X3_2002_PDF_1_3,
+        identifier: "PDF/X-3:2002",
+        pdfa_part: None,
+        pdfa_level: None,
+        xmp: true,
+        icc: true,
+        embed_fonts: true,
+        transparency: false,
+        layers: false,
+        three_d: false,
+    },
+    Standard {
+        variant: PdfConformance::X1A_2003_PDF_1_4,
+        identifier: "PDF/X-1a:2003",
+        pdfa_part: None,
+        pdfa_level: None,
+        xmp: true,
+        icc: true,
+        embed_fonts: true,
+        transparency: false,
+        layers: false,
+        three_d: false,
+    },
+    Standard {
+        variant: PdfConformance::X3_2003_PDF_1_4,
+        identifier: "PDF/X-3:2003",
+        pdfa_part: None,
+        pdfa_level: None,
+        xmp: true,
+        icc: true,
+        embed_fonts: true,
+        transparency: false,
+        layers: false,
+        three_d: false,
+    },
+    Standard {
+        variant: PdfConformance::X4_2010_PDF_1_4,
+        identifier: "PDF/X-4",
+        pdfa_part: None,
+        pdfa_level: None,
+        xmp: true,
+        icc: true,
+        embed_fonts: true,
+        transparency: true,
+        layers: true,
+        three_d: false,
+    },
+    Standard {
+        variant: PdfConformance::X4P_2010_PDF_1_6,
+        identifier: "PDF/X-4P",
+        pdfa_part: None,
+        pdfa_level: None,
+        xmp: true,
+        icc: true,
+        embed_fonts: true,
+        transparency: true,
+        layers: true,
+        three_d: false,
+    },
+    Standard {
+        variant: PdfConformance::X5G_2010_PDF_1_6,
+        identifier: "PDF/X-5G",
+        pdfa_part: None,
+        pdfa_level: None,
+        xmp: true,
+        icc: true,
+        embed_fonts: true,
+        transparency: true,
+        layers: true,
+        three_d: false,
+    },
+    Standard {
+        variant: PdfConformance::X5PG_2010_PDF_1_6,
+        identifier: "PDF/X-5PG",
+        pdfa_part: None,
+        pdfa_level: None,
+        xmp: true,
+        icc: true,
+        embed_fonts: true,
+        transparency: true,
+        layers: true,
+        three_d: false,
+    },
+    Standard {
+        variant: PdfConformance::X5N_2010_PDF_1_6,
+        identifier: "PDF/X-5N",
+        pdfa_part: None,
+        pdfa_level: None,
+        xmp: false,
+        icc: true,
+        embed_fonts: true,
+        transparency: true,
+        layers: true,
+        three_d: false,
+    },
+    Standard {
+        variant: PdfConformance::E1_2008_PDF_1_6,
+        identifier: "PDF/E-1",
+        pdfa_part: None,
+        pdfa_level: None,
+        xmp: false,
+        icc: true,
+        embed_fonts: false,
+        transparency: true,
+        layers: true,
+        three_d: true,
+    },
+    Standard {
+        variant: PdfConformance::VT_2010_PDF_1_4,
+        identifier: "PDF/VT",
+        pdfa_part: None,
+        pdfa_level: None,
+        xmp: false,
+        icc: true,
+        embed_fonts: false,
+        transparency: true,
+        layers: true,
+        three_d: false,
+    },
+];
+
 impl PdfConformance {
+    /// The row of [`STANDARDS`] for this named variant, if it is not [`PdfConformance::Custom`].
+    fn standard(&self) -> Option<&'static Standard> {
+        STANDARDS.iter().find(|standard| standard.variant == *self)
+    }
+
     /// Parses an identifier such as `"PDF/A-2b:2011"` (see
     /// [`get_identifier_string`](Self::get_identifier_string)).
     ///
     /// An unknown string gives a [`PdfConformance::Custom`] with that identifier. This is how
     /// the `/GTS_PDFXVersion` entry of a parsed PDF is read.
     pub fn from_identifier_string(i: &str) -> Self {
-        // the identifiers might not match the official names in all cases
-        match i {
-            "PDF/A-1b:2005" => PdfConformance::A1B_2005_PDF_1_4,
-            "PDF/A-1a:2005" => PdfConformance::A1A_2005_PDF_1_4,
-            "PDF/A-2:2011" => PdfConformance::A2_2011_PDF_1_7,
-            "PDF/A-2a:2011" => PdfConformance::A2A_2011_PDF_1_7,
-            "PDF/A-2b:2011" => PdfConformance::A2B_2011_PDF_1_7,
-            "PDF/A-2u:2011" => PdfConformance::A2U_2011_PDF_1_7,
-            "PDF/A-3:2012" => PdfConformance::A3_2012_PDF_1_7,
-            "PDF/UA" => PdfConformance::UA_2014_PDF_1_6,
-            "PDF/X-1a:2001" => PdfConformance::X1A_2001_PDF_1_3,
-            "PDF/X-3:2002" => PdfConformance::X3_2002_PDF_1_3,
-            "PDF/X-1a:2003" => PdfConformance::X1A_2003_PDF_1_4,
-            "PDF/X-3:2003" => PdfConformance::X3_2003_PDF_1_4,
-            "PDF/X-4" => PdfConformance::X4_2010_PDF_1_4,
-            "PDF/X-4P" => PdfConformance::X4P_2010_PDF_1_6,
-            "PDF/X-5G" => PdfConformance::X5G_2010_PDF_1_6,
-            "PDF/X-5PG" => PdfConformance::X5PG_2010_PDF_1_6,
-            "PDF/X-5N" => PdfConformance::X5N_2010_PDF_1_6,
-            "PDF/E-1" => PdfConformance::E1_2008_PDF_1_6,
-            "PDF/VT" => PdfConformance::VT_2010_PDF_1_4,
-            i => PdfConformance::Custom(CustomPdfConformance {
-                identifier: i.to_string(),
-                ..Default::default()
-            }),
-        }
+        STANDARDS
+            .iter()
+            .find(|standard| standard.identifier == i)
+            .map(|standard| standard.variant.clone())
+            .unwrap_or_else(|| {
+                PdfConformance::Custom(CustomPdfConformance {
+                    identifier: i.to_string(),
+                    ..Default::default()
+                })
+            })
     }
 
     /// Identifier of the standard, such as `"PDF/X-3:2002"`. For `Custom` it is the
@@ -346,74 +583,47 @@ impl PdfConformance {
     /// the other non-PDF/A variants. The PDF/A variants write `pdfaid:part` and
     /// `pdfaid:conformance` instead.
     pub fn get_identifier_string(&self) -> String {
-        let identifier = match *self {
-            PdfConformance::A1B_2005_PDF_1_4 => "PDF/A-1b:2005",
-            PdfConformance::A1A_2005_PDF_1_4 => "PDF/A-1a:2005",
-            PdfConformance::A2_2011_PDF_1_7 => "PDF/A-2:2011",
-            PdfConformance::A2A_2011_PDF_1_7 => "PDF/A-2a:2011",
-            PdfConformance::A2B_2011_PDF_1_7 => "PDF/A-2b:2011",
-            PdfConformance::A2U_2011_PDF_1_7 => "PDF/A-2u:2011",
-            PdfConformance::A3_2012_PDF_1_7 => "PDF/A-3:2012",
-            PdfConformance::UA_2014_PDF_1_6 => "PDF/UA",
-            PdfConformance::X1A_2001_PDF_1_3 => "PDF/X-1a:2001",
-            PdfConformance::X3_2002_PDF_1_3 => "PDF/X-3:2002",
-            PdfConformance::X1A_2003_PDF_1_4 => "PDF/X-1a:2003",
-            PdfConformance::X3_2003_PDF_1_4 => "PDF/X-3:2003",
-            PdfConformance::X4_2010_PDF_1_4 => "PDF/X-4",
-            PdfConformance::X4P_2010_PDF_1_6 => "PDF/X-4P",
-            PdfConformance::X5G_2010_PDF_1_6 => "PDF/X-5G",
-            PdfConformance::X5PG_2010_PDF_1_6 => "PDF/X-5PG",
-            PdfConformance::X5N_2010_PDF_1_6 => "PDF/X-5N",
-            PdfConformance::E1_2008_PDF_1_6 => "PDF/E-1",
-            PdfConformance::VT_2010_PDF_1_4 => "PDF/VT",
-            PdfConformance::Custom(ref c) => &c.identifier,
-        };
-
-        identifier.to_string()
+        match self {
+            PdfConformance::Custom(c) => c.identifier.clone(),
+            other => other
+                .standard()
+                .map(|standard| standard.identifier.to_string())
+                .unwrap_or_default(),
+        }
     }
 
     /// Whether the standard permits 3D content: only PDF/E-1, or a `Custom` profile that
     /// allows it. The crate does not check document content against this.
     pub fn is_3d_content_allowed(&self) -> bool {
-        match *self {
-            PdfConformance::E1_2008_PDF_1_6 => true,
-            PdfConformance::Custom(ref c) => c.allows_3d_content,
-            _ => false,
+        match self {
+            PdfConformance::Custom(c) => c.allows_3d_content,
+            other => other.standard().is_some_and(|standard| standard.three_d),
         }
     }
 
     /// Whether video content is permitted: only for a `Custom` profile that allows it. The
     /// crate does not check document content against this.
     pub fn is_video_content_allowed(&self) -> bool {
-        match *self {
-            PdfConformance::Custom(ref c) => c.allows_video_content,
-            _ => false,
-        }
+        matches!(self, PdfConformance::Custom(c) if c.allows_video_content)
     }
 
     /// Whether audio content is permitted: only for a `Custom` profile that allows it. The
     /// crate does not check document content against this.
     pub fn is_audio_content_allowed(&self) -> bool {
-        match *self {
-            PdfConformance::Custom(ref c) => c.allows_audio_content,
-            _ => false,
-        }
+        matches!(self, PdfConformance::Custom(c) if c.allows_audio_content)
     }
 
     /// Whether embedded JavaScript is permitted: only for a `Custom` profile that allows it.
     /// The crate does not check document content against this.
     pub fn is_javascript_content_allowed(&self) -> bool {
-        match *self {
-            PdfConformance::Custom(ref c) => c.allows_embedded_javascript,
-            _ => false,
-        }
+        matches!(self, PdfConformance::Custom(c) if c.allows_embedded_javascript)
     }
 
     /// Whether JPEG images are permitted: always, except for a `Custom` profile that
     /// disallows them. The crate does not check document content against this.
     pub fn is_jpeg_content_allowed(&self) -> bool {
-        match *self {
-            PdfConformance::Custom(ref c) => c.allows_jpeg_content,
+        match self {
+            PdfConformance::Custom(c) => c.allows_jpeg_content,
             _ => true,
         }
     }
@@ -422,17 +632,9 @@ impl PdfConformance {
     /// X-3, X-4, X-4p, X-5g and X-5pg, and for a `Custom` profile with `requires_xmp_metadata`.
     /// The PDF/UA, PDF/E, PDF/VT and PDF/X-5n variants return false.
     pub fn must_have_xmp_metadata(&self) -> bool {
-        match *self {
-            PdfConformance::X1A_2001_PDF_1_3 => true,
-            PdfConformance::X3_2002_PDF_1_3 => true,
-            PdfConformance::X1A_2003_PDF_1_4 => true,
-            PdfConformance::X3_2003_PDF_1_4 => true,
-            PdfConformance::X4_2010_PDF_1_4 => true,
-            PdfConformance::X4P_2010_PDF_1_6 => true,
-            PdfConformance::X5G_2010_PDF_1_6 => true,
-            PdfConformance::X5PG_2010_PDF_1_6 => true,
-            PdfConformance::Custom(ref c) => c.requires_xmp_metadata,
-            _ => self.is_pdfa(),
+        match self {
+            PdfConformance::Custom(c) => c.requires_xmp_metadata,
+            other => other.standard().is_some_and(|standard| standard.xmp),
         }
     }
 
@@ -445,9 +647,9 @@ impl PdfConformance {
     ///
     /// See [`OutputIntent`] for the CMYK profile.
     pub fn must_have_icc_profile(&self) -> bool {
-        match *self {
-            PdfConformance::Custom(ref c) => c.requires_icc_profile,
-            _ => true,
+        match self {
+            PdfConformance::Custom(c) => c.requires_icc_profile,
+            other => other.standard().is_some_and(|standard| standard.icc),
         }
     }
 
@@ -459,15 +661,7 @@ impl PdfConformance {
     /// The part of ISO 19005 that the variant names: 1, 2 or 3. `None` for everything that is not
     /// PDF/A. This is the number written as `pdfaid:part`.
     pub fn pdfa_part(&self) -> Option<u8> {
-        match *self {
-            PdfConformance::A1B_2005_PDF_1_4 | PdfConformance::A1A_2005_PDF_1_4 => Some(1),
-            PdfConformance::A2_2011_PDF_1_7
-            | PdfConformance::A2A_2011_PDF_1_7
-            | PdfConformance::A2B_2011_PDF_1_7
-            | PdfConformance::A2U_2011_PDF_1_7 => Some(2),
-            PdfConformance::A3_2012_PDF_1_7 => Some(3),
-            _ => None,
-        }
+        self.standard().and_then(|standard| standard.pdfa_part)
     }
 
     /// The conformance level that the name of the variant asks for: `'A'`, `'B'` or `'U'`. `None`
@@ -477,15 +671,7 @@ impl PdfConformance {
     /// `'U'` claim `'B'`. See [`claimed_pdfa_level`](Self::claimed_pdfa_level) and the module
     /// docs.
     pub fn pdfa_level(&self) -> Option<char> {
-        match *self {
-            PdfConformance::A1A_2005_PDF_1_4 | PdfConformance::A2A_2011_PDF_1_7 => Some('A'),
-            PdfConformance::A2U_2011_PDF_1_7 => Some('U'),
-            PdfConformance::A1B_2005_PDF_1_4
-            | PdfConformance::A2_2011_PDF_1_7
-            | PdfConformance::A2B_2011_PDF_1_7
-            | PdfConformance::A3_2012_PDF_1_7 => Some('B'),
-            _ => None,
-        }
+        self.standard().and_then(|standard| standard.pdfa_level)
     }
 
     /// The level written to `pdfaid:conformance`: `'A'` when the variant asks for level a and
@@ -503,19 +689,7 @@ impl PdfConformance {
     /// ([`PdfDocument::replace_builtin_font`](crate::PdfDocument::replace_builtin_font)), unless
     /// the feature `include_base_fonts` embeds a font for it.
     pub fn must_embed_fonts(&self) -> bool {
-        self.is_pdfa()
-            || matches!(
-                *self,
-                PdfConformance::X1A_2001_PDF_1_3
-                    | PdfConformance::X3_2002_PDF_1_3
-                    | PdfConformance::X1A_2003_PDF_1_4
-                    | PdfConformance::X3_2003_PDF_1_4
-                    | PdfConformance::X4_2010_PDF_1_4
-                    | PdfConformance::X4P_2010_PDF_1_6
-                    | PdfConformance::X5G_2010_PDF_1_6
-                    | PdfConformance::X5PG_2010_PDF_1_6
-                    | PdfConformance::X5N_2010_PDF_1_6
-            )
+        self.standard().is_some_and(|standard| standard.embed_fonts)
     }
 
     /// Whether the standard permits transparency (`/CA` and `/ca` below 1, soft masks, blend
@@ -523,15 +697,10 @@ impl PdfConformance {
     /// standards and for `Custom`. Saving warns when the document uses transparency and this is
     /// false; it does not remove it.
     pub fn is_transparency_allowed(&self) -> bool {
-        !matches!(
-            *self,
-            PdfConformance::A1B_2005_PDF_1_4
-                | PdfConformance::A1A_2005_PDF_1_4
-                | PdfConformance::X1A_2001_PDF_1_3
-                | PdfConformance::X3_2002_PDF_1_3
-                | PdfConformance::X1A_2003_PDF_1_4
-                | PdfConformance::X3_2003_PDF_1_4
-        )
+        match self {
+            PdfConformance::Custom(_) => true,
+            other => other.standard().is_none_or(|standard| standard.transparency),
+        }
     }
 
     /// The version in the file header: `1.4` for PDF/A-1, `1.7` for PDF/A-2 and PDF/A-3, `1.3`
@@ -549,14 +718,8 @@ impl PdfConformance {
     /// Saving warns when the document has layers and this is false; it does not remove them.
     pub fn is_layering_allowed(&self) -> bool {
         match self {
-            PdfConformance::A1B_2005_PDF_1_4 => false,
-            PdfConformance::A1A_2005_PDF_1_4 => false,
-            PdfConformance::X1A_2001_PDF_1_3 => false,
-            PdfConformance::X3_2002_PDF_1_3 => false,
-            PdfConformance::X1A_2003_PDF_1_4 => false,
-            PdfConformance::X3_2003_PDF_1_4 => false,
             PdfConformance::Custom(c) => c.allows_pdf_layers,
-            _ => true,
+            other => other.standard().is_none_or(|standard| standard.layers),
         }
     }
 }
@@ -578,6 +741,21 @@ mod tests {
         assert_eq!(C::X3_2002_PDF_1_3.pdfa_part(), None);
         assert_eq!(C::default().pdfa_level(), None);
         assert!(C::A2_2011_PDF_1_7.is_pdfa() && !C::UA_2014_PDF_1_6.is_pdfa());
+    }
+
+    #[test]
+    fn every_standard_identifier_round_trips() {
+        let mut seen = Vec::new();
+        for standard in &super::STANDARDS {
+            assert!(!seen.contains(&standard.identifier), "{:?}", standard.identifier);
+            seen.push(standard.identifier);
+            let parsed = C::from_identifier_string(standard.identifier);
+            assert_eq!(parsed, standard.variant);
+            assert_eq!(parsed.get_identifier_string(), standard.identifier);
+            assert_eq!(parsed.pdfa_part(), standard.pdfa_part);
+            assert_eq!(parsed.pdfa_level(), standard.pdfa_level);
+        }
+        assert_eq!(seen.len(), 19);
     }
 
     #[test]
