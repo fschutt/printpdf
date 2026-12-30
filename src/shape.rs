@@ -26,10 +26,7 @@ use crate::{Color, FontId, Pt, Rect, Rgb};
 use crate::Op;
 
 #[cfg(feature = "text_layout")]
-use azul_layout::text3::{
-    cache::{LoadedFonts, ParsedFontTrait, UnifiedLayout},
-    glyphs::get_glyph_runs_pdf,
-};
+use azul_layout::text3::cache::{LoadedFonts, ParsedFontTrait, UnifiedLayout};
 
 #[cfg(feature = "text_layout")]
 use azul_css::props::basic::ColorU;
@@ -303,101 +300,33 @@ pub fn layout_to_ops_with_offset<T: ParsedFontTrait + 'static>(
     offset_x: Pt,
     offset_y: Pt,
 ) -> Vec<Op> {
+    struct ShapePaint;
+    impl crate::glyph_runs::GlyphRunPaint for ShapePaint {
+        fn apply_alpha(&mut self, ops: &mut Vec<Op>, color: &ColorU) {
+            if color.a == 0 {
+                ops.push(Op::SetTextRenderingMode {
+                    mode: crate::graphics::TextRenderingMode::Invisible,
+                });
+            }
+        }
+    }
+
     let mut ops = Vec::new();
-
-    // Get PDF-optimized glyph runs from the layout
-    let glyph_runs = get_glyph_runs_pdf(layout, loaded_fonts);
-
-    if glyph_runs.is_empty() {
-        return ops;
-    }
-
-    // Track current color to avoid redundant SetFillColor operations
-    let mut current_color: Option<ColorU> = None;
-
-    // Process each glyph run
-    for run in glyph_runs.iter() {
-        if run.glyphs.is_empty() {
-            continue;
-        }
-
-        // Set color if changed
-        if current_color != Some(run.color) {
-            ops.push(Op::SetFillColor {
-                col: coloru_to_color(&run.color),
-            });
-            current_color = Some(run.color);
-        }
-
-        // Set font (SetFont must be outside the text section in PDF)
-        ops.push(Op::SetFont {
-            font: crate::font::layout_font_handle(run.font_hash),
-            size: Pt(run.font_size_px),
-        });
-
-        // Bold asked of a face with no bold cut is drawn thickened, as the
-        // screen draws it: filled and stroked in the text's colour, in a
-        // graphics state of its own so the stroke settings end with the run.
-        if run.synthetic_bold {
-            ops.push(Op::SaveGraphicsState);
-            ops.push(Op::SetOutlineColor {
-                col: coloru_to_color(&run.color),
-            });
-            ops.push(Op::SetOutlineThickness {
-                pt: Pt(run.font_size_px * azul_layout::text3::glyphs::SYNTHETIC_BOLD_STROKE_EM),
-            });
-            ops.push(Op::SetTextRenderingMode {
-                mode: crate::graphics::TextRenderingMode::FillStroke,
-            });
-        }
-
-        // Start text section
-        ops.push(Op::StartTextSection);
-
-        // Position and render each glyph
-        for glyph in &run.glyphs {
-            // Calculate PDF coordinates
-            // Layout uses top-left origin, PDF uses bottom-left
-            let pdf_x = glyph.position.x + offset_x.0;
-            let pdf_y = page_height.0 - glyph.position.y - offset_y.0;
-
-            // Set text matrix to position this glyph
-            ops.push(Op::SetTextMatrix {
-                matrix: crate::matrix::TextMatrix::Raw([
-                    1.0,    // a: horizontal scaling
-                    0.0,    // b: horizontal skewing
-                    0.0,    // c: vertical skewing
-                    1.0,    // d: vertical scaling
-                    pdf_x,  // e: x translation
-                    pdf_y,  // f: y translation
-                ]),
-            });
-
-            // Render the glyph
-            ops.push(Op::ShowText {
-                items: vec![crate::text::TextItem::GlyphIds(vec![
-                    crate::text::Codepoint {
-                        gid: glyph.glyph_id,
-                        offset: 0.0,
-                        cid: Some(glyph.unicode_codepoint.clone()),
-                    }
-                ])],
-            });
-        }
-
-        // End text section
-        ops.push(Op::EndTextSection);
-
-        if run.synthetic_bold {
-            ops.push(Op::RestoreGraphicsState);
-        }
-    }
-
+    let geometry = crate::glyph_runs::GlyphGeometry {
+        bounds_x: 0.0,
+        bounds_y: 0.0,
+        scale: 1.0,
+        page_height: page_height.0,
+        margin_left: offset_x.0,
+        margin_top: offset_y.0,
+    };
+    crate::glyph_runs::emit_glyph_runs(
+        &mut ops,
+        layout,
+        loaded_fonts,
+        geometry,
+        &mut ShapePaint,
+    );
     ops
 }
 
-/// Converts an azul `ColorU` (0 to 255 per channel) to an RGB [`Color`].
-#[cfg(feature = "text_layout")]
-fn coloru_to_color(color: &ColorU) -> Color {
-    crate::color::coloru_to_color(color)
-}

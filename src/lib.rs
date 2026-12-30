@@ -294,6 +294,8 @@ pub use variable_font::*;
 pub mod shape;
 pub use shape::*;
 #[cfg(feature = "text_layout")]
+mod glyph_runs;
+#[cfg(feature = "text_layout")]
 pub mod shape_line;
 #[cfg(feature = "text_layout")]
 pub use shape_line::*;

@@ -236,30 +236,6 @@ fn convert_color(color: &ColorU) -> Color {
     crate::color::coloru_to_color(color)
 }
 
-// Opens a `q` scope for a text run whose color is not fully opaque and sets the fill color
-// inside it. Returns `false` and emits nothing for opaque colors.
-//
-// Alpha 0 (`color: transparent`) uses text rendering mode 3 (invisible), so the text stays
-// selectable and searchable. Other alpha values get an ExtGState when `bridge_res` is given;
-// without it the text is opaque. The caller's `Q` after `ET` ends the scope.
-fn begin_translucent_text(
-    ops: &mut Vec<Op>,
-    bridge_res: Option<&mut BridgeResources>,
-    color: &ColorU,
-) -> bool {
-    if color.a == 255 {
-        return false;
-    }
-    ops.push(Op::SaveGraphicsState);
-    ops.push(Op::SetFillColor { col: convert_color(color) });
-    match (color.a, bridge_res) {
-        (0, _) => ops.push(Op::SetTextRenderingMode { mode: crate::TextRenderingMode::Invisible }),
-        (_, Some(res)) => apply_fill_alpha(ops, res, color),
-        (_, None) => {}
-    }
-    true
-}
-
 // For a translucent color, creates an ExtGState with that fill and stroke alpha and loads it.
 // Call it inside a `q`/`Q` scope so the alpha stays local. Does nothing for opaque colors.
 fn apply_fill_alpha(ops: &mut Vec<Op>, bridge_res: &mut BridgeResources, color: &ColorU) {
@@ -1329,259 +1305,78 @@ pub(crate) fn page_link_ops(
 pub fn render_unified_layout_public<T: ParsedFontTrait + 'static>(
     layout: &UnifiedLayout,
     bounds_width: f32,
-    bounds_height: f32, 
-    color: ColorU,
+    bounds_height: f32,
+    _color: ColorU,
     page_height: f32,
-    _font_manager: &FontManager<T>,
+    font_manager: &FontManager<T>,
 ) -> Vec<Op> {
     let mut ops = Vec::new();
-    let bounds = LogicalRect { 
+    let bounds = LogicalRect {
         origin: LogicalPosition::new(0.0, 0.0),
         size: LogicalSize::new(bounds_width, bounds_height),
     };
-    render_unified_layout_impl(&mut ops, layout, &bounds, color, page_height, _font_manager);
+    render_unified_layout(
+        &mut ops,
+        layout,
+        &bounds,
+        &CoordTransform::new(page_height, 0.0, 0.0),
+        font_manager,
+        None,
+    );
     ops
 }
 
-fn render_unified_layout_impl<T: ParsedFontTrait + 'static>(
+/// Applies run alpha in the HTML bridge: alpha 0 makes text invisible, partial alpha loads an
+/// ExtGState when document resources are available.
+struct BridgePaint<'a> {
+    resources: Option<&'a mut BridgeResources>,
+}
+
+impl crate::glyph_runs::GlyphRunPaint for BridgePaint<'_> {
+    fn apply_alpha(&mut self, ops: &mut Vec<Op>, color: &ColorU) {
+        match (color.a, self.resources.as_deref_mut()) {
+            (0, _) => ops.push(Op::SetTextRenderingMode {
+                mode: crate::graphics::TextRenderingMode::Invisible,
+            }),
+            (_, Some(resources)) => apply_fill_alpha(ops, resources, color),
+            (_, None) => {}
+        }
+    }
+}
+
+/// Renders a shaped text layout at `bounds`, converting layout px to PDF pt for `transform`.
+fn render_unified_layout<T: ParsedFontTrait + 'static>(
     ops: &mut Vec<Op>,
     layout: &UnifiedLayout,
     bounds: &LogicalRect,
-    _color: ColorU,  // Unused: per-glyph color from layout takes precedence
-    page_height: f32,
+    transform: &CoordTransform,
     font_manager: &FontManager<T>,
+    resources: Option<&mut BridgeResources>,
 ) {
-    use azul_layout::text3::glyphs::get_glyph_runs_pdf;
-
     let loaded_fonts = font_manager.get_loaded_fonts();
-    
-    // Glyph runs are grouped by font, color, style and line.
-    let glyph_runs = get_glyph_runs_pdf(layout, &loaded_fonts);
-
-    if glyph_runs.is_empty() {
-        return;
-    }
-
-    // Skips color ops that would not change anything.
-    let mut current_color: Option<ColorU> = None;
-
-    // Each run gets its own text section.
-    for run in glyph_runs.iter() {
-        if run.glyphs.is_empty() {
-            continue;
-        }
-
-        let scoped = begin_translucent_text(ops, None, &run.color);
-        if scoped {
-            current_color = None;
-        } else if current_color != Some(run.color) {
-            ops.push(Op::SetFillColor {
-                col: convert_color(&run.color),
-            });
-            current_color = Some(run.color);
-        }
-
-        // Set font if it changed OR if we're starting a new text section (BEFORE text section)
-        // Note: Font must be set inside each text section (BT...ET), so we set it every time
-        ops.push(Op::SetFont {
-            font: crate::font::layout_font_handle(run.font_hash),
-            size: Pt(run.font_size_px * CSS_PX_TO_PT),
-        });
-
-        ops.push(Op::StartTextSection);
-
-        // Layout coordinates are in CSS px; convert to PDF pt.
-        // This gives us complete control over positioning for RTL, vertical text, etc.
-        // and avoids relying on PDF's font metrics for cursor advancement
-        for glyph in &run.glyphs {
-            // Calculate absolute position for this glyph (in CSS px)
-            let glyph_x_px = bounds.origin.x + glyph.position.x;
-            let glyph_y_px = bounds.origin.y + glyph.position.y;
-            
-            // Convert from CSS px to PDF pt, then flip Y axis
-            // HTML: origin at top-left, Y increases downward
-            // PDF: origin at bottom-left, Y increases upward
-            let pdf_x = glyph_x_px * CSS_PX_TO_PT;
-            let pdf_y = page_height - glyph_y_px * CSS_PX_TO_PT;
-
-            // The matrix values are in PDF user space units (points)
-            ops.push(Op::SetTextMatrix {
-                matrix: crate::matrix::TextMatrix::Raw([
-                    1.0,    // a: Horizontal scaling (1.0 = no scaling)
-                    0.0,    // b: Horizontal skewing
-                    0.0,    // c: Vertical skewing
-                    1.0,    // d: Vertical scaling (1.0 = no scaling)
-                    pdf_x,  // e: Horizontal translation (in points)
-                    pdf_y,  // f: Vertical translation (in points)
-                ]),
-            });
-
-            ops.push(Op::ShowText {
-                items: vec![crate::text::TextItem::GlyphIds(vec![
-                    crate::text::Codepoint {
-                        gid: glyph.glyph_id,
-                        offset: 0.0,
-                        cid: Some(glyph.unicode_codepoint.clone()),
-                    }
-                ])],
-            });
-        }
-
-        ops.push(Op::EndTextSection);
-        if scoped {
-            ops.push(Op::RestoreGraphicsState);
-        }
-    }
+    let geometry = crate::glyph_runs::GlyphGeometry {
+        bounds_x: bounds.origin.x,
+        bounds_y: bounds.origin.y,
+        scale: CSS_PX_TO_PT,
+        page_height: transform.page_height,
+        margin_left: transform.margin_left,
+        margin_top: transform.margin_top,
+    };
+    let mut paint = BridgePaint { resources };
+    crate::glyph_runs::emit_glyph_runs(ops, layout, &loaded_fonts, geometry, &mut paint);
 }
 
-/// Build a `BDC /Span << /ActualText (UTF-16BE) >>` marked-content op. Wrapping a
-/// run of individually-positioned glyphs in this span makes PDF text extraction
-/// (copy/paste, selection, accessibility) use `text` verbatim instead of trying to
-/// reconstruct it from per-glyph positions — which otherwise inserts a spurious
-/// space between every glyph. Close the span with `Op::EndMarkedContent`.
-fn actualtext_span_begin(text: &str) -> Op {
-    crate::text::actual_text_span(text)
-}
-
-/// Render UnifiedLayout to PDF operations with margin support
+/// Render UnifiedLayout to PDF operations with margin support.
 fn render_unified_layout_with_margins<T: ParsedFontTrait + 'static>(
     ops: &mut Vec<Op>,
     layout: &UnifiedLayout,
     bounds: &LogicalRect,
-    _color: ColorU,  // Unused: per-glyph color from layout takes precedence
+    _color: ColorU,
     transform: &CoordTransform,
     font_manager: &FontManager<T>,
     bridge_res: &mut BridgeResources,
 ) {
-    use azul_layout::text3::glyphs::get_glyph_runs_pdf;
-
-    let loaded_fonts = font_manager.get_loaded_fonts();
-    
-    // Get PDF-optimized glyph runs (grouped by font/color/style/line)
-    let glyph_runs = get_glyph_runs_pdf(layout, &loaded_fonts);
-
-    if glyph_runs.is_empty() {
-        return;
-    }
-
-    // Two passes keep the z-order right: first the inline backgrounds
-    // (`<span style="background-color: yellow">`) of all runs, then the text on top, so a
-    // background never covers the text of an earlier run.
-    for run in glyph_runs.iter() {
-        if run.glyphs.is_empty() {
-            continue;
-        }
-        
-        if let Some(bg_color) = run.background_color {
-            if bg_color.a > 0 {
-                if let (Some(first_glyph), Some(last_glyph)) = 
-                    (run.glyphs.first(), run.glyphs.last()) 
-                {
-                    let font_size = run.font_size_px;
-                    // Ascent and descent are estimated from the font size.
-                    let ascent = font_size * 0.8;
-                    let descent = font_size * 0.2;
-                    
-                    let bg_start_x = bounds.origin.x + first_glyph.position.x;
-                    let bg_end_x = bounds.origin.x + last_glyph.position.x + last_glyph.advance;
-                    let bg_width = bg_end_x - bg_start_x;
-                    
-                    let baseline_y = bounds.origin.y + first_glyph.position.y;
-                    let bg_top_y = baseline_y - ascent;
-                    let bg_height = ascent + descent;
-                    
-                    let pdf_x = transform.x(bg_start_x);
-                    let pdf_y = transform.rect_y(bg_top_y, bg_height);
-                    
-                    let pdf_w = transform.dim(bg_width);
-                    let pdf_h = transform.dim(bg_height);
-                    
-                    ops.push(Op::SaveGraphicsState);
-                    ops.push(Op::SetFillColor {
-                        col: convert_color(&bg_color),
-                    });
-                    apply_fill_alpha(ops, bridge_res, &bg_color);
-                    ops.push(Op::DrawPolygon { polygon: make_rect_polygon_pt(pdf_x, pdf_y, pdf_w, pdf_h) });
-                    ops.push(Op::RestoreGraphicsState);
-                }
-            }
-        }
-    }
-
-    let mut current_color: Option<ColorU> = None;
-
-    for run in glyph_runs.iter() {
-        if run.glyphs.is_empty() {
-            continue;
-        }
-
-        let scoped = begin_translucent_text(ops, Some(&mut *bridge_res), &run.color);
-        if scoped {
-            current_color = None;
-        } else if current_color != Some(run.color) {
-            ops.push(Op::SetFillColor {
-                col: convert_color(&run.color),
-            });
-            current_color = Some(run.color);
-        }
-
-        ops.push(Op::SetFont {
-            font: crate::font::layout_font_handle(run.font_hash),
-            size: Pt(transform.dim(run.font_size_px)),
-        });
-
-        ops.push(Op::StartTextSection);
-
-        // The /ActualText span gives copy and paste and accessibility the real string; with a
-        // text matrix per glyph, extractors would see every glyph as a separate word. Saving
-        // with `optimize` merges the runs again (see text_merge.rs).
-        let run_text: String = run.glyphs.iter().map(|g| g.unicode_codepoint.as_str()).collect();
-        let wrapped = !run_text.is_empty();
-        if wrapped {
-            ops.push(actualtext_span_begin(&run_text));
-        }
-
-        for glyph in &run.glyphs {
-            // The glyphs of a page are already clipped by pagination. `glyph.position` is relative
-            // to the origin of the text block.
-            let glyph_x_layout = bounds.origin.x + glyph.position.x;
-            let glyph_y_layout = bounds.origin.y + glyph.position.y;
-
-            let pdf_x = transform.x(glyph_x_layout);
-            let pdf_y = transform.y(glyph_y_layout);
-
-            ops.push(Op::SetTextMatrix {
-                matrix: crate::matrix::TextMatrix::Raw([
-                    1.0,    // a: Horizontal scaling
-                    0.0,    // b: Horizontal skewing
-                    0.0,    // c: Vertical skewing
-                    1.0,    // d: Vertical scaling
-                    pdf_x,  // e: Horizontal translation (in points)
-                    pdf_y,  // f: Vertical translation (in points)
-                ]),
-            });
-
-            ops.push(Op::ShowText {
-                items: vec![crate::text::TextItem::GlyphIds(vec![
-                    crate::text::Codepoint {
-                        gid: glyph.glyph_id,
-                        offset: 0.0,
-                        cid: Some(glyph.unicode_codepoint.clone()),
-                    }
-                ])],
-            });
-        }
-
-        if wrapped {
-            ops.push(Op::EndMarkedContent);
-        }
-
-        ops.push(Op::EndTextSection);
-        if scoped {
-            ops.push(Op::RestoreGraphicsState);
-        }
-    }
-
+    render_unified_layout(ops, layout, bounds, transform, font_manager, Some(bridge_res));
 }
 
 /// Moves the coordinates of the ops by `offset_x` to the right and `offset_y` up (PDF y points
