@@ -2421,19 +2421,9 @@ fn icc_to_stream(val: &IccProfile) -> LoStream {
     }
 
     if val.has_range {
-        stream_dict.set(
-            "Range",
-            Array(vec![
-                Real(0.0),
-                Real(1.0),
-                Real(0.0),
-                Real(1.0),
-                Real(0.0),
-                Real(1.0),
-                Real(0.0),
-                Real(1.0),
-            ]),
-        );
+        // One [min, max] pair per component: 2 for Gray, 6 for RGB, 8 for CMYK.
+        let range = (0..num_icc_fields).flat_map(|_| [Real(0.0), Real(1.0)]).collect();
+        stream_dict.set("Range", Array(range));
     }
 
     LoStream::new(stream_dict, val.icc.clone())

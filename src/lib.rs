@@ -890,7 +890,6 @@ impl PdfDocument {
         font_pool: Option<crate::html::SharedFontPool>,
     ) -> Result<Self, String> {
         use crate::html::{XmlRenderOptions, PageMargins};
-        use base64::{engine::general_purpose::STANDARD, Engine as _};
 
         let mut pdf = Self::new("PDF Document");
 
@@ -914,10 +913,7 @@ impl PdfDocument {
         // base64-decodes, and decodes) only the `<img src>` its pages draw, in
         // `images` itself. An entry the page does not show costs nothing.
         for (key, font) in fonts {
-            let bytes = match font {
-                Base64OrRaw::Raw(b) => b.clone(),
-                Base64OrRaw::B64(s) => STANDARD.decode(s).map_err(|e| format!("Base64 decode error: {}", e))?,
-            };
+            let bytes = font.decode_bytes().map_err(|e| format!("Base64 decode error: {e}"))?;
             xml_options.fonts.insert(key.clone(), bytes);
         }
 
@@ -980,7 +976,6 @@ impl PdfDocument {
         font_pool: Option<crate::html::SharedFontPool>,
     ) -> Result<(Self, crate::html::PdfDebugInfo), String> {
         use crate::html::{XmlRenderOptions, PageMargins};
-        use base64::{engine::general_purpose::STANDARD, Engine as _};
 
         let mut pdf = Self::new("PDF Document");
 
@@ -1004,10 +999,7 @@ impl PdfDocument {
         // base64-decodes, and decodes) only the `<img src>` its pages draw, in
         // `images` itself. An entry the page does not show costs nothing.
         for (key, font) in fonts {
-            let bytes = match font {
-                Base64OrRaw::Raw(b) => b.clone(),
-                Base64OrRaw::B64(s) => STANDARD.decode(s).map_err(|e| format!("Base64 decode error: {}", e))?,
-            };
+            let bytes = font.decode_bytes().map_err(|e| format!("Base64 decode error: {e}"))?;
             xml_options.fonts.insert(key.clone(), bytes);
         }
 

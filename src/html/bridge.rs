@@ -183,14 +183,12 @@ impl HtmlImageSource for BTreeMap<String, Vec<u8>> {
 
 impl HtmlImageSource for BTreeMap<String, crate::Base64OrRaw> {
     fn image_bytes(&self, src: &str) -> Option<Result<Cow<'_, [u8]>, String>> {
-        use base64::{engine::general_purpose::STANDARD, Engine as _};
         self.get(src).map(|entry| match entry {
             crate::Base64OrRaw::Raw(bytes) => Ok(Cow::Borrowed(bytes.as_slice())),
-            // Plain standard base64 alphabet.
-            crate::Base64OrRaw::B64(text) => match STANDARD.decode(text) {
-                Ok(bytes) => Ok(Cow::Owned(bytes)),
-                Err(e) => Err(format!("Base64 decode error: {}", e)),
-            },
+            crate::Base64OrRaw::B64(_) => entry
+                .decode_bytes()
+                .map(Cow::Owned)
+                .map_err(|e| format!("Base64 decode error: {e}")),
         })
     }
 }

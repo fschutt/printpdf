@@ -315,3 +315,34 @@ fn the_message_names_the_setter_and_where_a_profile_comes_from() {
         "{message}"
     );
 }
+
+#[test]
+fn an_icc_range_has_one_pair_per_component() {
+    // `/Range` is an array of 2*N numbers (N = /N), not always four pairs.
+    for (icc_type, n) in [
+        (IccProfileType::Greyscale, 1),
+        (IccProfileType::Rgb, 3),
+        (IccProfileType::Cmyk, 4),
+    ] {
+        let mut doc = PdfDocument::new("Range");
+        doc.metadata.info.conformance = PdfConformance::Custom(CustomPdfConformance {
+            requires_icc_profile: true,
+            ..Default::default()
+        });
+        doc.metadata.info.output_intent = Some(OutputIntent::new(
+            IccProfile::new(OWN_PROFILE.to_vec(), icc_type).with_range(true),
+            "TEST",
+        ));
+        doc.pages.push(page_with(cmyk()));
+        let (loaded, warnings) = save(&doc);
+        assert_eq!(errors(&warnings), Vec::<&PdfWarnMsg>::new());
+        let intents = intents(&loaded);
+        let (_, _, dict) = profile(&loaded, &intents[0]);
+        let range = dict.get(b"Range").and_then(Object::as_array).expect("/Range");
+        assert_eq!(range.len(), 2 * n as usize, "{icc_type:?}");
+        for pair in range.chunks(2) {
+            assert_eq!(pair[0].as_float().ok(), Some(0.0));
+            assert_eq!(pair[1].as_float().ok(), Some(1.0));
+        }
+    }
+}

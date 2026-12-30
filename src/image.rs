@@ -1363,8 +1363,7 @@ pub(crate) fn image_to_stream(
                         dict.set("Filter", Name(filter.into()));
                     }
                 }
-                // Flate stands in for LZW and run-length: `lzw_encode` and `rle_encode` exist
-                // but are not enabled.
+                // Flate stands in for LZW and run-length: neither encoder is enabled.
                 "LZWDecode" => {
                     if let Some(flate_data) = flate_encode(pixels) {
                         compressed_pixels = flate_data;
@@ -1415,16 +1414,11 @@ pub(crate) fn image_to_stream(
                         alpha_filter_applied = true;
                     }
                 }
-                "LZWDecode" => {
-                    if let Some(flate_data) = flate_encode(pixels) {
-                        compressed_pixels = flate_data;
-                        dict.set("Filter", Name("FlateDecode".into()));
-                    }
-                }
-                "RunLengthDecode" => {
-                    if let Some(flate_data) = flate_encode(pixels) {
-                        compressed_pixels = flate_data;
-                        dict.set("Filter", Name("FlateDecode".into()));
+                "LZWDecode" | "RunLengthDecode" => {
+                    if let Some(flate_data) = flate_encode(&alpha_pixels) {
+                        alpha_pixels = flate_data;
+                        smask_dict.set("Filter", Name("FlateDecode".into()));
+                        alpha_filter_applied = true;
                     }
                 }
                 _ => {}

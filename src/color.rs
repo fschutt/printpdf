@@ -357,7 +357,7 @@ pub struct IccProfile {
     /// Write an `Alternate` entry that names the matching device space, for readers that cannot
     /// use the profile.
     pub has_alternate: bool,
-    /// Write a `Range` entry of four `0 1` pairs.
+    /// Write a `Range` entry with a `0 1` pair per component (2 for Gray, 6 for RGB, 8 for CMYK).
     pub has_range: bool,
 }
 
