@@ -259,11 +259,10 @@ pub fn decode_tj_operands(operands: &[Object], to_unicode: Option<&impl CMap>) -
 fn decode_glyph_ids(bytes: &[u8]) -> Vec<Codepoint> {
     if bytes.len() >= 2 && bytes.len().is_multiple_of(2) {
         bytes
-            .chunks_exact(2)
-            .filter_map(|chunk| match *chunk {
-                [hi, lo] => Some(Codepoint::new(u16::from_be_bytes([hi, lo]), 0.0)),
-                _ => None,
-            })
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&[hi, lo]| Codepoint::new(u16::from_be_bytes([hi, lo]), 0.0))
             .collect()
     } else {
         bytes

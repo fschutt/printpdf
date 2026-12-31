@@ -821,16 +821,16 @@ pub fn fields_svg(fields: &[FormField], page: usize, page_height: f32) -> String
                             ],
                         );
                     } else {
-                        let [p0, p1, p2] =
+                        let [(x0, y0), (x1, y1), (x2, y2)] =
                             CHECK_MARK.map(|(dx, dy)| (cx + dx * s, cy - dy * s));
                         let d = format!(
                             "M{},{} L{},{} L{},{}",
-                            num(p0.0),
-                            num(p0.1),
-                            num(p1.0),
-                            num(p1.1),
-                            num(p2.0),
-                            num(p2.1),
+                            num(x0),
+                            num(y0),
+                            num(x1),
+                            num(y1),
+                            num(x2),
+                            num(y2),
                         );
                         svg.empty(
                             N::known("path"),

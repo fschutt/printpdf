@@ -874,7 +874,10 @@ fn check_font(run: &mut Run<'_>, page: Option<usize>, id: Option<ObjectId>, o: &
     };
 
     let plain = plain_font_name(&base_font);
-    let is_std = simple && crate::font::BuiltinFont::all_ids().iter().any(|font| font.get_id() == plain);
+    let is_std = simple
+        && crate::font::BuiltinFont::all_ids()
+            .iter()
+            .any(|font| font.get_id() == plain);
     let descriptor = look(doc, holder, "FontDescriptor");
     let desc = descriptor.dict();
 

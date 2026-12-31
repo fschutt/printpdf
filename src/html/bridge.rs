@@ -361,7 +361,12 @@ pub(crate) fn display_list_ops<T: ParsedFontTrait + 'static>(
     // `Text` runs carry no glyph ids. Drawing it at the `TextLayout` would paint the backgrounds
     // over it, so the layout is held here and emitted at the first following `Text` item, or
     // before the next `TextLayout`, the next clip or opacity scope change, or the end of the list.
-    let mut pending_text: Option<(&azul_layout::text3::cache::UnifiedLayout, LogicalRect, Option<Tag>)> = None;
+    type PendingText<'a> = (
+        &'a azul_layout::text3::cache::UnifiedLayout,
+        LogicalRect,
+        Option<Tag>,
+    );
+    let mut pending_text: Option<PendingText<'_>> = None;
 
     for (index, item) in display_list.items.iter().enumerate() {
         // Flush the deferred text here so that it stays inside the graphics-state scope it was

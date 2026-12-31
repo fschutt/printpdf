@@ -2,6 +2,7 @@
 //!
 //! It holds pseudo-random ids for the PDF `/ID` entry and PDF date strings.
 
+use std::fmt::Write as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::date::OffsetDateTime;
@@ -40,7 +41,7 @@ pub(crate) fn escape_name_token(name: &str) -> String {
         if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '+') {
             out.push(c);
         } else {
-            out.push_str(&format!("_{:x}", u32::from(c)));
+            let _ = write!(out, "_{:x}", u32::from(c));
         }
     }
     out

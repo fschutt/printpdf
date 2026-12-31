@@ -645,8 +645,11 @@ pub(crate) fn split_raw_image<'a>(im: &'a RawImage, depth: SampleDepth) -> Split
     let has_alpha = format.has_alpha();
     let base_channels = if channels >= 3 { 3 } else { 1 };
     let bgr = matches!(format, RawImageFormat::BGR8 | RawImageFormat::BGRA8);
-    let wide =
-        depth == SampleDepth::Native && matches!(format.get_color_bits_and_space().0, ColorBits::Bit16);
+    let wide = depth == SampleDepth::Native
+        && matches!(
+            format.get_color_bits_and_space().0,
+            ColorBits::Bit16
+        );
     let sample_count = match &im.pixels {
         RawImageData::U8(v) => v.len(),
         RawImageData::U16(v) => v.len(),

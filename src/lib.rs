@@ -502,55 +502,55 @@ fn get_base64_substr(input: &str) -> &str {
 }
 
 id_newtype! {
-/// Id of a bookmark.
-///
-/// It is the key in [`PdfDocument::bookmarks`].
-///
-/// The wrapped string is the resource name used in the PDF.
+    /// Id of a bookmark.
+    ///
+    /// It is the key in [`PdfDocument::bookmarks`].
+    ///
+    /// The wrapped string is the resource name used in the PDF.
     PageAnnotId
 }
 
 id_newtype! {
-/// Id of an XObject, for [`Op::UseXobject`].
-///
-/// It is the key in [`PdfResources::xobjects`]. An XObject is an image, an SVG or another reusable
-/// drawing.
-///
-/// The wrapped string is the resource name used in the PDF.
+    /// Id of an XObject, for [`Op::UseXobject`].
+    ///
+    /// It is the key in [`PdfResources::xobjects`]. An XObject is an image, an SVG or another
+    /// reusable drawing.
+    ///
+    /// The wrapped string is the resource name used in the PDF.
     XObjectId
 }
 
 id_newtype! {
-/// Id of an embedded font, for [`PdfFontHandle::External`].
-///
-/// It is the key in [`PdfResources::fonts`].
-///
-/// The wrapped string is the resource name used in the PDF.
+    /// Id of an embedded font, for [`PdfFontHandle::External`].
+    ///
+    /// It is the key in [`PdfResources::fonts`].
+    ///
+    /// The wrapped string is the resource name used in the PDF.
     FontId
 }
 
 id_newtype! {
-/// Id of a layer, for [`Op::BeginLayer`].
-///
-/// A layer is an optional content group. The id is the key in [`PdfResources::layers`].
-///
-/// The wrapped string is the resource name used in the PDF.
+    /// Id of a layer, for [`Op::BeginLayer`].
+    ///
+    /// A layer is an optional content group. The id is the key in [`PdfResources::layers`].
+    ///
+    /// The wrapped string is the resource name used in the PDF.
     LayerInternalId
 }
 
 id_newtype! {
-/// Id of an extended graphics state, for [`Op::LoadGraphicsState`].
-///
-/// It is the key in [`PdfResources::extgstates`].
-///
-/// The wrapped string is the resource name used in the PDF.
+    /// Id of an extended graphics state, for [`Op::LoadGraphicsState`].
+    ///
+    /// It is the key in [`PdfResources::extgstates`].
+    ///
+    /// The wrapped string is the resource name used in the PDF.
     ExtendedGraphicsStateId
 }
 
 id_newtype! {
-/// Id of an ICC color profile.
-///
-/// The wrapped string is the resource name used in the PDF.
+    /// Id of an ICC color profile.
+    ///
+    /// The wrapped string is the resource name used in the PDF.
     IccProfileId
 }
 
@@ -934,7 +934,8 @@ impl PdfDocument {
                     let pdf_font = crate::font::PdfFont::new(parsed_font.clone());
                     pdf.resources.fonts.map.insert(font_id, pdf_font);
                 }
-                // `<img>` images become image XObjects under the ids of the page's `UseXobject` ops.
+                // `<img>` images become image XObjects under the ids of the page's
+                // `UseXobject` ops.
                 for (_src, (xobject_id, raw_image)) in rendered.images.into_iter() {
                     pdf.resources
                         .xobjects

@@ -126,7 +126,7 @@ where
 {
     match serde_json::from_str::<Q>(input) {
         Ok(input) => api_response((f)(input)),
-        Err(e) => api_error::<T>(1, format!("failed to deserialize input: {e}")),
+        Err(e) => api_error(1, format!("failed to deserialize input: {e}")),
     }
 }
 
@@ -146,8 +146,8 @@ fn api_response<T: serde::Serialize>(result: Result<T, String>) -> String {
 }
 
 /// Serializes an error envelope with the given status.
-fn api_error<T: serde::Serialize>(status: usize, message: String) -> String {
-    serde_json::to_string(&PdfApiReturn::<T> {
+fn api_error(status: usize, message: String) -> String {
+    serde_json::to_string(&PdfApiReturn::<()> {
         status,
         data: StatusOrData::Error(message),
     })
@@ -224,7 +224,7 @@ where
 {
     match serde_json::from_str::<Q>(input) {
         Ok(input_obj) => api_response(f(input_obj).await),
-        Err(e) => api_error::<T>(1, format!("failed to deserialize input: {}", e)),
+        Err(e) => api_error(1, format!("failed to deserialize input: {}", e)),
     }
 }
 

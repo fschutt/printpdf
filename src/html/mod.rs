@@ -61,6 +61,7 @@
 //! assert!(!pages.is_empty());
 //! ```
 
+use std::fmt::Write as _;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::collections::HashMap;
@@ -907,21 +908,23 @@ pub(crate) fn xml_to_pdf_pages_inner(
 fn layout_tree_debug(layout_cache: &Solver3LayoutCache) -> String {
     let mut out = String::from("=== Layout Tree Debug ===\n\n");
     if let Some(ref tree) = layout_cache.tree {
-        out.push_str(&format!("Total nodes: {}\n", tree.nodes.len()));
-        out.push_str(&format!(
-            "Calculated positions: {}\n\n",
+        let _ = writeln!(out, "Total nodes: {}", tree.nodes.len());
+        let _ = writeln!(
+            out,
+            "Calculated positions: {}\n",
             layout_cache.calculated_positions.len()
-        ));
+        );
         for (idx, node) in tree.nodes.iter().enumerate().take(100) {
             let pos = layout_cache.calculated_positions.get(idx);
             let dom_id = node
                 .dom_node_id
                 .map(|id| format!("DOM#{}", id.index()))
                 .unwrap_or_else(|| "anonymous".to_string());
-            out.push_str(&format!(
-                "Node {}: {} fc={:?} pos={:?} size={:?}\n",
+            let _ = writeln!(
+                out,
+                "Node {}: {} fc={:?} pos={:?} size={:?}",
                 idx, dom_id, node.formatting_context, pos, node.used_size,
-            ));
+            );
         }
     } else {
         out.push_str("Layout tree is None!\n");
@@ -936,53 +939,80 @@ fn display_list_debug(
 ) -> String {
     use azul_layout::solver3::display_list::DisplayListItem;
     let mut out = String::new();
-    out.push_str(&format!("=== Display List for Page {} ===\n", page_number));
-    out.push_str(&format!("Total items: {}\n\n", display_list.items.len()));
+    let _ = writeln!(out, "=== Display List for Page {} ===", page_number);
+    let _ = writeln!(out, "Total items: {}\n", display_list.items.len());
     let (mut text_layout_count, mut text_count, mut rect_count, mut other_count) = (0, 0, 0, 0);
     for (item_idx, item) in display_list.items.iter().enumerate() {
         match item {
             DisplayListItem::TextLayout { bounds, font_size_px, color, .. } => {
                 text_layout_count += 1;
-                out.push_str(&format!(
-                    "Item {}: TextLayout at ({:.1}, {:.1}) size {:.1}x{:.1} font_size={:.1} color=({},{},{},{})\n",
-                    item_idx, bounds.origin().x, bounds.origin().y, bounds.size().width,
-                    bounds.size().height, font_size_px, color.r, color.g, color.b, color.a,
-                ));
+                let _ = writeln!(
+                    out,
+                    "Item {}: TextLayout at ({:.1}, {:.1}) size {:.1}x{:.1} \
+                     font_size={:.1} color=({},{},{},{})",
+                    item_idx,
+                    bounds.origin().x,
+                    bounds.origin().y,
+                    bounds.size().width,
+                    bounds.size().height,
+                    font_size_px,
+                    color.r,
+                    color.g,
+                    color.b,
+                    color.a,
+                );
             }
             DisplayListItem::Text { glyphs, font_size_px, color, .. } => {
                 text_count += 1;
-                out.push_str(&format!(
-                    "Item {}: Text with {} glyphs, font_size={:.1} color=({},{},{},{})\n",
-                    item_idx, glyphs.len(), font_size_px, color.r, color.g, color.b, color.a,
-                ));
+                let _ = writeln!(
+                    out,
+                    "Item {}: Text with {} glyphs, font_size={:.1} color=({},{},{},{})",
+                    item_idx,
+                    glyphs.len(),
+                    font_size_px,
+                    color.r,
+                    color.g,
+                    color.b,
+                    color.a,
+                );
             }
             DisplayListItem::Rect { bounds, color, .. } => {
                 rect_count += 1;
                 if item_idx < 20 || bounds.size().width > 100.0 {
-                    out.push_str(&format!(
-                        "Item {}: Rect at ({:.1}, {:.1}) size {:.1}x{:.1} color=({},{},{},{})\n",
-                        item_idx, bounds.origin().x, bounds.origin().y, bounds.size().width,
-                        bounds.size().height, color.r, color.g, color.b, color.a,
-                    ));
+                    let _ = writeln!(
+                        out,
+                        "Item {}: Rect at ({:.1}, {:.1}) size {:.1}x{:.1} \
+                         color=({},{},{},{})",
+                        item_idx,
+                        bounds.origin().x,
+                        bounds.origin().y,
+                        bounds.size().width,
+                        bounds.size().height,
+                        color.r,
+                        color.g,
+                        color.b,
+                        color.a,
+                    );
                 }
             }
             _ => other_count += 1,
         }
     }
-    out.push_str(&format!(
-        "\n=== Summary: {} TextLayout, {} Text, {} Rect, {} other ===\n",
+    let _ = writeln!(
+        out,
+        "\n=== Summary: {} TextLayout, {} Text, {} Rect, {} other ===",
         text_layout_count, text_count, rect_count, other_count,
-    ));
+    );
     out
 }
 
 /// A dump of the first page's PDF operations.
 fn pdf_ops_debug(ops: &[Op], page_number: usize) -> String {
     let mut out = String::new();
-    out.push_str(&format!("=== PDF Ops for Page {} ===\n", page_number));
-    out.push_str(&format!("Total ops: {}\n\n", ops.len()));
+    let _ = writeln!(out, "=== PDF Ops for Page {} ===", page_number);
+    let _ = writeln!(out, "Total ops: {}\n", ops.len());
     for (op_idx, op) in ops.iter().enumerate() {
-        out.push_str(&format!("Op {}: {:?}\n", op_idx, op));
+        let _ = writeln!(out, "Op {}: {:?}", op_idx, op);
     }
     out
 }

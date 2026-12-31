@@ -3,7 +3,10 @@
 use azul_core::{id::NodeId, styled_dom::StyledDom};
 
 /// Visits every node of `dom` after its parent, passing the node and the index of its parent.
-pub(crate) fn for_each_node_top_down(dom: &StyledDom, mut visit: impl FnMut(NodeId, Option<usize>)) {
+pub(crate) fn for_each_node_top_down(
+    dom: &StyledDom,
+    mut visit: impl FnMut(NodeId, Option<usize>),
+) {
     let hierarchy = dom.node_hierarchy.as_container();
     let count = dom.node_data.len();
     let parent_of = |n: NodeId| hierarchy.get(n).and_then(|h| h.parent_id());
