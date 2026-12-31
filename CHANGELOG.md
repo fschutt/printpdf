@@ -10,6 +10,9 @@ All notable changes to printpdf are documented in this file. The format follows
 - JPEG files are embedded in the PDF without re-encoding them, so they do not lose quality. Their metadata (EXIF, XMP, comments, thumbnails and color profiles) is removed. CMYK files, damaged files, files with more than 8 bits per sample and unusual JPEG variants (neither baseline nor progressive) are still re-encoded (#334).
 - `RawImage::jpeg` (type `JpegSource`): the JPEG file that an image was decoded from. It is ignored if the image was modified after decoding (#334).
 - `RawImage::interpolate`: asks the PDF viewer to smooth an image that is drawn larger than its pixels (`/Interpolate`), like `ImageXObject::interpolate` in 0.7. The default is `false`, as it has been since 0.8 (#336).
+- `StructRole::ALL` lists every standard structure type, `Color::to_rgb` returns the RGB components of a color, and `Time` and `Offset` implement `FromStr`.
+- `units::A4_WIDTH_MM` and `units::A4_HEIGHT_MM`, the default page size in millimeters.
+- Namespace constants `xmp::PDFA_XMP_NAMESPACE` and `xmp::DC_XMP_NAMESPACE`.
 
 ### Changed
 
@@ -19,6 +22,10 @@ All notable changes to printpdf are documented in this file. The format follows
 - **Breaking:** In `ImageOptimizationOptions::default()`, `quality` and `max_image_size` are now `None` (before: `Some(0.85)` and `Some("2MB")`). Large images are therefore no longer scaled down by default. If you set `quality`, JPEG files are re-encoded with it. Images in other formats are still encoded with quality 0.85 by default (#334).
 - With `image_optimization: None`, JPEG files are embedded without re-encoding them, instead of as uncompressed pixels (#334).
 - The minimum version of the `image` crate is now 0.25.4 (#334).
+- PDF/A `a` variants now write `pdfaid:conformance` as `A` when the document has structure elements; without structure elements they still claim `B` and save warns. Level `u` still claims `B`.
+- On WebAssembly targets, saved PDF and XMP metadata dates are the configured `DateTime` instead of always 1970-01-01.
+- `shape::layout_to_ops` and `layout_to_ops_with_offset` now emit `/ActualText` spans, draw inline run backgrounds, and mark fully transparent text invisible. `render_unified_layout_public` draws run backgrounds, and HTML text uses synthetic bold when the font has no bold cut.
+- `xml_to_pdf_pages_debug` no longer prints progress and debug dumps to stderr; they are returned in `PdfDebugInfo`.
 
 ### Fixed
 
@@ -27,6 +34,10 @@ All notable changes to printpdf are documented in this file. The format follows
 - `PdfPage::to_svg` draws images with the same position, size and rotation as the PDF (#334).
 - Parsing a PDF and saving it again, and `optimize_images`, keep `/Interpolate true` of an image. Before, it was written as `false` (#336).
 - PDF/A files no longer contain images with `/Interpolate true`, which PDF/A does not allow. It is written as `false`, with a warning. Before, images of a parsed PDF that are kept as they are could have it (#336).
+- Images in `BGR8`, `BGRA8`, `RGBA16` and float formats are encoded with the right channel order and with their alpha channel in the combined `/SMask`, and float samples are clamped and scaled instead of written as raw bytes. Before, these formats could come out with swapped colors or without their alpha.
+- Soft masks with LZW or RunLength compression now compress the alpha samples instead of the color samples.
+- ICC output intents write `/Range` with one `0 1` pair per component instead of always four pairs.
+- Base64 data URLs are decoded consistently for fonts and `<img>` sources in `from_html`.
 
 ## 0.14.0 - 2026-12-19
 
