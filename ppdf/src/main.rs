@@ -13,6 +13,7 @@
 mod binaries;
 mod pages;
 
+use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use printpdf::{
     Base64OrRaw, GeneratePdfOptions, ImageOptimizationOptions, OutputImageFormat, PdfDocument,
@@ -89,8 +90,7 @@ enum Cmd {
 }
 
 fn parse_preflight_profile(name: &str) -> Result<PreflightProfile, String> {
-    PreflightProfile::from_name(name)
-        .ok_or_else(|| format!("unknown profile {name:?}; expected one of: {}", PreflightProfile::ALL.map(|p| p.name()).join(", ")))
+    PreflightProfile::from_name(name).ok_or_else(|| format!("unknown profile {name:?}"))
 }
 
 #[derive(Args)]
@@ -98,7 +98,12 @@ struct CheckArgs {
     /// Input PDF ("-" or none: stdin)
     input: Option<PathBuf>,
     /// The rules to apply
-    #[arg(long, value_parser = parse_preflight_profile, default_value = "general")]
+    #[arg(
+        long,
+        default_value = "general",
+        value_parser = PossibleValuesParser::new(PreflightProfile::ALL.map(|p| p.name()))
+            .try_map(|name| parse_preflight_profile(&name))
+    )]
     profile: PreflightProfile,
     /// Print the report as JSON
     #[arg(long)]
