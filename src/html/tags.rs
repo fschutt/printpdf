@@ -89,166 +89,154 @@ impl DocumentTags {
         // the structure tree gives it (the language of its element, or of the document).
         let mut lang_of: Vec<Option<String>> = vec![None; count];
         let mut said_of: Vec<Option<String>> = vec![None; count];
-        let mut done = vec![false; count];
+
         let mut figure: Vec<bool> = Vec::new();
+        crate::html::dom::for_each_node_top_down(dom, |n, parent| {
+            let i = n.index();
+            let around = parent.and_then(|p| element_of.get(p).copied().flatten());
+            let kind = node_type(n);
+            let head = matches!(kind, Some(NodeType::Head))
+                || parent.is_some_and(|p| in_head.get(p).copied().unwrap_or(false));
+            let thead = match kind {
+                Some(NodeType::THead) => true,
+                Some(NodeType::Table) => false,
+                _ => parent.is_some_and(|p| in_thead.get(p).copied().unwrap_or(false)),
+            };
+            let attrs = attributes(n);
+            let own_lang = attrs.iter().find_map(|a| match a {
+                AttributeType::Lang(l) if !l.as_str().trim().is_empty() => {
+                    Some(l.as_str().trim().to_string())
+                }
+                _ => None,
+            });
+            let language = own_lang
+                .clone()
+                .or_else(|| parent.and_then(|p| lang_of.get(p).cloned().flatten()));
+            let said = parent.and_then(|p| said_of.get(p).cloned().flatten());
+            // A new element says its language when it differs from the one it would be
+            // read in: the language of the element around it, or of the document.
+            let lang = language.clone().filter(|l| Some(l) != said.as_ref());
 
-        for start in 0..count {
-            // The ancestors of `start` not worked out yet, innermost first.
-            let mut chain = Vec::new();
-            let mut node = Some(NodeId::new(start));
-            while let Some(n) = node {
-                if done.get(n.index()).copied().unwrap_or(true) {
-                    break;
-                }
-                chain.push(n);
-                node = parent_of(n);
-            }
-            // Outermost first, so the element of every parent exists before its children.
-            for n in chain.into_iter().rev() {
-                let i = n.index();
-                let parent = parent_of(n).map(|p| p.index());
-                let around = parent.and_then(|p| element_of.get(p).copied().flatten());
-                let kind = node_type(n);
-                let head = matches!(kind, Some(NodeType::Head))
-                    || parent.is_some_and(|p| in_head.get(p).copied().unwrap_or(false));
-                let thead = match kind {
-                    Some(NodeType::THead) => true,
-                    Some(NodeType::Table) => false,
-                    _ => parent.is_some_and(|p| in_thead.get(p).copied().unwrap_or(false)),
-                };
-                let attrs = attributes(n);
-                let own_lang = attrs.iter().find_map(|a| match a {
-                    AttributeType::Lang(l) if !l.as_str().trim().is_empty() => {
-                        Some(l.as_str().trim().to_string())
+            let mut element = around;
+            if !head {
+                let mut add = |tree: &mut StructureTree, mut e: StructElement| {
+                    if e.lang.is_none() {
+                        e.lang.clone_from(&lang);
                     }
-                    _ => None,
-                });
-                let language = own_lang
-                    .clone()
-                    .or_else(|| parent.and_then(|p| lang_of.get(p).cloned().flatten()));
-                let said = parent.and_then(|p| said_of.get(p).cloned().flatten());
-                // A new element says its language when it differs from the one it would be
-                // read in: the language of the element around it, or of the document.
-                let lang = language.clone().filter(|l| Some(l) != said.as_ref());
-
-                let mut element = around;
-                if !head {
-                    let mut add = |tree: &mut StructureTree, mut e: StructElement| {
-                        if e.lang.is_none() {
-                            e.lang.clone_from(&lang);
-                        }
-                        let is_figure = e.role == StructRole::Figure;
-                        let id = tree.add(e);
-                        if figure.len() <= id.0 {
-                            figure.resize(id.0.saturating_add(1), false);
-                        }
-                        if let Some(f) = figure.get_mut(id.0) {
-                            *f = is_figure;
-                        }
-                        id
-                    };
-                    match kind {
-                        Some(NodeType::Html) => tree.lang.clone_from(&own_lang),
-                        Some(NodeType::Li | NodeType::MenuItem) => {
-                            let item = add(tree, StructElement::new(StructRole::LI, around));
-                            element = Some(add(tree, StructElement::new(StructRole::LBody, Some(item))));
-                        }
-                        Some(NodeType::Th) => {
-                            let scope = attrs
-                                .iter()
-                                .find_map(|a| match a {
-                                    AttributeType::Scope(s) => scope_of(s.as_str()),
-                                    _ => None,
-                                })
-                                .unwrap_or(
-                                    if thead
-                                        || !parent
-                                            .and_then(|p| row_has_data.get(p).copied())
-                                            .unwrap_or(false)
-                                    {
-                                        TableScope::Column
-                                    } else {
-                                        TableScope::Row
-                                    },
-                                );
-                            let mut cell = StructElement::new(StructRole::TH, around);
-                            cell.scope = Some(scope);
-                            spans(&mut cell, attrs);
-                            element = Some(add(tree, cell));
-                        }
-                        Some(NodeType::Td) => {
-                            let mut cell = StructElement::new(StructRole::TD, around);
-                            spans(&mut cell, attrs);
-                            element = Some(add(tree, cell));
-                        }
-                        Some(NodeType::A) => {
-                            let has_href = attrs.iter().any(|a| {
-                                matches!(a, AttributeType::Href(h) if !h.as_str().trim().is_empty())
-                            });
-                            if has_href {
-                                element = Some(add(tree, StructElement::new(StructRole::Link, around)));
-                            }
-                        }
-                        Some(NodeType::Image(_)) => match text_attribute(attrs, Attr::Alt) {
-                            // `alt=""`: the picture is decoration.
-                            Some(alt) if alt.is_empty() => {}
-                            Some(alt) => {
-                                element = Some(add(
-                                    tree,
-                                    StructElement::new(StructRole::Figure, around).with_alt(alt),
-                                ));
-                            }
-                            None => {
-                                warnings.push(PdfWarnMsg::warning(
-                                    0,
-                                    0,
-                                    "an <img> has no alt attribute: its figure has no alternative \
-                                     text"
-                                        .to_string(),
-                                ));
-                                element = Some(add(tree, StructElement::new(StructRole::Figure, around)));
-                            }
-                        },
-                        Some(NodeType::Svg) => {
-                            let mut e = StructElement::new(StructRole::Figure, around);
-                            e.alt = text_attribute(attrs, Attr::AriaLabel)
-                                .or_else(|| text_attribute(attrs, Attr::Title))
-                                .filter(|t| !t.is_empty());
-                            element = Some(add(tree, e));
-                        }
-                        Some(other) => {
-                            if let Some(role) = role_of(other) {
-                                element = Some(add(tree, StructElement::new(role, around)));
-                            }
-                        }
-                        None => {}
+                    let is_figure = e.role == StructRole::Figure;
+                    let id = tree.add(e);
+                    if figure.len() <= id.0 {
+                        figure.resize(id.0.saturating_add(1), false);
                     }
-                }
-                if let Some(slot) = element_of.get_mut(i) {
-                    *slot = if head { None } else { element };
-                }
-                let said = if matches!(kind, Some(NodeType::Html)) || element != around {
-                    language.clone()
-                } else {
-                    said
+                    if let Some(f) = figure.get_mut(id.0) {
+                        *f = is_figure;
+                    }
+                    id
                 };
-                if let Some(slot) = said_of.get_mut(i) {
-                    *slot = said;
-                }
-                if let Some(slot) = lang_of.get_mut(i) {
-                    *slot = language;
-                }
-                if let Some(slot) = in_head.get_mut(i) {
-                    *slot = head;
-                }
-                if let Some(slot) = in_thead.get_mut(i) {
-                    *slot = thead;
-                }
-                if let Some(slot) = done.get_mut(i) {
-                    *slot = true;
+                match kind {
+                    Some(NodeType::Html) => tree.lang.clone_from(&own_lang),
+                    Some(NodeType::Li | NodeType::MenuItem) => {
+                        let item = add(tree, StructElement::new(StructRole::LI, around));
+                        element = Some(add(
+                            tree,
+                            StructElement::new(StructRole::LBody, Some(item)),
+                        ));
+                    }
+                    Some(NodeType::Th) => {
+                        let scope = attrs
+                            .iter()
+                            .find_map(|a| match a {
+                                AttributeType::Scope(s) => scope_of(s.as_str()),
+                                _ => None,
+                            })
+                            .unwrap_or(
+                                if thead
+                                    || !parent
+                                        .and_then(|p| row_has_data.get(p).copied())
+                                        .unwrap_or(false)
+                                {
+                                    TableScope::Column
+                                } else {
+                                    TableScope::Row
+                                },
+                            );
+                        let mut cell = StructElement::new(StructRole::TH, around);
+                        cell.scope = Some(scope);
+                        spans(&mut cell, attrs);
+                        element = Some(add(tree, cell));
+                    }
+                    Some(NodeType::Td) => {
+                        let mut cell = StructElement::new(StructRole::TD, around);
+                        spans(&mut cell, attrs);
+                        element = Some(add(tree, cell));
+                    }
+                    Some(NodeType::A) => {
+                        let has_href = attrs.iter().any(|a| {
+                            matches!(a, AttributeType::Href(h) if !h.as_str().trim().is_empty())
+                        });
+                        if has_href {
+                            element = Some(add(tree, StructElement::new(StructRole::Link, around)));
+                        }
+                    }
+                    Some(NodeType::Image(_)) => match text_attribute(attrs, Attr::Alt) {
+                        // `alt=""`: the picture is decoration.
+                        Some(alt) if alt.is_empty() => {}
+                        Some(alt) => {
+                            element = Some(add(
+                                tree,
+                                StructElement::new(StructRole::Figure, around).with_alt(alt),
+                            ));
+                        }
+                        None => {
+                            warnings.push(PdfWarnMsg::warning(
+                                0,
+                                0,
+                                "an <img> has no alt attribute: its figure has no alternative \
+                                 text"
+                                    .to_string(),
+                            ));
+                            element = Some(add(
+                                tree,
+                                StructElement::new(StructRole::Figure, around),
+                            ));
+                        }
+                    },
+                    Some(NodeType::Svg) => {
+                        let mut e = StructElement::new(StructRole::Figure, around);
+                        e.alt = text_attribute(attrs, Attr::AriaLabel)
+                            .or_else(|| text_attribute(attrs, Attr::Title))
+                            .filter(|t| !t.is_empty());
+                        element = Some(add(tree, e));
+                    }
+                    Some(other) => {
+                        if let Some(role) = role_of(other) {
+                            element = Some(add(tree, StructElement::new(role, around)));
+                        }
+                    }
+                    None => {}
                 }
             }
-        }
+            if let Some(slot) = element_of.get_mut(i) {
+                *slot = if head { None } else { element };
+            }
+            let said = if matches!(kind, Some(NodeType::Html)) || element != around {
+                language.clone()
+            } else {
+                said
+            };
+            if let Some(slot) = said_of.get_mut(i) {
+                *slot = said;
+            }
+            if let Some(slot) = lang_of.get_mut(i) {
+                *slot = language;
+            }
+            if let Some(slot) = in_head.get_mut(i) {
+                *slot = head;
+            }
+            if let Some(slot) = in_thead.get_mut(i) {
+                *slot = thead;
+            }
+        });
         Self { element_of, figure }
     }
 

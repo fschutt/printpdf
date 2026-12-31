@@ -70,9 +70,6 @@ base64 = "0.23.1"
 glyph-names = "0.2"
 # The `macintosh` (Mac OS Roman) table, for the encodings of simple fonts. Allsorts depends on it already.
 encoding_rs = "0.8"
-# 0.2, not 0.1: lopdf 0.44 pulls weezl ^0.2, so a 0.1 pin here linked a second copy of
-# the LZW coder into every consumer graph. The API printpdf uses is identical in 0.2.
-weezl = "0.2"
 serde = { version = "1" }
 serde_derive = { version = "1" }
 flate2 = "1.0.35"                                       # Flate streams of images and PDF/A checks
@@ -92,7 +89,7 @@ rust-fontconfig = { version = ">=5.4, <6", default-features = false, features = 
   "std",
   "parsing",
 ], optional = true }
-xmlparser = { version = "0.13.6", default-features = false, optional = true }
+xmlparser = { version = "0.13.6", default-features = false }
 web-sys = { version = "0.3.77", optional = true, default-features = false, features = [
   "console",
   "ImageData",
@@ -186,7 +183,6 @@ text_layout_hyphenation_all = ["text_layout_hyphenation", "azul-layout/text_layo
 # HTML/CSS layout
 html = [
   "text_layout_hyphenation",
-  "dep:xmlparser",
   "dep:rust-fontconfig",
   "azul-layout/xml",
   "azul-layout/pdf",

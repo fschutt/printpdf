@@ -75,9 +75,7 @@ impl XObject {
     }
 }
 
-// The most that `ExternalStream::decompressed_content` inflates a stream to: a few bytes of zlib
-// can expand to gigabytes.
-const MAX_DECODED_STREAM_BYTES: usize = 256 * 1024 * 1024;
+use crate::limits::MAX_DECODED_STREAM_BYTES;
 
 /// An XObject kept as a raw stream: a dictionary plus bytes, painted with `Do`.
 ///
@@ -689,6 +687,9 @@ pub struct XObjectTransform {
     pub no_auto_scale: bool,
 }
 
+/// Dots per inch used when [`XObjectTransform::dpi`] is unset.
+pub(crate) const DEFAULT_IMAGE_DPI: f32 = 300.0;
+
 impl XObjectTransform {
     /// The matrices that place the XObject, in the order they apply (see the type docs).
     ///
@@ -696,7 +697,7 @@ impl XObjectTransform {
     /// scale from the unit square to the pixel size is left out.
     pub fn get_ctms(&self, wh: Option<(Px, Px)>) -> Vec<CurTransMat> {
         let mut transforms = Vec::new();
-        let dpi = self.dpi.unwrap_or(300.0);
+        let dpi = self.dpi.unwrap_or(DEFAULT_IMAGE_DPI);
 
         if let Some((w, h)) = wh {
             // PDF paints an image into a 1x1 square, so scale it to its size in points.
@@ -752,11 +753,7 @@ impl XObjectTransform {
             combined = CurTransMat::Raw(new_arr);
         }
 
-        let arr = combined.as_array();
-        format!(
-            "matrix({} {} {} {} {} {})",
-            arr[0], arr[1], arr[2], arr[3], arr[4], arr[5]
-        )
+        crate::xml::matrix(combined.as_array())
     }
 }
 

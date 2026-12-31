@@ -242,8 +242,9 @@ pub(crate) const MAX_FINDINGS: usize = 1_000;
 pub(crate) const MAX_CONTENT_BYTES: usize = 128 * 1024 * 1024;
 /// Decoded bytes of the streams that are decoded only to see that they decode.
 pub(crate) const MAX_VALIDATION_BYTES: usize = 128 * 1024 * 1024;
-/// The largest output of one stream.
-pub(crate) const MAX_STREAM_BYTES: usize = 64 * 1024 * 1024;
+pub(crate) use crate::limits::MAX_PREFLIGHT_STREAM_BYTES;
+pub(crate) use crate::limits::MAX_ANNOTATIONS_PER_PAGE;
+pub(crate) use crate::limits::MAX_NESTING_DEPTH;
 /// Content stream operators in all.
 pub(crate) const MAX_OPERATORS: usize = 20_000_000;
 
@@ -379,14 +380,11 @@ impl PreflightProfile {
     }
 
     pub(crate) fn is_pdfa(self) -> bool {
-        matches!(self, PreflightProfile::PdfA1b | PreflightProfile::PdfA2b)
+        self.conformance().is_pdfa()
     }
 
     pub(crate) fn is_pdfx(self) -> bool {
-        matches!(
-            self,
-            PreflightProfile::PdfX1a_2001 | PreflightProfile::PdfX3_2002
-        )
+        self.pdfx_identifier().is_some()
     }
 
     /// PDF/A or PDF/X. PDF/UA applies the General rules to what these profiles forbid.
@@ -400,31 +398,24 @@ impl PreflightProfile {
 
     /// Profiles that forbid transparency: PDF/A-1 and both PDF/X profiles.
     pub(crate) fn forbids_transparency(self) -> bool {
-        matches!(
-            self,
-            PreflightProfile::PdfA1b | PreflightProfile::PdfX1a_2001 | PreflightProfile::PdfX3_2002
-        )
+        !self.conformance().is_transparency_allowed()
     }
 
     /// Profiles that forbid optional content (layers).
-    ///
-    /// The profiles for which [`PdfConformance::is_layering_allowed`] is `false`.
     pub(crate) fn forbids_layers(self) -> bool {
-        self.forbids_transparency()
+        !self.conformance().is_layering_allowed()
     }
 
     /// Profiles that forbid object streams and cross-reference streams (PDF 1.5).
     pub(crate) fn forbids_compressed_structure(self) -> bool {
-        self.forbids_transparency()
+        self.base_version().is_some_and(|version| version < (1, 5))
     }
 
     /// The newest header version the standard is built on.
     pub(crate) fn base_version(self) -> Option<(u32, u32)> {
         match self {
             PreflightProfile::General | PreflightProfile::PdfUa1 => None,
-            PreflightProfile::PdfA1b => Some((1, 4)),
-            PreflightProfile::PdfA2b => Some((1, 7)),
-            PreflightProfile::PdfX1a_2001 | PreflightProfile::PdfX3_2002 => Some((1, 3)),
+            _ => Some(self.conformance().header_version()),
         }
     }
 

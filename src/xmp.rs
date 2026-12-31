@@ -94,8 +94,14 @@ impl XmpProperty {
 /// XMP namespace of the TDMRep properties (W3C TDM Reservation Protocol).
 pub const TDMREP_XMP_NAMESPACE: &str = "http://www.w3.org/ns/tdmrep/";
 
+/// Namespace of the PDF/A identification (`pdfaid`), ISO 19005.
+pub const PDFA_XMP_NAMESPACE: &str = "http://www.aiim.org/pdfa/ns/id/";
+
 /// Namespace of the PDF/UA identification (`pdfuaid`), ISO 14289-1.
 pub const PDFUA_XMP_NAMESPACE: &str = "http://www.aiim.org/pdfua/ns/id/";
+
+/// Namespace of the Dublin Core metadata properties (`dc`).
+pub const DC_XMP_NAMESPACE: &str = "http://purl.org/dc/elements/1.1/";
 
 impl XmpExtension {
     /// Creates the `tdm` properties of the W3C TDM Reservation Protocol (TDMRep).
@@ -167,7 +173,11 @@ const N_LANG: XmlName<'static> = XmlName::known("xml:lang");
 ///   `pdfaid`.
 /// - An extension with a prefix or property name that is not an XML name is left out with a
 ///   warning.
-pub(crate) fn packet(metadata: &PdfMetadata, warnings: &mut Vec<PdfWarnMsg>) -> String {
+pub(crate) fn packet(
+    metadata: &PdfMetadata,
+    claimed_pdfa_level: Option<char>,
+    warnings: &mut Vec<PdfWarnMsg>,
+) -> String {
     let info = &metadata.info;
     let conformance = &info.conformance;
     let xmp = metadata.xmp.as_ref();
@@ -186,19 +196,25 @@ pub(crate) fn packet(metadata: &PdfMetadata, warnings: &mut Vec<PdfWarnMsg>) -> 
 
     if let Some(part) = conformance.pdfa_part() {
         w.newline(6);
-        w.start(N_DESCRIPTION, &[(N_ABOUT, ""), (XmlName::known("xmlns:pdfaid"), "http://www.aiim.org/pdfa/ns/id/")]);
+        w.start(
+            N_DESCRIPTION,
+            &[
+                (N_ABOUT, ""),
+                (XmlName::known("xmlns:pdfaid"), PDFA_XMP_NAMESPACE),
+            ],
+        );
         w.newline(9);
         w.text_element(XmlName::known("pdfaid:part"), &[], &part.to_string());
         w.newline(9);
-        // Level a (and u) needs tagged structure, which is not written: the file claims b.
-        w.text_element(XmlName::known("pdfaid:conformance"), &[], "B");
+        let level = claimed_pdfa_level.unwrap_or('B').to_string();
+        w.text_element(XmlName::known("pdfaid:conformance"), &[], &level);
         w.newline(6);
         w.end();
     }
 
     let mut namespaces = vec![
         (XmlName::known("xmlns:xmp"), "http://ns.adobe.com/xap/1.0/"),
-        (XmlName::known("xmlns:dc"), "http://purl.org/dc/elements/1.1/"),
+        (XmlName::known("xmlns:dc"), DC_XMP_NAMESPACE),
         (XmlName::known("xmlns:xmpMM"), "http://ns.adobe.com/xap/1.0/mm/"),
         (XmlName::known("xmlns:pdf"), "http://ns.adobe.com/pdf/1.3/"),
     ];
@@ -379,7 +395,7 @@ mod tests {
         metadata.info.document_title = "a </dc:title> b".to_string();
         metadata.xmp = Some(XmpMetadata { extensions, ..Default::default() });
         let mut warnings = Vec::new();
-        (packet(&metadata, &mut warnings), warnings)
+        (packet(&metadata, Some('B'), &mut warnings), warnings)
     }
 
     #[test]

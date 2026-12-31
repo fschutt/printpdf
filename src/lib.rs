@@ -253,6 +253,28 @@ use std::collections::BTreeMap;
 
 use serde_derive::{Deserialize, Serialize};
 
+macro_rules! id_newtype {
+    ($(#[$meta:meta])* $name:ident) => {
+        $(#[$meta])*
+        #[derive(Debug, PartialEq, Clone, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+        #[serde(transparent)]
+        pub struct $name(pub String);
+
+        impl $name {
+            /// Creates an id from a random 32 character string.
+            pub fn new() -> Self {
+                Self(crate::utils::random_character_string_32())
+            }
+        }
+
+        impl Default for $name {
+            fn default() -> Self {
+                Self::new()
+            }
+        }
+    };
+}
+
 pub mod annotation;
 pub use annotation::*;
 pub mod attachment;
@@ -262,6 +284,8 @@ pub mod structure;
 pub use structure::{StructElement, StructId, StructRole, StructureTree, TableScope};
 // XML output with escaped values and checked names.
 pub(crate) mod xml;
+// Safety limits shared by reader, writer, renderer and preflight.
+pub(crate) mod limits;
 // Reading numbers, references and dictionaries of lopdf objects.
 pub(crate) mod object;
 // PDF text strings: UTF-16BE, UTF-8 and PDFDocEncoding.
@@ -291,6 +315,8 @@ pub mod variable_font;
 pub use variable_font::*;
 pub mod shape;
 pub use shape::*;
+#[cfg(feature = "text_layout")]
+mod glyph_runs;
 #[cfg(feature = "text_layout")]
 pub mod shape_line;
 #[cfg(feature = "text_layout")]
@@ -406,8 +432,8 @@ impl Default for GeneratePdfOptions {
     /// A4 portrait (210 x 297 mm) with no margins.
     fn default() -> Self {
         Self {
-            page_width: Some(210.0),
-            page_height: Some(297.0),
+            page_width: Some(crate::units::A4_WIDTH_MM),
+            page_height: Some(crate::units::A4_HEIGHT_MM),
             margin_top: None,
             margin_right: None,
             margin_bottom: None,
@@ -475,135 +501,57 @@ fn get_base64_substr(input: &str) -> &str {
     }
 }
 
-/// Id of a bookmark.
-///
-/// It is the key in [`PdfDocument::bookmarks`].
-///
-/// The wrapped string is the resource name used in the PDF.
-#[derive(Debug, PartialEq, Clone, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct PageAnnotId(pub String);
-
-impl PageAnnotId {
-    /// Creates an id from a random 32 character string.
-    pub fn new() -> Self {
-        Self(crate::utils::random_character_string_32())
-    }
+id_newtype! {
+    /// Id of a bookmark.
+    ///
+    /// It is the key in [`PdfDocument::bookmarks`].
+    ///
+    /// The wrapped string is the resource name used in the PDF.
+    PageAnnotId
 }
 
-impl Default for PageAnnotId {
-    fn default() -> Self {
-        Self::new()
-    }
+id_newtype! {
+    /// Id of an XObject, for [`Op::UseXobject`].
+    ///
+    /// It is the key in [`PdfResources::xobjects`]. An XObject is an image, an SVG or another
+    /// reusable drawing.
+    ///
+    /// The wrapped string is the resource name used in the PDF.
+    XObjectId
 }
 
-/// Id of an XObject, for [`Op::UseXobject`].
-///
-/// It is the key in [`PdfResources::xobjects`]. An XObject is an image, an SVG or another reusable
-/// drawing.
-///
-/// The wrapped string is the resource name used in the PDF.
-#[derive(Debug, PartialEq, Clone, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct XObjectId(pub String);
-
-impl XObjectId {
-    /// Creates an id from a random 32 character string.
-    pub fn new() -> Self {
-        Self(crate::utils::random_character_string_32())
-    }
+id_newtype! {
+    /// Id of an embedded font, for [`PdfFontHandle::External`].
+    ///
+    /// It is the key in [`PdfResources::fonts`].
+    ///
+    /// The wrapped string is the resource name used in the PDF.
+    FontId
 }
 
-impl Default for XObjectId {
-    fn default() -> Self {
-        Self::new()
-    }
+id_newtype! {
+    /// Id of a layer, for [`Op::BeginLayer`].
+    ///
+    /// A layer is an optional content group. The id is the key in [`PdfResources::layers`].
+    ///
+    /// The wrapped string is the resource name used in the PDF.
+    LayerInternalId
 }
 
-/// Id of an embedded font, for [`PdfFontHandle::External`].
-///
-/// It is the key in [`PdfResources::fonts`].
-///
-/// The wrapped string is the resource name used in the PDF.
-#[derive(Debug, PartialEq, Hash, Clone, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct FontId(pub String);
-
-impl FontId {
-    /// Creates an id from a random 32 character string.
-    pub fn new() -> Self {
-        Self(crate::utils::random_character_string_32())
-    }
+id_newtype! {
+    /// Id of an extended graphics state, for [`Op::LoadGraphicsState`].
+    ///
+    /// It is the key in [`PdfResources::extgstates`].
+    ///
+    /// The wrapped string is the resource name used in the PDF.
+    ExtendedGraphicsStateId
 }
 
-impl Default for FontId {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// Id of a layer, for [`Op::BeginLayer`].
-///
-/// A layer is an optional content group. The id is the key in [`PdfResources::layers`].
-///
-/// The wrapped string is the resource name used in the PDF.
-#[derive(Debug, PartialEq, Clone, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct LayerInternalId(pub String);
-
-impl LayerInternalId {
-    /// Creates an id from a random 32 character string.
-    pub fn new() -> Self {
-        Self(crate::utils::random_character_string_32())
-    }
-}
-
-impl Default for LayerInternalId {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// Id of an extended graphics state, for [`Op::LoadGraphicsState`].
-///
-/// It is the key in [`PdfResources::extgstates`].
-///
-/// The wrapped string is the resource name used in the PDF.
-#[derive(Debug, PartialEq, Clone, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct ExtendedGraphicsStateId(pub String);
-
-impl ExtendedGraphicsStateId {
-    /// Creates an id from a random 32 character string.
-    pub fn new() -> Self {
-        Self(crate::utils::random_character_string_32())
-    }
-}
-
-impl Default for ExtendedGraphicsStateId {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// Id of an ICC color profile.
-///
-/// The wrapped string is the resource name used in the PDF.
-#[derive(Debug, PartialEq, Clone, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct IccProfileId(pub String);
-
-impl IccProfileId {
-    /// Creates an id from a random 32 character string.
-    pub fn new() -> Self {
-        Self(crate::utils::random_character_string_32())
-    }
-}
-
-impl Default for IccProfileId {
-    fn default() -> Self {
-        Self::new()
-    }
+id_newtype! {
+    /// Id of an ICC color profile.
+    ///
+    /// The wrapped string is the resource name used in the PDF.
+    IccProfileId
 }
 
 /// A PDF document with its pages and shared resources.
@@ -889,71 +837,7 @@ impl PdfDocument {
         warnings: &mut Vec<PdfWarnMsg>,
         font_pool: Option<crate::html::SharedFontPool>,
     ) -> Result<Self, String> {
-        use crate::html::{XmlRenderOptions, PageMargins};
-        use base64::{engine::general_purpose::STANDARD, Engine as _};
-
-        let mut pdf = Self::new("PDF Document");
-
-        let mut xml_options = XmlRenderOptions::default();
-        xml_options.page_width = Mm(options.page_width.unwrap_or(210.0));
-        xml_options.page_height = Mm(options.page_height.unwrap_or(297.0));
-
-        xml_options.margins = PageMargins {
-            top: Mm(options.margin_top.unwrap_or(0.0)),
-            right: Mm(options.margin_right.unwrap_or(0.0)),
-            bottom: Mm(options.margin_bottom.unwrap_or(0.0)),
-            left: Mm(options.margin_left.unwrap_or(0.0)),
-        };
-
-        xml_options.show_page_numbers = options.show_page_numbers.unwrap_or(false);
-        xml_options.header_text = options.header_text.clone();
-        xml_options.footer_text = options.footer_text.clone();
-        xml_options.skip_first_page = options.skip_first_page.unwrap_or(false);
-
-        // Images are not copied into `xml_options`: the render looks up (and
-        // base64-decodes, and decodes) only the `<img src>` its pages draw, in
-        // `images` itself. An entry the page does not show costs nothing.
-        for (key, font) in fonts {
-            let bytes = match font {
-                Base64OrRaw::Raw(b) => b.clone(),
-                Base64OrRaw::B64(s) => STANDARD.decode(s).map_err(|e| format!("Base64 decode error: {}", e))?,
-            };
-            xml_options.fonts.insert(key.clone(), bytes);
-        }
-
-        xml_options.font_pool = font_pool;
-
-        let structure = if options.tagged.unwrap_or(false) {
-            Some(&mut pdf.structure)
-        } else {
-            None
-        };
-        match crate::html::xml_to_pdf_pages_with_images(html, &xml_options, images, warnings, structure) {
-            Ok((pages, font_data, images, bridge_res)) => {
-                // The font id matches the one the bridge wrote into the page ops.
-                for (font_hash, parsed_font) in font_data.iter() {
-                    let font_id = FontId(format!("F{}", font_hash.font_hash));
-
-                    let pdf_font = crate::font::PdfFont::new(parsed_font.clone());
-                    pdf.resources.fonts.map.insert(font_id, pdf_font);
-                }
-                // `<img>` images become image XObjects under the ids of the page's `UseXobject` ops.
-                for (_src, (xobject_id, raw_image)) in images.into_iter() {
-                    pdf.resources
-                        .xobjects
-                        .map
-                        .insert(xobject_id, crate::XObject::Image(raw_image));
-                }
-
-                // Opacity graphics states, gradient shadings and shadow XObjects that the
-                // page ops refer to.
-                bridge_res.register_into(&mut pdf.resources);
-
-                pdf.pages.extend(pages);
-                Ok(pdf)
-            }
-            Err(errs) => Err(html_conversion_failed(warnings, errs)),
-        }
+        Self::from_html_inner(html, images, fonts, options, warnings, font_pool, None)
     }
 
     /// Like [`PdfDocument::from_html`], and also returns debug information about the display
@@ -979,14 +863,36 @@ impl PdfDocument {
         warnings: &mut Vec<PdfWarnMsg>,
         font_pool: Option<crate::html::SharedFontPool>,
     ) -> Result<(Self, crate::html::PdfDebugInfo), String> {
-        use crate::html::{XmlRenderOptions, PageMargins};
-        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        let mut debug_info = crate::html::PdfDebugInfo::default();
+        let pdf = Self::from_html_inner(
+            html,
+            images,
+            fonts,
+            options,
+            warnings,
+            font_pool,
+            Some(&mut debug_info),
+        )?;
+        Ok((pdf, debug_info))
+    }
+
+    #[cfg(feature = "html")]
+    fn from_html_inner(
+        html: &str,
+        images: &BTreeMap<String, Base64OrRaw>,
+        fonts: &BTreeMap<String, Base64OrRaw>,
+        options: &GeneratePdfOptions,
+        warnings: &mut Vec<PdfWarnMsg>,
+        font_pool: Option<crate::html::SharedFontPool>,
+        debug: Option<&mut crate::html::PdfDebugInfo>,
+    ) -> Result<Self, String> {
+        use crate::html::{PageMargins, XmlRenderOptions};
 
         let mut pdf = Self::new("PDF Document");
 
         let mut xml_options = XmlRenderOptions::default();
-        xml_options.page_width = Mm(options.page_width.unwrap_or(210.0));
-        xml_options.page_height = Mm(options.page_height.unwrap_or(297.0));
+        xml_options.page_width = Mm(options.page_width.unwrap_or(crate::units::A4_WIDTH_MM));
+        xml_options.page_height = Mm(options.page_height.unwrap_or(crate::units::A4_HEIGHT_MM));
 
         xml_options.margins = PageMargins {
             top: Mm(options.margin_top.unwrap_or(0.0)),
@@ -1004,33 +910,45 @@ impl PdfDocument {
         // base64-decodes, and decodes) only the `<img src>` its pages draw, in
         // `images` itself. An entry the page does not show costs nothing.
         for (key, font) in fonts {
-            let bytes = match font {
-                Base64OrRaw::Raw(b) => b.clone(),
-                Base64OrRaw::B64(s) => STANDARD.decode(s).map_err(|e| format!("Base64 decode error: {}", e))?,
-            };
+            let bytes = font.decode_bytes().map_err(|e| format!("Base64 decode error: {e}"))?;
             xml_options.fonts.insert(key.clone(), bytes);
         }
 
         xml_options.font_pool = font_pool;
 
-        match crate::html::xml_to_pdf_pages_debug_with_images(html, &xml_options, images, warnings) {
-            Ok((pages, font_data, debug_info, bridge_res, images)) => {
-                for (font_hash, parsed_font) in font_data.iter() {
+        let structure = options.tagged.unwrap_or(false).then_some(&mut pdf.structure);
+        let result = crate::html::xml_to_pdf_pages_inner(
+            html,
+            &xml_options,
+            images,
+            warnings,
+            structure,
+            debug,
+        );
+        match result {
+            Ok(rendered) => {
+                // The font id matches the one the bridge wrote into the page ops.
+                for (font_hash, parsed_font) in rendered.font_data.iter() {
                     let font_id = FontId(format!("F{}", font_hash.font_hash));
+
                     let pdf_font = crate::font::PdfFont::new(parsed_font.clone());
                     pdf.resources.fonts.map.insert(font_id, pdf_font);
                 }
-                for (_src, (xobject_id, raw_image)) in images.into_iter() {
+                // `<img>` images become image XObjects under the ids of the page's
+                // `UseXobject` ops.
+                for (_src, (xobject_id, raw_image)) in rendered.images.into_iter() {
                     pdf.resources
                         .xobjects
                         .map
                         .insert(xobject_id, crate::XObject::Image(raw_image));
                 }
 
-                bridge_res.register_into(&mut pdf.resources);
+                // Opacity graphics states, gradient shadings and shadow XObjects that the
+                // page ops refer to.
+                rendered.bridge_res.register_into(&mut pdf.resources);
 
-                pdf.pages.extend(pages);
-                Ok((pdf, debug_info))
+                pdf.pages.extend(rendered.pages);
+                Ok(pdf)
             }
             Err(errs) => Err(html_conversion_failed(warnings, errs)),
         }

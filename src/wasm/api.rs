@@ -124,21 +124,32 @@ where
     T: serde::Serialize,
     Q: serde::Deserialize<'a>,
 {
-    serde_json::to_string(&match serde_json::from_str::<Q>(input) {
-        Ok(input) => match (f)(input) {
-            Ok(o) => PdfApiReturn {
-                status: 0,
-                data: StatusOrData::Ok(o),
-            },
-            Err(e) => PdfApiReturn {
-                status: 2,
-                data: StatusOrData::Error(e),
-            },
+    match serde_json::from_str::<Q>(input) {
+        Ok(input) => api_response((f)(input)),
+        Err(e) => api_error(1, format!("failed to deserialize input: {e}")),
+    }
+}
+
+/// Serializes a function result as a status 0 or status 2 envelope.
+fn api_response<T: serde::Serialize>(result: Result<T, String>) -> String {
+    let response = match result {
+        Ok(data) => PdfApiReturn {
+            status: 0,
+            data: StatusOrData::Ok(data),
         },
         Err(e) => PdfApiReturn {
-            status: 1,
-            data: StatusOrData::Error(format!("failed to deserialize input: {e}")),
+            status: 2,
+            data: StatusOrData::Error(e),
         },
+    };
+    serde_json::to_string(&response).unwrap_or_else(|e| output_serialization_error_envelope(&e))
+}
+
+/// Serializes an error envelope with the given status.
+fn api_error(status: usize, message: String) -> String {
+    serde_json::to_string(&PdfApiReturn::<()> {
+        status,
+        data: StatusOrData::Error(message),
     })
     .unwrap_or_else(|e| output_serialization_error_envelope(&e))
 }
@@ -212,23 +223,8 @@ where
     Q: for<'de> serde::Deserialize<'de>,
 {
     match serde_json::from_str::<Q>(input) {
-        Ok(input_obj) => match f(input_obj).await {
-            Ok(data) => serde_json::to_string(&PdfApiReturn {
-                status: 0,
-                data: StatusOrData::Ok(data),
-            })
-            .unwrap_or_else(|e| output_serialization_error_envelope(&e)),
-            Err(e) => serde_json::to_string(&PdfApiReturn {
-                status: 2,
-                data: StatusOrData::<T>::Error(e),
-            })
-            .unwrap_or_else(|e| output_serialization_error_envelope(&e)),
-        },
-        Err(e) => serde_json::to_string(&PdfApiReturn {
-            status: 1,
-            data: StatusOrData::<T>::Error(format!("failed to deserialize input: {}", e)),
-        })
-        .unwrap_or_else(|e| output_serialization_error_envelope(&e)),
+        Ok(input_obj) => api_response(f(input_obj).await),
+        Err(e) => api_error(1, format!("failed to deserialize input: {}", e)),
     }
 }
 

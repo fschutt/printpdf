@@ -13,6 +13,7 @@ use super::util::{
 };
 use super::{ua, xmp};
 use super::{Loc, PreflightProfile, Run, Severity};
+use super::MAX_ANNOTATIONS_PER_PAGE;
 
 /// The filter names that PDF defines for streams.
 const KNOWN_FILTERS: [&[u8]; 10] = [
@@ -37,8 +38,6 @@ const ABBREVIATED_FILTERS: [&[u8]; 8] = [
 const MAX_PAGE_UNITS: f64 = 14_400.0;
 /// Page boxes smaller than this are beyond the limit of Acrobat.
 const MIN_PAGE_UNITS: f64 = 3.0;
-/// The most annotations of a page whose appearance streams are walked.
-const MAX_ANNOTATIONS: usize = 10_000;
 /// The most dangling references that are reported one by one.
 const MAX_DANGLING_REPORTED: usize = 25;
 
@@ -735,7 +734,7 @@ fn inspect_stream(run: &mut Run<'_>, holder: Option<ObjectId>, s: &Stream) {
 fn strict_flate(run: &mut Run<'_>, s: &Stream) -> Result<(), String> {
     use std::io::Read;
 
-    let cap = run.validation_left.min(super::MAX_STREAM_BYTES);
+    let cap = run.validation_left.min(super::MAX_PREFLIGHT_STREAM_BYTES);
     let mut decoder = flate2::read::ZlibDecoder::new(s.content.as_slice());
     let mut buf = [0u8; 16 * 1024];
     let mut total = 0usize;
@@ -1179,7 +1178,7 @@ fn check_annotations<'a>(
     let Some(annots) = look(doc, page, "Annots").array() else {
         return;
     };
-    for annot in annots.iter().take(MAX_ANNOTATIONS) {
+    for annot in annots.iter().take(MAX_ANNOTATIONS_PER_PAGE) {
         let Some(d) = resolve(doc, annot).dict() else {
             continue;
         };

@@ -121,6 +121,26 @@ pub const OP_PATH_CONST_CLIP_EO: &str = "W*";
 /// An axis aligned rectangle with the corner closest to the page origin at `(x, y)`.
 ///
 /// The origin of a page is its bottom left corner and y points up. Drawn with
+/// A filled axis-aligned rectangle `width` by `height` at `(x, y)` in PDF points.
+pub(crate) fn rect_polygon_pt(x: f32, y: f32, width: f32, height: f32) -> Polygon {
+    let point = |px: f32, py: f32| LinePoint {
+        p: Point::new(Mm::from(Pt(px)), Mm::from(Pt(py))),
+        bezier: false,
+    };
+    Polygon {
+        rings: vec![PolygonRing {
+            points: vec![
+                point(x, y),
+                point(x + width, y),
+                point(x + width, y + height),
+                point(x, y + height),
+            ],
+        }],
+        mode: PaintMode::Fill,
+        winding_order: WindingOrder::NonZero,
+    }
+}
+
 /// [`Op::DrawRectangle`](crate::Op::DrawRectangle), which uses `mode` and `winding_order`.
 #[derive(PartialEq, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

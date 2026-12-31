@@ -359,15 +359,7 @@ impl ToUnicodeCMap {
     /// `<0000> <FFFF>` (two-byte codes), and mappings are written as `bfchar` blocks of at most
     /// 100 entries, with targets in UTF-16BE. Codes with an empty target are left out.
     pub fn to_cmap_string(&self, font_name: &str) -> String {
-        let mut font_name_token = String::with_capacity(font_name.len());
-        for c in font_name.chars() {
-            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '+') {
-                font_name_token.push(c);
-            } else {
-                font_name_token.push_str(&format!("_{:x}", u32::from(c)));
-            }
-        }
-        let font_name = font_name_token;
+        let font_name = crate::utils::escape_name_token(font_name);
         // Header section
         let mut result = format!(
             "/CIDInit /ProcSet findresource begin\n\n12 dict begin\n\nbegincmap\n\n%!PS-Adobe-3.0 \

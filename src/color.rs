@@ -150,39 +150,35 @@ impl Color {
         }
     }
 
-    /// The color as a CSS `rgb(r, g, b)` string with values from 0 to 255. CMYK is converted with
-    /// the plain formula `(1 - c) * (1 - k)`, without a color profile.
-    pub fn get_svg_id(&self) -> String {
+    /// The color as RGB components from 0.0 to 1.0. Components are clamped to that range and
+    /// non-finite values become 0. CMYK and spot colors use the plain formula
+    /// `(1 - c) * (1 - k)` without a color profile.
+    pub fn to_rgb(&self) -> [f32; 3] {
+        let clamp = |v: f32| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
+        let cmyk_to_rgb = |c: f32, m: f32, y: f32, k: f32| {
+            let k = 1.0 - clamp(k);
+            [
+                (1.0 - clamp(c)) * k,
+                (1.0 - clamp(m)) * k,
+                (1.0 - clamp(y)) * k,
+            ]
+        };
         match self {
-            Color::Rgb(rgb) => {
-                let r = (rgb.r * 255.0).round() as u8;
-                let g = (rgb.g * 255.0).round() as u8;
-                let b = (rgb.b * 255.0).round() as u8;
-                format!("rgb({}, {}, {})", r, g, b)
-            }
-            Color::Cmyk(cmyk) => {
-                let r = (1.0 - cmyk.c) * (1.0 - cmyk.k);
-                let g = (1.0 - cmyk.m) * (1.0 - cmyk.k);
-                let b = (1.0 - cmyk.y) * (1.0 - cmyk.k);
-                let r = (r * 255.0).round() as u8;
-                let g = (g * 255.0).round() as u8;
-                let b = (b * 255.0).round() as u8;
-                format!("rgb({}, {}, {})", r, g, b)
-            }
+            Color::Rgb(rgb) => [clamp(rgb.r), clamp(rgb.g), clamp(rgb.b)],
+            Color::Cmyk(cmyk) => cmyk_to_rgb(cmyk.c, cmyk.m, cmyk.y, cmyk.k),
             Color::Greyscale(gs) => {
-                let gray = (gs.percent * 255.0).round() as u8;
-                format!("rgb({}, {}, {})", gray, gray, gray)
+                let v = clamp(gs.percent);
+                [v, v, v]
             }
-            Color::SpotColor(spot) => {
-                let r = (1.0 - spot.c) * (1.0 - spot.k);
-                let g = (1.0 - spot.m) * (1.0 - spot.k);
-                let b = (1.0 - spot.y) * (1.0 - spot.k);
-                let r = (r * 255.0).round() as u8;
-                let g = (g * 255.0).round() as u8;
-                let b = (b * 255.0).round() as u8;
-                format!("rgb({}, {}, {})", r, g, b)
-            }
+            Color::SpotColor(spot) => cmyk_to_rgb(spot.c, spot.m, spot.y, spot.k),
         }
+    }
+
+    /// The color as a CSS `rgb(r, g, b)` string with values from 0 to 255, from
+    /// [`to_rgb`](Self::to_rgb).
+    pub fn get_svg_id(&self) -> String {
+        let [r, g, b] = self.to_rgb().map(|v| (v * 255.0).round() as u8);
+        format!("rgb({}, {}, {})", r, g, b)
     }
 
     /// The ICC profile id of the color, or `None` for spot colors, which have no profile field.
@@ -194,6 +190,18 @@ impl Color {
             Color::SpotColor(_) => None,
         }
     }
+}
+
+/// Converts an azul `ColorU` (0 to 255 per channel) to an RGB [`Color`]; the alpha channel is
+/// dropped.
+#[cfg(any(feature = "html", feature = "text_layout"))]
+pub(crate) fn coloru_to_color(color: &azul_css::props::basic::ColorU) -> Color {
+    Color::Rgb(Rgb {
+        r: color.r as f32 / 255.0,
+        g: color.g as f32 / 255.0,
+        b: color.b as f32 / 255.0,
+        icc_profile: None,
+    })
 }
 
 /// A color in DeviceRGB.
@@ -357,7 +365,7 @@ pub struct IccProfile {
     /// Write an `Alternate` entry that names the matching device space, for readers that cannot
     /// use the profile.
     pub has_alternate: bool,
-    /// Write a `Range` entry of four `0 1` pairs.
+    /// Write a `Range` entry with a `0 1` pair per component (2 for Gray, 6 for RGB, 8 for CMYK).
     pub has_range: bool,
 }
 

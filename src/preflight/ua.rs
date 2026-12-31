@@ -10,24 +10,13 @@ use lopdf::{Dictionary, Document, Object, ObjectId};
 
 use super::util::{look, name_text, resolve, text_string, Look};
 use super::{xmp, Loc, Run};
+use super::{MAX_ANNOTATIONS_PER_PAGE, MAX_NESTING_DEPTH};
+use crate::structure::StructRole;
 
 /// The most structure elements that are visited.
 const MAX_ELEMENTS: usize = 1_000_000;
-/// The deepest structure tree that is followed.
-const MAX_DEPTH: usize = 256;
 /// The most steps through the role map for one type.
 const MAX_ROLE_HOPS: usize = 16;
-/// The most annotations of a page that are checked.
-const MAX_ANNOTATIONS: usize = 10_000;
-
-/// The standard structure types of ISO 32000-1, 14.8.4.
-const STANDARD_TYPES: &[&[u8]] = &[
-    b"Document", b"Part", b"Art", b"Sect", b"Div", b"BlockQuote", b"Caption", b"TOC", b"TOCI",
-    b"Index", b"NonStruct", b"Private", b"P", b"H", b"H1", b"H2", b"H3", b"H4", b"H5", b"H6",
-    b"L", b"LI", b"Lbl", b"LBody", b"Table", b"TR", b"TH", b"TD", b"THead", b"TBody", b"TFoot",
-    b"Span", b"Quote", b"Note", b"Reference", b"BibEntry", b"Code", b"Link", b"Annot", b"Ruby",
-    b"RB", b"RT", b"RP", b"Warichu", b"WT", b"WP", b"Figure", b"Formula", b"Form",
-];
 
 /// The XMP metadata: `pdfuaid:part` and `dc:title`.
 pub(super) fn check_xmp(run: &mut Run<'_>, text: &str, loc: Loc) {
@@ -126,7 +115,7 @@ fn check_structure(run: &mut Run<'_>, root_id: Option<ObjectId>, root: &Dictiona
     let role_map = look(doc, root, "RoleMap").dict();
     if let Some(map) = role_map {
         for (key, _) in map.iter() {
-            if STANDARD_TYPES.contains(&key.as_slice()) {
+            if StructRole::is_standard_name(key) {
                 run.sink.error(
                     "ua-standard-type-remapped",
                     Loc::at(None, root_id),
@@ -143,7 +132,7 @@ fn check_structure(run: &mut Run<'_>, root_id: Option<ObjectId>, root: &Dictiona
         stack.push((k, 0));
     }
     while let Some((object, depth)) = stack.pop() {
-        if depth > MAX_DEPTH {
+        if depth > MAX_NESTING_DEPTH {
             run.sink
                 .limit("the structure tree is deeper than 256 levels; deeper elements were not checked");
             continue;
@@ -240,7 +229,7 @@ fn check_element(
 fn standard_type(doc: &Document, role: &[u8], role_map: Option<&Dictionary>) -> Option<Vec<u8>> {
     let mut current = role.to_vec();
     for _ in 0..MAX_ROLE_HOPS {
-        if STANDARD_TYPES.contains(&current.as_slice()) {
+        if StructRole::is_standard_name(&current) {
             return Some(current);
         }
         let next = role_map?.get(&current).ok()?;
@@ -258,7 +247,7 @@ pub(super) fn check_page(run: &mut Run<'_>, n: usize, id: Option<ObjectId>, page
     };
     let loc = Loc::at(Some(n), id);
     let mut any = false;
-    for annot in annots.iter().take(MAX_ANNOTATIONS) {
+    for annot in annots.iter().take(MAX_ANNOTATIONS_PER_PAGE) {
         let found = resolve(doc, annot);
         let Some(d) = found.dict() else { continue };
         let subtype = look(doc, d, "Subtype").name().unwrap_or(b"");

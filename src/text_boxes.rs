@@ -224,6 +224,11 @@ impl FontRef<'_> {
     }
 }
 
+/// Ascent in em used when the font has no usable metrics.
+pub(crate) const FALLBACK_ASCENT_EM: f32 = 0.8;
+/// Descent in em (negative) used when the font has no usable metrics.
+pub(crate) const FALLBACK_DESCENT_EM: f32 = -0.2;
+
 fn advance_em(font: Option<&ParsedFont>, gid: u16) -> f32 {
     font.map(|f| crate::ops::glyph_advance_em(f, gid)).unwrap_or(0.5)
 }
@@ -231,7 +236,7 @@ fn advance_em(font: Option<&ParsedFont>, gid: u16) -> f32 {
 /// (ascent_em, descent_em) of the current font; the conventional 0.8/-0.2
 /// when no metrics are available.
 fn vertical_extent_em(font: Option<&ParsedFont>) -> (f32, f32) {
-    let Some(f) = font else { return (0.8, -0.2) };
+    let Some(f) = font else { return (FALLBACK_ASCENT_EM, FALLBACK_DESCENT_EM) };
     #[cfg(feature = "text_layout")]
     {
         let upm = f.pdf_font_metrics.units_per_em as f32;
@@ -254,7 +259,7 @@ fn vertical_extent_em(font: Option<&ParsedFont>) -> (f32, f32) {
             }
         }
     }
-    (0.8, -0.2)
+    (FALLBACK_ASCENT_EM, FALLBACK_DESCENT_EM)
 }
 
 /// The walker's text state (ISO 32000-1, 9.3).

@@ -24,7 +24,7 @@ use super::{
 use crate::{
     form_walk::{inheriting_streams, MAX_FORM_DEPTH},
     xobject::{build_dict, DictItem, FormXObject},
-    FontId, Op, PdfResources, PdfWarnMsg, Rect, XObject, XObjectId,
+    FontId, Op, PdfResources, PdfWarnMsg, Rect, XObject,
 };
 
 /// What the content that names the XObjects of a scope needs to know about that scope.

@@ -76,29 +76,10 @@ pub fn html_to_document(_input: HtmlToDocumentInput) -> Result<HtmlToDocumentOut
 }
 
 /// Like [`html_to_document`], as an async function.
-#[cfg(feature = "html")]
 pub async fn html_to_document_async(
     input: HtmlToDocumentInput,
 ) -> Result<HtmlToDocumentOutput, String> {
-    let mut warnings = Vec::new();
-    let fonts = fonts_with_registered(&input.fonts);
-    let pdf = PdfDocument::from_html(
-        &input.html,
-        &input.images,
-        &fonts,
-        &input.options,
-        &mut warnings,
-    )?;
-    Ok(HtmlToDocumentOutput { doc: pdf, warnings })
-}
-
-/// Like [`html_to_document`], as an async function; without the `html` feature this always
-/// returns an error.
-#[cfg(not(feature = "html"))]
-pub async fn html_to_document_async(
-    _input: HtmlToDocumentInput,
-) -> Result<HtmlToDocumentOutput, String> {
-    Err(ERR.to_string())
+    html_to_document(input)
 }
 
 /// Input of [`bytes_to_document`] (`Pdf_BytesToDocument`).
@@ -129,32 +110,28 @@ pub struct BytesToDocumentOutput {
 ///
 /// Returns an error when the base64 is invalid or the file cannot be parsed.
 pub fn bytes_to_document(input: BytesToDocumentInput) -> Result<BytesToDocumentOutput, String> {
-    let bytes = input
-        .bytes
-        .decode_bytes()
-        .map_err(|e| format!("failed to decode input bytes: {e}"))?;
-
+    let bytes = decode_input_bytes(&input.bytes)?;
     let mut warnings = Vec::new();
     let doc = PdfDocument::parse(&bytes, &input.options, &mut warnings)
         .map_err(|e| format!("failed to parse PDF: {e}"))?;
-
     Ok(BytesToDocumentOutput { doc, warnings })
+}
+
+fn decode_input_bytes(bytes: &Base64OrRaw) -> Result<Vec<u8>, String> {
+    bytes
+        .decode_bytes()
+        .map_err(|e| format!("failed to decode input bytes: {e}"))
 }
 
 /// Like [`bytes_to_document`], as an async function.
 pub async fn bytes_to_document_async(
     input: BytesToDocumentInput,
 ) -> Result<BytesToDocumentOutput, String> {
-    let bytes = input
-        .bytes
-        .decode_bytes()
-        .map_err(|e| format!("failed to decode input bytes: {e}"))?;
-
+    let bytes = decode_input_bytes(&input.bytes)?;
     let mut warnings = Vec::new();
     let doc = PdfDocument::parse_async(&bytes, &input.options, &mut warnings)
         .await
         .map_err(|e| format!("failed to parse PDF: {e}"))?;
-
     Ok(BytesToDocumentOutput { doc, warnings })
 }
 
@@ -188,17 +165,21 @@ pub struct DocumentToBytesOutput {
 /// Never returns an error; problems are reported as warnings.
 pub fn document_to_bytes(input: DocumentToBytesInput) -> Result<DocumentToBytesOutput, String> {
     let mut warnings = Vec::new();
-    let return_byte_array = input.return_byte_array;
     let bytes = input.doc.save(&input.options, &mut warnings);
+    Ok(document_to_bytes_output(bytes, input.return_byte_array, warnings))
+}
 
-    Ok(DocumentToBytesOutput {
-        bytes: if return_byte_array {
-            Base64OrRaw::Raw(bytes)
-        } else {
-            Base64OrRaw::B64(base64::prelude::BASE64_STANDARD.encode(&bytes))
-        },
-        warnings,
-    })
+fn document_to_bytes_output(
+    bytes: Vec<u8>,
+    return_byte_array: bool,
+    warnings: Vec<PdfWarnMsg>,
+) -> DocumentToBytesOutput {
+    let bytes = if return_byte_array {
+        Base64OrRaw::Raw(bytes)
+    } else {
+        Base64OrRaw::B64(base64::prelude::BASE64_STANDARD.encode(&bytes))
+    };
+    DocumentToBytesOutput { bytes, warnings }
 }
 
 /// Like [`document_to_bytes`], as an async function.
@@ -206,17 +187,8 @@ pub async fn document_to_bytes_async(
     input: DocumentToBytesInput,
 ) -> Result<DocumentToBytesOutput, String> {
     let mut warnings = Vec::new();
-    let return_byte_array = input.return_byte_array;
     let bytes = input.doc.save_async(&input.options, &mut warnings).await;
-
-    Ok(DocumentToBytesOutput {
-        bytes: if return_byte_array {
-            Base64OrRaw::Raw(bytes)
-        } else {
-            Base64OrRaw::B64(base64::prelude::BASE64_STANDARD.encode(&bytes))
-        },
-        warnings,
-    })
+    Ok(document_to_bytes_output(bytes, input.return_byte_array, warnings))
 }
 
 /// Input of [`resources_for_page`] (`Pdf_ResourcesForPage`).

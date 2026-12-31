@@ -236,6 +236,64 @@ pub enum StructRole {
 }
 
 impl StructRole {
+    /// Every standard structure type of ISO 32000-1, 14.8.4, in declaration order.
+    pub const ALL: &'static [StructRole] = &[
+        StructRole::Document,
+        StructRole::Part,
+        StructRole::Art,
+        StructRole::Sect,
+        StructRole::Div,
+        StructRole::BlockQuote,
+        StructRole::Caption,
+        StructRole::TOC,
+        StructRole::TOCI,
+        StructRole::Index,
+        StructRole::NonStruct,
+        StructRole::Private,
+        StructRole::P,
+        StructRole::H,
+        StructRole::H1,
+        StructRole::H2,
+        StructRole::H3,
+        StructRole::H4,
+        StructRole::H5,
+        StructRole::H6,
+        StructRole::L,
+        StructRole::LI,
+        StructRole::Lbl,
+        StructRole::LBody,
+        StructRole::Table,
+        StructRole::TR,
+        StructRole::TH,
+        StructRole::TD,
+        StructRole::THead,
+        StructRole::TBody,
+        StructRole::TFoot,
+        StructRole::Span,
+        StructRole::Quote,
+        StructRole::Note,
+        StructRole::Reference,
+        StructRole::BibEntry,
+        StructRole::Code,
+        StructRole::Link,
+        StructRole::Annot,
+        StructRole::Ruby,
+        StructRole::RB,
+        StructRole::RT,
+        StructRole::RP,
+        StructRole::Warichu,
+        StructRole::WT,
+        StructRole::WP,
+        StructRole::Figure,
+        StructRole::Formula,
+        StructRole::Form,
+    ];
+
+    /// Whether `name` is the name of a standard structure type.
+    pub(crate) fn is_standard_name(name: &[u8]) -> bool {
+        Self::ALL.iter().any(|role| role.name().as_bytes() == name)
+    }
+
     /// The name of the type, written as `/S`.
     pub fn name(self) -> &'static str {
         use StructRole::*;
@@ -1032,5 +1090,27 @@ mod tests {
             .collect();
         assert_eq!(roles, vec![b"P".to_vec(), b"H1".to_vec()]);
         assert!(warnings.iter().any(|w| w.msg.contains("own ancestor")));
+    }
+
+    #[test]
+    fn all_contains_every_standard_role() {
+        use StructRole::*;
+        let expected = [
+            Document, Part, Art, Sect, Div, BlockQuote, Caption, TOC, TOCI, Index, NonStruct,
+            Private, P, H, H1, H2, H3, H4, H5, H6, L, LI, Lbl, LBody, Table, TR, TH, TD, THead,
+            TBody, TFoot, Span, Quote, Note, Reference, BibEntry, Code, Link, Annot, Ruby, RB,
+            RT, RP, Warichu, WT, WP, Figure, Formula, Form,
+        ];
+        assert_eq!(StructRole::ALL, &expected);
+        // Adding an enum variant makes this match fail to compile until it is covered here.
+        for &role in StructRole::ALL {
+            match role {
+                Document | Part | Art | Sect | Div | BlockQuote | Caption | TOC | TOCI
+                | Index | NonStruct | Private | P | H | H1 | H2 | H3 | H4 | H5 | H6 | L | LI
+                | Lbl | LBody | Table | TR | TH | TD | THead | TBody | TFoot | Span | Quote
+                | Note | Reference | BibEntry | Code | Link | Annot | Ruby | RB | RT | RP
+                | Warichu | WT | WP | Figure | Formula | Form => {}
+            }
+        }
     }
 }

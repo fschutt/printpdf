@@ -254,6 +254,24 @@ pub fn decode_tj_operands(operands: &[Object], to_unicode: Option<&impl CMap>) -
     items
 }
 
+/// Splits a PDF string into glyph ids using the convention of this module: an even length of
+/// at least two bytes is two-byte big-endian codes, anything else one-byte codes.
+fn decode_glyph_ids(bytes: &[u8]) -> Vec<Codepoint> {
+    if bytes.len() >= 2 && bytes.len().is_multiple_of(2) {
+        bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&[hi, lo]| Codepoint::new(u16::from_be_bytes([hi, lo]), 0.0))
+            .collect()
+    } else {
+        bytes
+            .iter()
+            .map(|&byte| Codepoint::new(byte as u16, 0.0))
+            .collect()
+    }
+}
+
 /// Decodes the operands of a `TJ` operator to glyph ids, without looking up any text.
 ///
 /// Strings become [`TextItem::GlyphIds`] and numbers become [`TextItem::Offset`]; other
@@ -263,79 +281,35 @@ pub fn decode_tj_operands(operands: &[Object], to_unicode: Option<&impl CMap>) -
 pub fn decode_tj_operands_as_glyph_ids(operands: &[Object]) -> Vec<TextItem> {
     let mut items = Vec::new();
     let mut current_glyphs = Vec::new();
-    
+    let flush = |items: &mut Vec<TextItem>, glyphs: &mut Vec<Codepoint>| {
+        if !glyphs.is_empty() {
+            items.push(TextItem::GlyphIds(std::mem::take(glyphs)));
+        }
+    };
     for obj in operands {
         match obj {
-            Object::String(bytes, _) => {
-                // Extract glyph IDs from the byte string
-                // For CID fonts, each glyph is typically 2 bytes (big-endian u16)
-                // For simple fonts, each byte is a glyph ID
-                if bytes.len() >= 2 && bytes.len() % 2 == 0 {
-                    // Assume CID font (2 bytes per glyph)
-                    for chunk in bytes.chunks_exact(2) {
-                        if let [hi, lo] = *chunk {
-                            let gid = u16::from_be_bytes([hi, lo]);
-                            current_glyphs.push(Codepoint::new(gid, 0.0));
-                        }
-                    }
-                } else {
-                    // Simple font (1 byte per glyph)
-                    for &byte in bytes {
-                        current_glyphs.push(Codepoint::new(byte as u16, 0.0));
-                    }
-                }
-            }
+            Object::String(bytes, _) => current_glyphs.extend(decode_glyph_ids(bytes)),
             Object::Integer(i) => {
-                // Offset in thousandths of an em
-                if !current_glyphs.is_empty() {
-                    // Flush current glyphs before adding offset
-                    items.push(TextItem::GlyphIds(std::mem::take(&mut current_glyphs)));
-                }
+                flush(&mut items, &mut current_glyphs);
                 items.push(TextItem::Offset(*i as f32));
             }
             Object::Real(r) => {
-                if !current_glyphs.is_empty() {
-                    items.push(TextItem::GlyphIds(std::mem::take(&mut current_glyphs)));
-                }
+                flush(&mut items, &mut current_glyphs);
                 items.push(TextItem::Offset(*r as f32));
             }
-            _ => {
-                // Ignore unsupported types
-            }
+            _ => {}
         }
     }
-    
-    // Flush remaining glyphs
-    if !current_glyphs.is_empty() {
-        items.push(TextItem::GlyphIds(current_glyphs));
-    }
-    
+    flush(&mut items, &mut current_glyphs);
     items
 }
 
 /// Decodes the string of a `Tj` operator to glyph ids, with the same length rule as
 /// [`decode_tj_operands_as_glyph_ids`]. An empty string gives no items.
 pub fn decode_tj_string_as_glyph_ids(bytes: &[u8]) -> Vec<TextItem> {
-    let mut glyphs = Vec::new();
-    
-    // Extract glyph IDs from the byte string
-    if bytes.len() >= 2 && bytes.len().is_multiple_of(2) {
-        // Assume CID font (2 bytes per glyph)
-        for chunk in bytes.chunks_exact(2) {
-            if let [hi, lo] = *chunk {
-                let gid = u16::from_be_bytes([hi, lo]);
-                glyphs.push(Codepoint::new(gid, 0.0));
-            }
-        }
-    } else {
-        // Simple font (1 byte per glyph)
-        for &byte in bytes {
-            glyphs.push(Codepoint::new(byte as u16, 0.0));
-        }
-    }
-    
+    let glyphs = decode_glyph_ids(bytes);
     if glyphs.is_empty() {
-        vec![]
+        Vec::new()
     } else {
         vec![TextItem::GlyphIds(glyphs)]
     }

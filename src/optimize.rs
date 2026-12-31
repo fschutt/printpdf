@@ -240,8 +240,7 @@ impl FontText {
                 to_unicode: ToUnicodeCMap { mappings },
             });
         }
-        let (_, cmap) = doc.dereference(font.get(b"ToUnicode").ok()?).ok()?;
-        let cmap = cmap.as_stream().ok()?;
+        let cmap = crate::object::stream(doc, font.get(b"ToUnicode").ok()?)?;
         let bytes = match cmap.decompressed_content_with_limit(MAX_CMAP_STREAM_BYTES) {
             Ok(bytes) => bytes,
             // A stream that inflates past the limit is not read.
@@ -278,8 +277,7 @@ fn page_fonts(
         let Some(font_dict) = resources
             .get(b"Font")
             .ok()
-            .and_then(|fonts| doc.dereference(fonts).ok())
-            .and_then(|(_, fonts)| fonts.as_dict().ok())
+            .and_then(|fonts| crate::object::dict(doc, fonts))
         else {
             continue;
         };

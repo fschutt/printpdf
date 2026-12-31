@@ -63,24 +63,11 @@ use crate::{
     graphics::Rect, Color, DictItem, ExtendedGraphicsState, Op, PdfResources, Shading,
 };
 
-/// Id of a pattern in the document's resources, as returned by `PdfDocument::add_pattern`.
-///
-/// The wrapped string is the resource name used in the PDF.
-#[derive(Debug, PartialEq, Clone, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct PatternId(pub String);
-
-impl PatternId {
-    /// Creates a new random id.
-    pub fn new() -> Self {
-        Self(crate::utils::random_character_string_32())
-    }
-}
-
-impl Default for PatternId {
-    fn default() -> Self {
-        Self::new()
-    }
+id_newtype! {
+    /// Id of a pattern in the document's resources, as returned by `PdfDocument::add_pattern`.
+    ///
+    /// The wrapped string is the resource name used in the PDF.
+    PatternId
 }
 
 /// Where the color of a tiling pattern comes from (`/PaintType`, ISO 32000-1, 8.7.3.2).
@@ -256,7 +243,7 @@ impl Pattern {
                 let mut count = 0.0f32;
                 for op in ops {
                     if let Op::SetFillColor { col } | Op::SetOutlineColor { col } = op {
-                        let rgb = color_to_rgb(col);
+                        let rgb = col.to_rgb();
                         for (total, part) in sum.iter_mut().zip(rgb) {
                             *total += part;
                         }
@@ -277,30 +264,6 @@ impl Pattern {
             Pattern::External(_) => grey,
         }
     }
-}
-
-/// The color as `[r, g, b]`. CMYK uses the plain formula `(1 - c) * (1 - k)`, without a profile.
-fn color_to_rgb(color: &Color) -> [f32; 3] {
-    let clamp = |v: f32| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
-    match color {
-        Color::Rgb(c) => [clamp(c.r), clamp(c.g), clamp(c.b)],
-        Color::Greyscale(g) => {
-            let v = clamp(g.percent);
-            [v, v, v]
-        }
-        Color::Cmyk(c) => cmyk_to_rgb(c.c, c.m, c.y, c.k),
-        Color::SpotColor(c) => cmyk_to_rgb(c.c, c.m, c.y, c.k),
-    }
-}
-
-fn cmyk_to_rgb(c: f32, m: f32, y: f32, k: f32) -> [f32; 3] {
-    let clamp = |v: f32| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
-    let k = 1.0 - clamp(k);
-    [
-        (1.0 - clamp(c)) * k,
-        (1.0 - clamp(m)) * k,
-        (1.0 - clamp(y)) * k,
-    ]
 }
 
 #[cfg(test)]

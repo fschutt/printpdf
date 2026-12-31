@@ -383,86 +383,28 @@ fn register_supplied_fonts(
     registered_families
 }
 
-/// The legacy family (name ID 1), full name (ID 4) and PostScript name (ID 6) from the `name`
-/// table of a TrueType or OpenType font. Empty on any malformed data: the names are only aliases.
+/// The legacy family, full name and PostScript name of the first face in `data`, parsed with
+/// rust-fontconfig. Empty when the data is not a font: the names are only aliases.
 fn collect_font_name_aliases(data: &[u8]) -> Vec<String> {
-    // The offsets come from the font, so every sum is checked: on a 32-bit target (wasm) a
-    // `u32` offset plus a small number overflows a `usize`.
-    fn u16_at(d: &[u8], o: usize) -> Option<u16> {
-        Some(u16::from_be_bytes([*d.get(o)?, *d.get(o.checked_add(1)?)?]))
-    }
-    fn u32_at(d: &[u8], o: usize) -> Option<u32> {
-        Some(u32::from_be_bytes([
-            *d.get(o)?,
-            *d.get(o.checked_add(1)?)?,
-            *d.get(o.checked_add(2)?)?,
-            *d.get(o.checked_add(3)?)?,
-        ]))
-    }
-
+    let Some(faces) = rust_fontconfig::FcParseFontBytes(data, "") else {
+        return Vec::new();
+    };
+    let Some((pattern, _)) = faces.first() else {
+        return Vec::new();
+    };
     let mut out: Vec<String> = Vec::new();
-    let mut push_unique = |s: String| {
-        let s = s.trim().to_string();
-        if !s.is_empty() && !out.iter().any(|o| o.eq_ignore_ascii_case(&s)) {
-            out.push(s);
-        }
-    };
-
-    let mut parse = || -> Option<()> {
-        // in a collection, use the first font
-        let sfnt_start = if data.get(0..4)? == b"ttcf" {
-            u32_at(data, 12)? as usize
-        } else {
-            0
+    let mut push = |name: Option<&str>| {
+        let Some(name) = name.map(str::trim).filter(|name| !name.is_empty()) else {
+            return;
         };
-
-        let num_tables = u16_at(data, sfnt_start.checked_add(4)?)? as usize;
-        let mut name_table = None;
-        for i in 0..num_tables {
-            let rec = sfnt_start.checked_add(12)?.checked_add(i.checked_mul(16)?)?;
-            if data.get(rec..rec.checked_add(4)?)? == b"name" {
-                name_table = Some(u32_at(data, rec.checked_add(8)?)? as usize);
-                break;
-            }
+        if !out.iter().any(|existing| existing.eq_ignore_ascii_case(name)) {
+            out.push(name.to_string());
         }
-        let name_table = name_table?;
-
-        let count = u16_at(data, name_table.checked_add(2)?)? as usize;
-        let string_storage =
-            name_table.checked_add(u16_at(data, name_table.checked_add(4)?)? as usize)?;
-
-        for i in 0..count {
-            let rec = name_table.checked_add(6)?.checked_add(i.checked_mul(12)?)?;
-            let platform = u16_at(data, rec)?;
-            let name_id = u16_at(data, rec.checked_add(6)?)?;
-            if !matches!(name_id, 1 | 4 | 6) {
-                continue;
-            }
-            let len = u16_at(data, rec.checked_add(8)?)? as usize;
-            let off = string_storage.checked_add(u16_at(data, rec.checked_add(10)?)? as usize)?;
-            let bytes = data.get(off..off.checked_add(len)?)?;
-            match platform {
-                // Unicode / Windows: UTF-16 BE
-                0 | 3 => {
-                    let units: Vec<u16> = bytes
-                        .as_chunks::<2>().0.iter()
-                        .map(|c| u16::from_be_bytes([c[0], c[1]]))
-                        .collect();
-                    if let Ok(s) = String::from_utf16(&units) {
-                        push_unique(s);
-                    }
-                }
-                // Macintosh: Latin-1, which is right for the ASCII names found there
-                1 => {
-                    push_unique(bytes.iter().map(|&b| b as char).collect());
-                }
-                _ => {}
-            }
-        }
-        Some(())
     };
-    let _ = parse();
-
+    push(pattern.family.as_deref());
+    push(pattern.metadata.font_family.as_deref());
+    push(pattern.metadata.full_name.as_deref());
+    push(pattern.metadata.postscript_name.as_deref());
     out
 }
 

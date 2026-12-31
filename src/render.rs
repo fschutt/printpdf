@@ -101,9 +101,7 @@ impl PdfToSvgOptions {
 // at 28. A page that nests deeper is cut off, as every `q` copies the whole state.
 const MAX_GRAPHICS_STATE_DEPTH: usize = 256;
 
-// The most SVG, in bytes, a page is rendered to. Every `Do` writes the whole image again as a data
-// URL, so a page that draws one image many times would grow without a bound.
-const MAX_SVG_BYTES: usize = 256 * 1024 * 1024;
+use crate::limits::MAX_SVG_BYTES;
 
 // The graphics state of the page while it is rendered, pushed and popped by `q` and `Q`.
 #[derive(Debug, Clone, Default)]
@@ -1284,41 +1282,6 @@ impl<'a> SvgRenderer<'a> {
     }
 }
 
-fn color_to_svg(color: &Color) -> String {
-    match color {
-        Color::Rgb(rgb) => {
-            let r = (rgb.r * 255.0).round() as u8;
-            let g = (rgb.g * 255.0).round() as u8;
-            let b = (rgb.b * 255.0).round() as u8;
-            format!("rgb({}, {}, {})", r, g, b)
-        }
-        Color::Cmyk(cmyk) => {
-            // Convert CMYK to RGB for SVG
-            let r = (1.0 - cmyk.c) * (1.0 - cmyk.k);
-            let g = (1.0 - cmyk.m) * (1.0 - cmyk.k);
-            let b = (1.0 - cmyk.y) * (1.0 - cmyk.k);
-            let r = (r * 255.0).round() as u8;
-            let g = (g * 255.0).round() as u8;
-            let b = (b * 255.0).round() as u8;
-            format!("rgb({}, {}, {})", r, g, b)
-        }
-        Color::Greyscale(gs) => {
-            let v = (gs.percent * 255.0).round() as u8;
-            format!("rgb({}, {}, {})", v, v, v)
-        }
-        Color::SpotColor(spot) => {
-            // Convert spot color to RGB for SVG
-            let r = (1.0 - spot.c) * (1.0 - spot.k);
-            let g = (1.0 - spot.m) * (1.0 - spot.k);
-            let b = (1.0 - spot.y) * (1.0 - spot.k);
-            let r = (r * 255.0).round() as u8;
-            let g = (g * 255.0).round() as u8;
-            let b = (b * 255.0).round() as u8;
-            format!("rgb({}, {}, {})", r, g, b)
-        }
-    }
-}
-
 /// The `href` of a link to `uri`, or `None` when a browser could run it as script or it leaves
 /// the web (`javascript:`, `data:`, `vbscript:` and every other scheme).
 ///
@@ -1349,15 +1312,7 @@ fn safe_link_target(uri: &str) -> Option<String> {
 /// safe in an XML attribute, in XML text and in a CSS string, and two different names stay
 /// different.
 fn svg_font_family(name: &str) -> String {
-    let mut out = String::with_capacity(name.len());
-    for c in name.chars() {
-        if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+' | '_') {
-            out.push(c);
-        } else {
-            out.push_str(&format!("_{:x}", u32::from(c)));
-        }
-    }
-    out
+    crate::utils::escape_name_token(name)
 }
 
 /// SVG path data for `points` (PDF user space, y up) with the y axis
@@ -1417,22 +1372,6 @@ fn get_svg_transform(
     }
 
     transform
-}
-
-// Compose two affine transforms stored as PDF matrix arrays [a,b,c,d,e,f],
-// each mapping (x,y) -> (a*x + c*y + e, b*x + d*y + f). Returns `outer` applied
-// after `inner` (i.e. outer ∘ inner).
-fn compose_matrix(outer: &[f32; 6], inner: &[f32; 6]) -> [f32; 6] {
-    let [pa, pb, pc, pd, pe, pf] = *outer;
-    let [qa, qb, qc, qd, qe, qf] = *inner;
-    [
-        pa * qa + pc * qb,
-        pb * qa + pd * qb,
-        pa * qc + pc * qd,
-        pb * qc + pd * qd,
-        pa * qe + pc * qf + pe,
-        pb * qe + pd * qf + pf,
-    ]
 }
 
 /// Glyph outlines that text runs paint with `<use>`: one `<path>` per (font,
@@ -1592,14 +1531,16 @@ fn render_glyph_outlines(
                         .or_insert_with(|| glyph_outline_path(font, g.gid).unwrap_or_default())
                         .is_empty();
                     if has_outline {
-                        let m =
-                            compose_matrix(&text_transform, &[scale, 0.0, 0.0, -scale, pen, 0.0]);
+                        let m = CurTransMat::combine_matrix(
+                            [scale, 0.0, 0.0, -scale, pen, 0.0],
+                            text_transform,
+                        );
                         uses.push((format!("#{id}"), m));
                         painted = true;
                     } else if g.cid.as_deref().is_some_and(|t| !t.trim().is_empty()) {
                         unpaintable = true;
                     }
-                    let width = crate::serialize::get_scaled_glyph_width(font, g.gid) as f32;
+                    let width = crate::font::glyph_advance_1000(font, g.gid) as f32;
                     pen += (width - g.offset) / 1000.0 * font_size + char_spacing;
                 }
             }
@@ -1654,7 +1595,7 @@ fn text_space_to_svg(gst: &GraphicsStateVec, page_height: f32) -> [f32; 6] {
     } else {
         tm_arr
     };
-    let m = compose_matrix(&gst.get_transform_matrix().as_array(), &eff_tm);
+    let m = CurTransMat::combine_matrix(eff_tm, gst.get_transform_matrix().as_array());
     let h_scale = gst.get_horizontal_scaling() / 100.0; // percentage -> multiplier
     [
         m[0] * h_scale,
@@ -1669,20 +1610,20 @@ fn text_space_to_svg(gst: &GraphicsStateVec, page_height: f32) -> [f32; 6] {
 /// SVG `fill` and `stroke` for the current text rendering mode.
 fn text_paint(gst: &GraphicsStateVec) -> (String, String) {
     match gst.get_text_rendering_mode() {
-        TextRenderingMode::Fill => (color_to_svg(&gst.get_fill_color()), "none".to_string()),
-        TextRenderingMode::Stroke => ("none".to_string(), color_to_svg(&gst.get_stroke_color())),
+        TextRenderingMode::Fill => (gst.get_fill_color().get_svg_id(), "none".to_string()),
+        TextRenderingMode::Stroke => ("none".to_string(), gst.get_stroke_color().get_svg_id()),
         TextRenderingMode::FillStroke => (
-            color_to_svg(&gst.get_fill_color()),
-            color_to_svg(&gst.get_stroke_color()),
+            gst.get_fill_color().get_svg_id(),
+            gst.get_stroke_color().get_svg_id(),
         ),
         TextRenderingMode::Invisible => ("none".to_string(), "none".to_string()),
-        TextRenderingMode::FillClip => (color_to_svg(&gst.get_fill_color()), "none".to_string()),
+        TextRenderingMode::FillClip => (gst.get_fill_color().get_svg_id(), "none".to_string()),
         TextRenderingMode::StrokeClip => {
-            ("none".to_string(), color_to_svg(&gst.get_stroke_color()))
+            ("none".to_string(), gst.get_stroke_color().get_svg_id())
         }
         TextRenderingMode::FillStrokeClip => (
-            color_to_svg(&gst.get_fill_color()),
-            color_to_svg(&gst.get_stroke_color()),
+            gst.get_fill_color().get_svg_id(),
+            gst.get_stroke_color().get_svg_id(),
         ),
         TextRenderingMode::Clip => ("none".to_string(), "none".to_string()),
     }
@@ -1715,7 +1656,7 @@ fn render_text_items_to_svg(
         TextLayer::Painted => text_paint(gst),
         // Still a fill (not `none`), so the text keeps receiving pointer events
         // for selection; the `fill-opacity="0"` below hides it.
-        TextLayer::Unpainted => (color_to_svg(&gst.get_fill_color()), "none".to_string()),
+        TextLayer::Unpainted => (gst.get_fill_color().get_svg_id(), "none".to_string()),
     };
     let (font_weight, font_style) = match font_id {
         BuiltinOrExternalFontId::Builtin(bf) => (bf.get_font_weight(), bf.get_font_style()),
@@ -1817,7 +1758,7 @@ fn render_line_to_svg(w: &mut XmlWriter, line: &Line, gst: &GraphicsStateVec, pa
     let attrs = Attrs::new()
         .with("d", path_data)
         .with("fill", "none")
-        .with("stroke", color_to_svg(&gst.get_stroke_color()))
+        .with("stroke", gst.get_stroke_color().get_svg_id())
         .num("stroke-width", gst.get_stroke_width().0)
         .with("stroke-linejoin", gst.get_line_join().to_svg_string())
         .with("stroke-linecap", gst.get_line_cap().get_svg_id());
@@ -1838,9 +1779,12 @@ fn render_polygon_to_svg(w: &mut XmlWriter, polygon: &Polygon, gst: &GraphicsSta
         path_data.push_str(" Z");
     }
     let (fill, stroke) = match polygon.mode {
-        PaintMode::Fill => (color_to_svg(&gst.get_fill_color()), "none".to_string()),
-        PaintMode::Stroke => ("none".to_string(), color_to_svg(&gst.get_stroke_color())),
-        PaintMode::FillStroke => (color_to_svg(&gst.get_fill_color()), color_to_svg(&gst.get_stroke_color())),
+        PaintMode::Fill => (gst.get_fill_color().get_svg_id(), "none".to_string()),
+        PaintMode::Stroke => ("none".to_string(), gst.get_stroke_color().get_svg_id()),
+        PaintMode::FillStroke => (
+            gst.get_fill_color().get_svg_id(),
+            gst.get_stroke_color().get_svg_id(),
+        ),
         // A clip path draws nothing.
         PaintMode::Clip => ("none".to_string(), "none".to_string()),
     };

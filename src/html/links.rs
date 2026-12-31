@@ -65,7 +65,6 @@ pub(crate) struct PageLinks {
 impl DocumentLinks {
     pub(crate) fn new(dom: &StyledDom) -> Self {
         let nodes = dom.node_data.as_container();
-        let hierarchy = dom.node_hierarchy.as_container();
         let count = dom.node_data.len();
 
         let href_of = |n: NodeId| -> Option<String> {
@@ -88,53 +87,34 @@ impl DocumentLinks {
             .filter(|id| !id.is_empty())
             .collect();
 
-        let parent_of = |n: NodeId| hierarchy.get(n).and_then(|h| h.parent_id());
         let mut hrefs = Vec::new();
         let mut targets: Vec<(String, Option<u32>)> = Vec::new();
         let mut link_of: Vec<Option<u32>> = vec![None; count];
         let mut target_of: Vec<Option<u32>> = vec![None; count];
-        let mut done = vec![false; count];
-        for start in 0..count {
-            // The ancestors of `start` not worked out yet, innermost first.
-            let mut chain = Vec::new();
-            let mut node = Some(NodeId::new(start));
-            while let Some(n) = node {
-                if done.get(n.index()).copied().unwrap_or(true) {
-                    break;
+        crate::html::dom::for_each_node_top_down(dom, |n, parent| {
+            let link = match href_of(n) {
+                Some(href) => {
+                    hrefs.push(Link { href, node: n, description: String::new() });
+                    Some((hrefs.len() - 1) as u32)
                 }
-                chain.push(n);
-                node = parent_of(n);
-            }
-            // Outermost first, so every parent is done before its children.
-            for n in chain.into_iter().rev() {
-                let parent = parent_of(n).map(|p| p.index());
-                let link = match href_of(n) {
-                    Some(href) => {
-                        hrefs.push(Link { href, node: n, description: String::new() });
-                        Some((hrefs.len() - 1) as u32)
-                    }
-                    None => parent.and_then(|p| link_of.get(p).copied().flatten()),
-                };
-                let mut target = parent.and_then(|p| target_of.get(p).copied().flatten());
-                if let Some(data) = nodes.get(n).filter(|_| !linked.is_empty()) {
-                    for id in data.attributes().iter().filter_map(AttributeType::as_id) {
-                        if linked.contains(id) {
-                            targets.push((id.to_string(), target));
-                            target = Some((targets.len() - 1) as u32);
-                        }
+                None => parent.and_then(|p| link_of.get(p).copied().flatten()),
+            };
+            let mut target = parent.and_then(|p| target_of.get(p).copied().flatten());
+            if let Some(data) = nodes.get(n).filter(|_| !linked.is_empty()) {
+                for id in data.attributes().iter().filter_map(AttributeType::as_id) {
+                    if linked.contains(id) {
+                        targets.push((id.to_string(), target));
+                        target = Some((targets.len() - 1) as u32);
                     }
                 }
-                if let Some(slot) = link_of.get_mut(n.index()) {
-                    *slot = link;
-                }
-                if let Some(slot) = target_of.get_mut(n.index()) {
-                    *slot = target;
-                }
-                if let Some(slot) = done.get_mut(n.index()) {
-                    *slot = true;
-                }
             }
-        }
+            if let Some(slot) = link_of.get_mut(n.index()) {
+                *slot = link;
+            }
+            if let Some(slot) = target_of.get_mut(n.index()) {
+                *slot = target;
+            }
+        });
         // The text of each link, in the order of the nodes.
         let mut texts = vec![String::new(); hrefs.len()];
         for (i, link) in link_of.iter().enumerate() {

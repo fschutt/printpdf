@@ -44,6 +44,7 @@ use lopdf::{
 };
 use serde_derive::{Deserialize, Serialize};
 
+use crate::object::dict as resolve_dict;
 use crate::{text_string::object as text_string, DateTime, PdfDocument, PdfWarnMsg};
 
 /// File embedded in the PDF.
@@ -205,8 +206,7 @@ pub(crate) fn write(pdf: &PdfDocument, doc: &mut Document, catalog: &mut LoDicti
     catalog.set("Names", Object::Dictionary(name_dict));
 }
 
-/// Maximum `/Kids` depth of the name tree that [`read`] follows.
-const MAX_NAME_TREE_DEPTH: usize = 32;
+use crate::limits::MAX_NAME_TREE_DEPTH;
 
 /// Reads the files of the `/EmbeddedFiles` name tree of `doc`.
 pub(crate) fn read(doc: &Document, warnings: &mut Vec<PdfWarnMsg>) -> Vec<FileAttachment> {
@@ -224,10 +224,6 @@ pub(crate) fn read(doc: &Document, warnings: &mut Vec<PdfWarnMsg>) -> Vec<FileAt
     let mut visited = BTreeSet::new();
     walk(doc, tree, 0, &mut visited, &mut out, warnings);
     out
-}
-
-fn resolve_dict<'a>(doc: &'a Document, object: &'a Object) -> Option<&'a LoDictionary> {
-    crate::object::dict(doc, object)
 }
 
 fn walk(
@@ -286,7 +282,7 @@ fn read_filespec(doc: &Document, spec: &LoDictionary, warnings: &mut Vec<PdfWarn
     let stream = crate::object::stream(doc, stream_obj)?;
     let data = crate::deserialize::decode_stream(
         stream,
-        crate::deserialize::MAX_STREAM_BYTES,
+        crate::limits::MAX_STREAM_BYTES,
         &format!("the attachment {name:?}"),
         0,
         warnings,

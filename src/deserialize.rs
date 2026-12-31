@@ -101,6 +101,9 @@ mod form_xobject;
 use form_xobject::{parse_form, PendingForm, XObjectCtx};
 mod pattern;
 
+use crate::limits::{
+    MAX_INLINED_BYTES, MAX_INLINED_NODES, MAX_STREAM_BYTES,
+};
 use crate::{
     cmap::ToUnicodeCMap,
     conformance::PdfConformance,
@@ -110,8 +113,9 @@ use crate::{
     xobject::{ExternalStream, ExternalXObject},
     BuiltinFont, BuiltinOrExternalFontId, Color, DictItem, ExtendedGraphicsState,
     ExtendedGraphicsStateId, ExtendedGraphicsStateMap, FontId, LayerInternalId, Line,
-    LineDashPattern, LinePoint, LinkAnnotation, Op, PageAnnotId, PageAnnotMap, PaintMode,
-    PdfDocument, PdfDocumentInfo, PdfFontMap, PdfLayerMap, PdfMetadata, PdfPage, PdfResources,
+    LineCapStyle, LineDashPattern, LineJoinStyle, LinePoint, LinkAnnotation, Op, PageAnnotId,
+    PageAnnotMap, PaintMode, PdfDocument, PdfDocumentInfo, PdfFontMap, PdfLayerMap, PdfMetadata,
+    PdfPage, PdfResources,
     Point, Polygon, PolygonRing, Pt, RawImage, Rect, RenderingIntent, TextMatrix,
     TextRenderingMode, WindingOrder, XObject, XObjectId, XObjectMap,
 };
@@ -570,15 +574,6 @@ impl ParsedOrBuiltinFont {
             },
         }
     }
-
-    #[allow(dead_code)]
-    fn cmap(&self) -> Option<&ToUnicodeCMap> {
-        match self {
-            ParsedOrBuiltinFont::P(p) => p.to_unicode.as_deref(),
-            ParsedOrBuiltinFont::B(_) => None,
-            ParsedOrBuiltinFont::CidStub(c, _) => c.as_deref(),
-        }
-    }
 }
 
 /// How the bytes of the text-showing operators (`Tj`, `TJ`, `'`, `"`) decode for one font
@@ -628,6 +623,38 @@ fn get_dict_or_resolve_ref<'a>(
     };
     warnings.push(PdfWarnMsg::error(page.unwrap_or(0), 0, message));
     None
+}
+
+/// The resource dictionaries of the objects to search for resources: the `/Resources` entry of
+/// a dictionary when it has one, or the dictionary itself (a resources dictionary added to the
+/// list directly). An invalid `/Resources` reference is reported with `what` and skipped.
+pub(super) fn resource_dicts<'a>(
+    doc: &'a LopdfDocument,
+    objs: &'a [(LopdfObject, Option<usize>)],
+    what: &str,
+    warnings: &mut Vec<PdfWarnMsg>,
+) -> Vec<(&'a LopdfDictionary, usize)> {
+    let mut out = Vec::new();
+    for (obj, page_idx) in objs {
+        let page_num = page_idx.unwrap_or(0);
+        let Some(dict) = crate::object::dict(doc, obj) else {
+            continue;
+        };
+        let resources = match dict.get(b"Resources") {
+            Ok(res) => get_dict_or_resolve_ref(
+                &format!("{what} Resources page {page_num}"),
+                doc,
+                res,
+                warnings,
+                Some(page_num),
+            ),
+            Err(_) => Some(dict),
+        };
+        if let Some(resources) = resources {
+            out.push((resources, page_num));
+        }
+    }
+    out
 }
 
 /// The stream behind `xobj_obj` (inline or by reference). Pushes an error to `warnings` and
@@ -731,6 +758,37 @@ fn apply_smask_to_rawimage(mut img: RawImage, smask: SMaskData) -> RawImage {
     }
 }
 
+fn finish_decoded_image(
+    xobject_id: &XObjectId,
+    decoded: Result<RawImage, String>,
+    smask: Option<SMaskData>,
+    interpolate: bool,
+    fallback: ExternalXObject,
+    bytes_len: usize,
+    warnings: &mut Vec<PdfWarnMsg>,
+) -> XObject {
+    match decoded {
+        Ok(mut image) => {
+            if let Some(sm) = smask {
+                image = apply_smask_to_rawimage(image, sm);
+            }
+            image.interpolate = interpolate;
+            XObject::Image(image)
+        }
+        Err(e) => {
+            warnings.push(PdfWarnMsg::warning(
+                0,
+                0,
+                format!(
+                    "could not decode image XObject {} ({} bytes): {e}; preserving original stream",
+                    xobject_id.0, bytes_len
+                ),
+            ));
+            XObject::External(fallback)
+        }
+    }
+}
+
 fn process_xobjects(
     xobjects: BTreeMap<XObjectId, PendingXObject>,
     warnings: &mut Vec<PdfWarnMsg>,
@@ -750,33 +808,18 @@ fn process_xobjects(
                 interpolate,
                 fallback,
             } => {
-                warnings.push(PdfWarnMsg::info(
-                    0,
-                    0,
-                    format!("process XObject {} ({} bytes)", xobject_id.0, bytes.len()),
-                ));
-                match RawImage::decode(&bytes, warnings, ExifOrientation::AsStored) {
-                    Ok(mut o) => {
-                        if let Some(sm) = smask {
-                            o = apply_smask_to_rawimage(o, sm);
-                        }
-                        o.interpolate = interpolate;
-                        map.insert(xobject_id, XObject::Image(o));
-                    }
-                    Err(e) => {
-                        warnings.push(PdfWarnMsg::warning(
-                            0,
-                            0,
-                            format!(
-                                "could not decode image XObject {} ({} bytes): {e}; preserving \
-                                 original stream",
-                                xobject_id.0,
-                                bytes.len()
-                            ),
-                        ));
-                        map.insert(xobject_id, XObject::External(fallback));
-                    }
-                }
+                let bytes_len = bytes.len();
+                let decoded = RawImage::decode(&bytes, warnings, ExifOrientation::AsStored);
+                let xobject = finish_decoded_image(
+                    &xobject_id,
+                    decoded,
+                    smask,
+                    interpolate,
+                    fallback,
+                    bytes_len,
+                    warnings,
+                );
+                map.insert(xobject_id, xobject);
             }
         }
     }
@@ -806,23 +849,9 @@ fn extract_shadings(
     warnings: &mut Vec<PdfWarnMsg>,
 ) -> BTreeMap<crate::ShadingId, crate::Shading> {
     let mut map = BTreeMap::new();
-    for (obj, page_idx) in objs_to_search_for_resources {
-        let page_num = page_idx.unwrap_or(0);
-        let Some(dict) = crate::object::dict(doc, obj) else {
-            continue;
-        };
-        let resources = if let Ok(res) = dict.get(b"Resources") {
-            get_dict_or_resolve_ref(
-                &format!("extract_shadings Resources page {page_num}"),
-                doc,
-                res,
-                warnings,
-                Some(page_num),
-            )
-        } else {
-            Some(dict)
-        };
-        let Some(resources) = resources else { continue };
+    for (resources, page_num) in
+        resource_dicts(doc, objs_to_search_for_resources, "extract_shadings", warnings)
+    {
         read_shadings(doc, resources, page_num, &mut map, warnings);
     }
     map
@@ -1023,32 +1052,15 @@ fn extract_extgstates(
     objs_to_search_for_resources: &[(LopdfObject, Option<usize>)],
     warnings: &mut Vec<PdfWarnMsg>,
 ) -> BTreeMap<ExtendedGraphicsStateId, ExtendedGraphicsState> {
-    objs_to_search_for_resources
-        .iter()
-        .filter_map(|(obj, page_idx)| {
-            let page_num = page_idx.unwrap_or(0);
-
-            let dict = crate::object::dict(doc, obj)?;
-
-            let resources = if let Ok(res) = dict.get(b"Resources") {
-                get_dict_or_resolve_ref(
-                    &format!("extract_extgstates Resources page {page_num}"),
-                    doc,
-                    res,
-                    warnings,
-                    Some(page_num),
-                )
-            } else {
-                // If this is already a Resources dict
-                Some(dict)
-            }?;
-
-            read_extgstates(doc, resources, page_num, warnings)
-        })
-        .fold(BTreeMap::new(), |mut acc, extgstates| {
-            acc.extend(extgstates);
-            acc
-        })
+    let mut all = BTreeMap::new();
+    for (resources, page_num) in
+        resource_dicts(doc, objs_to_search_for_resources, "extract_extgstates", warnings)
+    {
+        if let Some(extgstates) = read_extgstates(doc, resources, page_num, warnings) {
+            all.extend(extgstates);
+        }
+    }
+    all
 }
 
 /// The `/ExtGState` resources of one resource dictionary.
@@ -1105,26 +1117,21 @@ async fn process_xobjects_async(
                 smask,
                 interpolate,
                 fallback,
-            } => match RawImage::decode_async(&bytes, warnings, ExifOrientation::AsStored).await {
-                Ok(mut o) => {
-                    if let Some(sm) = smask {
-                        o = apply_smask_to_rawimage(o, sm);
-                    }
-                    o.interpolate = interpolate;
-                    map.insert(xobject_id, XObject::Image(o));
-                }
-                Err(e) => {
-                    warnings.push(PdfWarnMsg::warning(
-                        0,
-                        0,
-                        format!(
-                            "could not decode image XObject {}: {e}; preserving original stream",
-                            xobject_id.0
-                        ),
-                    ));
-                    map.insert(xobject_id, XObject::External(fallback));
-                }
-            },
+            } => {
+                let bytes_len = bytes.len();
+                let decoded =
+                    RawImage::decode_async(&bytes, warnings, ExifOrientation::AsStored).await;
+                let xobject = finish_decoded_image(
+                    &xobject_id,
+                    decoded,
+                    smask,
+                    interpolate,
+                    fallback,
+                    bytes_len,
+                    warnings,
+                );
+                map.insert(xobject_id, xobject);
+            }
         }
     }
     map
@@ -1136,12 +1143,6 @@ async fn process_xobjects_async(
 /// ICC streams, so this must be generous; actual cycles are caught by the
 /// reference path stack, not the depth cap.
 const MAX_RESOLVE_DEPTH: usize = 96;
-
-/// Most objects that inlining references into the preserved XObjects of one document may copy.
-const MAX_INLINED_NODES: usize = 2_000_000;
-
-/// Most bytes of nested streams and strings that the same inlining may copy for one document.
-const MAX_INLINED_BYTES: usize = 256 * 1024 * 1024;
 
 /// What is left of the inlining budget of one document.
 ///
@@ -1384,10 +1385,6 @@ fn stream_filters(doc: &LopdfDocument, stream: &LopdfStream) -> Vec<Vec<u8>> {
     }
 }
 
-/// Most bytes one stream of the input document may decode to. A few kilobytes of Flate data can
-/// stand for gigabytes, so every stream that is decoded here is bounded.
-pub(crate) const MAX_STREAM_BYTES: usize = 256 * 1024 * 1024;
-
 /// How [`decode_limited`] ended.
 enum Decoded {
     Data(Vec<u8>),
@@ -1405,6 +1402,19 @@ fn decode_limited(stream: &LopdfStream, limit: usize) -> Decoded {
             Decoded::TooLarge
         }
         Err(_) => Decoded::Undecodable,
+    }
+}
+
+/// Decodes the content of a form or pattern stream within `limit`: the error says whether the
+/// filter could not be undone or the stream is larger than the limit.
+pub(super) fn decode_bounded_content(
+    stream: &LopdfStream,
+    limit: usize,
+) -> Result<Vec<u8>, String> {
+    match decode_limited(stream, limit) {
+        Decoded::Data(data) => Ok(data),
+        Decoded::Undecodable => Err("its content stream cannot be decoded".to_string()),
+        Decoded::TooLarge => Err("its content stream is too large".to_string()),
     }
 }
 
@@ -1802,23 +1812,12 @@ fn parse_fonts_from_entire_pdf(
         })
         .collect::<BTreeMap<_, _>>();
 
-    for (obj, page_idx) in objs_to_search_for_resources {
-        let page_num = page_idx.unwrap_or(0);
-        let Some(dict) = crate::object::dict(doc, obj) else {
-            continue;
-        };
-        let Ok(resources_obj) = dict.get(b"Resources") else {
-            continue;
-        };
-        let Some(resources_dict) = get_dict_or_resolve_ref(
-            &format!("parse_fonts_from_entire_pdf 1 page {page_num}"),
-            doc,
-            resources_obj,
-            warnings,
-            Some(page_num),
-        ) else {
-            continue;
-        };
+    for (resources_dict, page_num) in resource_dicts(
+        doc,
+        objs_to_search_for_resources,
+        "parse_fonts_from_entire_pdf",
+        warnings,
+    ) {
         // The first definition of a font name wins, so names that are already in `map` are not
         // read again.
         let fonts =
@@ -1839,23 +1838,12 @@ fn parse_xobjects_from_entire_pdf(
 ) -> BTreeMap<XObjectId, PendingXObject> {
     let mut xobjects = BTreeMap::new();
     let mut ctx = XObjectCtx::new(font_decode);
-    for (obj, page_idx) in objs_to_search_for_resources {
-        let page_num = page_idx.unwrap_or(0);
-        let Some(dict) = crate::object::dict(doc, obj) else {
-            continue;
-        };
-        let Ok(resources_obj) = dict.get(b"Resources") else {
-            continue;
-        };
-        let Some(resources_dict) = get_dict_or_resolve_ref(
-            &format!("parse_xobjects_from_entire_pdf 1 page {page_num}"),
-            doc,
-            resources_obj,
-            warnings,
-            Some(page_num),
-        ) else {
-            continue;
-        };
+    for (resources_dict, page_num) in resource_dicts(
+        doc,
+        objs_to_search_for_resources,
+        "parse_xobjects_from_entire_pdf",
+        warnings,
+    ) {
         parse_xobjects_internal(
             doc,
             resources_dict,
@@ -2157,7 +2145,12 @@ fn convert_operations(
 /// A4 portrait in PDF points, the fallback when a document specifies no
 /// usable MediaBox anywhere.
 fn default_media_box() -> Rect {
-    Rect::from_xywh(Pt(0.0), Pt(0.0), Pt(595.28), Pt(841.89))
+    Rect::from_xywh(
+        Pt(0.0),
+        Pt(0.0),
+        crate::units::Mm(crate::units::A4_WIDTH_MM).into_pt(),
+        crate::units::Mm(crate::units::A4_HEIGHT_MM).into_pt(),
+    )
 }
 
 /// State carried across operators while one page's content stream is converted by
@@ -2398,6 +2391,7 @@ impl PathBuilder {
         self.clip_emitted = false;
     }
 
+    /// Closes the current subpath (test helper).
     #[cfg(test)]
     pub fn finalize_subpath(&mut self) {
         if !self.current_subpath.is_empty() {
@@ -2408,6 +2402,7 @@ impl PathBuilder {
         }
     }
 
+    /// Whether there are no subpaths (test helper).
     #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.current_subpath.is_empty() && self.subpaths.is_empty()
@@ -2897,6 +2892,127 @@ fn open_marked_content(
     state.untracked_marked_content = state.untracked_marked_content.saturating_add(1);
 }
 
+/// The single operand of a one-operand operator, with a warning when the count is wrong.
+fn one_operand<'a>(
+    op: &'a lopdf::content::Operation,
+    page: usize,
+    op_id: usize,
+    warnings: &mut Vec<PdfWarnMsg>,
+) -> Option<&'a lopdf::Object> {
+    match op.operands.as_slice() {
+        [operand] => Some(operand),
+        _ => {
+            warnings.push(PdfWarnMsg::error(
+                page,
+                op_id,
+                format!("{} expects 1 operand", op.operator),
+            ));
+            None
+        }
+    }
+}
+
+/// The name that is the single operand of an operator, with a warning when it is missing or not
+/// a name.
+fn one_name(
+    op: &lopdf::content::Operation,
+    page: usize,
+    op_id: usize,
+    warnings: &mut Vec<PdfWarnMsg>,
+) -> Option<String> {
+    let operand = one_operand(op, page, op_id, warnings)?;
+    match as_name(operand) {
+        Some(name) => Some(name),
+        None => {
+            warnings.push(PdfWarnMsg::error(
+                page,
+                op_id,
+                format!("{} operand is not a name", op.operator),
+            ));
+            None
+        }
+    }
+}
+
+/// A device colour from one, three or four components: gray, RGB or CMYK.
+fn color_from_floats(floats: &[f32]) -> Option<Color> {
+    match floats {
+        [gray] => Some(Color::Greyscale(crate::Greyscale {
+            percent: *gray,
+            icc_profile: None,
+        })),
+        [r, g, b] => Some(Color::Rgb(crate::Rgb {
+            r: *r,
+            g: *g,
+            b: *b,
+            icc_profile: None,
+        })),
+        [c, m, y, k] => Some(Color::Cmyk(crate::Cmyk {
+            c: *c,
+            m: *m,
+            y: *y,
+            k: *k,
+            icc_profile: None,
+        })),
+        _ => None,
+    }
+}
+
+/// A device colour from operator operands, for the `sc`/`scn`/`SC`/`SCN` operators.
+fn color_from_operands(operands: &[lopdf::Object]) -> Option<Color> {
+    let floats: Vec<f32> = operands.iter().map(to_f32).collect();
+    color_from_floats(&floats)
+}
+
+/// A device colour from exactly `expected` operands (1 gray, 3 RGB or 4 CMYK).
+fn color_from_components(operands: &[lopdf::Object], expected: usize) -> Option<Color> {
+    if operands.len() != expected {
+        return None;
+    }
+    color_from_operands(operands)
+}
+
+/// Sets the fill or outline colour.
+fn set_color(stroke: bool, col: Color) -> Op {
+    if stroke {
+        Op::SetOutlineColor { col }
+    } else {
+        Op::SetFillColor { col }
+    }
+}
+
+/// Ends the current path with `paint` and winding rule, closing it first when `close` is set.
+fn finish_path(
+    state: &mut PageState,
+    paint: PaintMode,
+    winding: WindingOrder,
+    close: bool,
+) -> Option<Op> {
+    if close {
+        state.path_builder.close_path();
+    }
+    let path = state.path_builder.build(paint, winding);
+    let op = (!path.subpaths.is_empty()).then(|| path_to_op(&path));
+    state.path_builder.clear();
+    op
+}
+
+fn line_cap_style(number: f32) -> LineCapStyle {
+    match number.round() as i64 {
+        1 => LineCapStyle::Round,
+        2 => LineCapStyle::ProjectingSquare,
+        _ => LineCapStyle::Butt,
+    }
+}
+
+fn line_join_style(number: f32) -> LineJoinStyle {
+    match number.round() as i64 {
+        1 => LineJoinStyle::Round,
+        2 => LineJoinStyle::Bevel,
+        _ => LineJoinStyle::Miter,
+    }
+}
+
 /// Converts one content stream operator into zero or more [`Op`]s.
 ///
 /// `state` carries the current font, text position and open path between calls: path operators
@@ -2952,104 +3068,28 @@ pub fn parse_op(
             out_ops.push(Op::RestoreGraphicsState);
         }
         "MP" => {
-            let [operand] = op.operands.as_slice() else {
-                warnings.push(PdfWarnMsg::error(
-                    page,
-                    op_id,
-                    "MP expects 1 operand".to_string(),
-                ));
+            let Some(id) = one_name(op, page, op_id, warnings) else {
                 return Ok(Vec::new());
             };
-
-            let id = match as_name(operand) {
-                Some(name) => name,
-                None => {
-                    warnings.push(PdfWarnMsg::error(
-                        page,
-                        op_id,
-                        "MP operand is not a name".to_string(),
-                    ));
-                    return Ok(Vec::new());
-                }
-            };
-
             out_ops.push(Op::Marker { id });
         }
-        "CS" => {
-            let [operand] = op.operands.as_slice() else {
-                warnings.push(PdfWarnMsg::error(
-                    page,
-                    op_id,
-                    "CS expects 1 operand".to_string(),
-                ));
+        "CS" | "cs" => {
+            let Some(id) = one_name(op, page, op_id, warnings) else {
                 return Ok(Vec::new());
             };
-
-            let id = match as_name(operand) {
-                Some(name) => name,
-                None => {
-                    warnings.push(PdfWarnMsg::error(
-                        page,
-                        op_id,
-                        "CS operand is not a name".to_string(),
-                    ));
-                    return Ok(Vec::new());
-                }
-            };
-
-            // The pattern color space is implied by `Op::SetOutlinePattern`.
+            // The pattern color space is implied by `SetOutlinePattern` / `SetFillPattern`.
             if id == "Pattern" || state.pattern_spaces.contains(&id) {
                 return Ok(Vec::new());
             }
-            out_ops.push(Op::SetColorSpaceStroke { id });
-        }
-        "cs" => {
-            let [operand] = op.operands.as_slice() else {
-                warnings.push(PdfWarnMsg::error(
-                    page,
-                    op_id,
-                    "cs expects 1 operand".to_string(),
-                ));
-                return Ok(Vec::new());
-            };
-
-            let id = match as_name(operand) {
-                Some(name) => name,
-                None => {
-                    warnings.push(PdfWarnMsg::error(
-                        page,
-                        op_id,
-                        "cs operand is not a name".to_string(),
-                    ));
-                    return Ok(Vec::new());
-                }
-            };
-
-            // The pattern color space is implied by `Op::SetFillPattern`.
-            if id == "Pattern" || state.pattern_spaces.contains(&id) {
-                return Ok(Vec::new());
+            if op.operator == "CS" {
+                out_ops.push(Op::SetColorSpaceStroke { id });
+            } else {
+                out_ops.push(Op::SetColorSpaceFill { id });
             }
-            out_ops.push(Op::SetColorSpaceFill { id });
         }
         "ri" => {
-            let [operand] = op.operands.as_slice() else {
-                warnings.push(PdfWarnMsg::error(
-                    page,
-                    op_id,
-                    "ri expects 1 operand".to_string(),
-                ));
+            let Some(intent) = one_name(op, page, op_id, warnings) else {
                 return Ok(Vec::new());
-            };
-            let intent = match as_name(operand) {
-                Some(i) => i,
-                None => {
-                    warnings.push(PdfWarnMsg::error(
-                        page,
-                        op_id,
-                        "ri operand is not a name".to_string(),
-                    ));
-                    return Ok(Vec::new());
-                }
             };
             let intent = match intent.as_str() {
                 "AbsoluteColorimetric" => RenderingIntent::AbsoluteColorimetric,
@@ -3070,129 +3110,29 @@ pub fn parse_op(
             };
             out_ops.push(Op::SetRenderingIntent { intent });
         }
-        "rg" => {
-            if let [r, g, b] = op.operands.as_slice() {
-                let r = to_f32(r);
-                let g = to_f32(g);
-                let b = to_f32(b);
-                out_ops.push(Op::SetFillColor {
-                    col: Color::Rgb(crate::Rgb {
-                        r,
-                        g,
-                        b,
-                        icc_profile: None,
-                    }),
-                });
+        "rg" | "RG" | "k" | "K" | "g" | "G" => {
+            let stroke = matches!(op.operator.as_str(), "RG" | "K" | "G");
+            let expected = if matches!(op.operator.as_str(), "g" | "G") {
+                1
+            } else if matches!(op.operator.as_str(), "rg" | "RG") {
+                3
             } else {
+                4
+            };
+            if let Some(col) = color_from_components(&op.operands, expected) {
+                out_ops.push(set_color(stroke, col));
+            } else {
+                let plural = if expected == 1 { "" } else { "s" };
                 warnings.push(PdfWarnMsg::error(
                     page,
                     op_id,
-                    "Warning: 'rg' expects 3 operands".to_string(),
+                    format!(
+                        "Warning: '{}' expects {expected} operand{plural}",
+                        op.operator
+                    ),
                 ));
             }
         }
-        "RG" => {
-            if let [r, g, b] = op.operands.as_slice() {
-                let r = to_f32(r);
-                let g = to_f32(g);
-                let b = to_f32(b);
-                out_ops.push(Op::SetOutlineColor {
-                    col: Color::Rgb(crate::Rgb {
-                        r,
-                        g,
-                        b,
-                        icc_profile: None,
-                    }),
-                });
-            } else {
-                warnings.push(PdfWarnMsg::error(
-                    page,
-                    op_id,
-                    "Warning: 'RG' expects 3 operands".to_string(),
-                ));
-            }
-        }
-        "k" => {
-            if let [c, m, y, k] = op.operands.as_slice() {
-                let c = to_f32(c);
-                let m = to_f32(m);
-                let y = to_f32(y);
-                let k = to_f32(k);
-                out_ops.push(Op::SetFillColor {
-                    col: Color::Cmyk(crate::Cmyk {
-                        c,
-                        m,
-                        y,
-                        k,
-                        icc_profile: None,
-                    }),
-                });
-            } else {
-                warnings.push(PdfWarnMsg::error(
-                    page,
-                    op_id,
-                    "Warning: 'k' expects 4 operands".to_string(),
-                ));
-            }
-        }
-        "K" => {
-            if let [c, m, y, k] = op.operands.as_slice() {
-                let c = to_f32(c);
-                let m = to_f32(m);
-                let y = to_f32(y);
-                let k = to_f32(k);
-                out_ops.push(Op::SetOutlineColor {
-                    col: Color::Cmyk(crate::Cmyk {
-                        c,
-                        m,
-                        y,
-                        k,
-                        icc_profile: None,
-                    }),
-                });
-            } else {
-                warnings.push(PdfWarnMsg::error(
-                    page,
-                    op_id,
-                    "Warning: 'K' expects 4 operands".to_string(),
-                ));
-            }
-        }
-        "g" => {
-            if let [gray] = op.operands.as_slice() {
-                let gray = to_f32(gray);
-                out_ops.push(Op::SetFillColor {
-                    col: Color::Greyscale(crate::Greyscale {
-                        percent: gray,
-                        icc_profile: None,
-                    }),
-                });
-            } else {
-                warnings.push(PdfWarnMsg::error(
-                    page,
-                    op_id,
-                    "Warning: 'g' expects 1 operand".to_string(),
-                ));
-            }
-        }
-        "G" => {
-            if let [gray] = op.operands.as_slice() {
-                let gray = to_f32(gray);
-                out_ops.push(Op::SetOutlineColor {
-                    col: Color::Greyscale(crate::Greyscale {
-                        percent: gray,
-                        icc_profile: None,
-                    }),
-                });
-            } else {
-                warnings.push(PdfWarnMsg::error(
-                    page,
-                    op_id,
-                    "Warning: 'G' expects 1 operand".to_string(),
-                ));
-            }
-        }
-
         "TJ" => {
             if !state.in_text_mode {
                 warnings.push(PdfWarnMsg::error(
@@ -3377,26 +3317,15 @@ pub fn parse_op(
             }
         }
         "Tc" => {
-            let [operand] = op.operands.as_slice() else {
-                warnings.push(PdfWarnMsg::error(
-                    page,
-                    op_id,
-                    "Tc expects 1 operand".to_string(),
-                ));
+            let Some(operand) = one_operand(op, page, op_id, warnings) else {
                 return Ok(Vec::new());
             };
-            let spacing = to_f32(operand);
             out_ops.push(Op::SetCharacterSpacing {
-                multiplier: spacing,
+                multiplier: to_f32(operand),
             });
         }
         "Tr" => {
-            let [operand] = op.operands.as_slice() else {
-                warnings.push(PdfWarnMsg::error(
-                    page,
-                    op_id,
-                    "Tr expects 1 operand".to_string(),
-                ));
+            let Some(operand) = one_operand(op, page, op_id, warnings) else {
                 return Ok(Vec::new());
             };
             let mode = match operand {
@@ -3416,27 +3345,9 @@ pub fn parse_op(
             });
         }
         "gs" => {
-            let [operand] = op.operands.as_slice() else {
-                warnings.push(PdfWarnMsg::error(
-                    page,
-                    op_id,
-                    "gs expects 1 operand".to_string(),
-                ));
+            let Some(gs_name) = one_name(op, page, op_id, warnings) else {
                 return Ok(Vec::new());
             };
-
-            let gs_name = match as_name(operand) {
-                Some(name) => name,
-                None => {
-                    warnings.push(PdfWarnMsg::error(
-                        page,
-                        op_id,
-                        "gs operand is not a name".to_string(),
-                    ));
-                    return Ok(Vec::new());
-                }
-            };
-
             out_ops.push(Op::LoadGraphicsState {
                 gs: ExtendedGraphicsStateId(gs_name),
             });
@@ -3589,24 +3500,8 @@ pub fn parse_op(
             open_marked_content(state, marked_content_nm, page, op_id, warnings);
         }
         "BMC" => {
-            let [operand] = op.operands.as_slice() else {
-                warnings.push(PdfWarnMsg::error(
-                    page,
-                    op_id,
-                    "BMC expects 1 operand".to_string(),
-                ));
+            let Some(marked_content_nm) = one_name(op, page, op_id, warnings) else {
                 return Ok(Vec::new());
-            };
-            let marked_content_nm = match as_name(operand) {
-                Some(t) => t,
-                None => {
-                    warnings.push(PdfWarnMsg::error(
-                        page,
-                        op_id,
-                        "BMC operand is not a name".to_string(),
-                    ));
-                    return Ok(Vec::new());
-                }
             };
             out_ops.push(Op::BeginMarkedContent {
                 tag: marked_content_nm.clone(),
@@ -3774,144 +3669,83 @@ pub fn parse_op(
                 ));
             }
         }
-        "S" => {
-            // Stroke - doesn't close the path
-            let path = state
-                .path_builder
-                .build(PaintMode::Stroke, WindingOrder::NonZero);
-            if !path.subpaths.is_empty() {
-                out_ops.push(path_to_op(&path));
-            }
-            state.path_builder.clear();
-        }
-        "f" => {
-            // Fill with non-zero winding rule
-            let path = state
-                .path_builder
-                .build(PaintMode::Fill, WindingOrder::NonZero);
-            if !path.subpaths.is_empty() {
-                out_ops.push(path_to_op(&path));
-            }
-            state.path_builder.clear();
-        }
-        "f*" => {
-            // Fill with even-odd winding rule
-            let path = state
-                .path_builder
-                .build(PaintMode::Fill, WindingOrder::EvenOdd);
-            if !path.subpaths.is_empty() {
-                out_ops.push(path_to_op(&path));
-            }
-            state.path_builder.clear();
-        }
-        "B" => {
-            // Fill and stroke with non-zero winding
-            let path = state
-                .path_builder
-                .build(PaintMode::FillStroke, WindingOrder::NonZero);
-            if !path.subpaths.is_empty() {
-                out_ops.push(path_to_op(&path));
-            }
-            state.path_builder.clear();
-        }
-        "B*" => {
-            // Fill and stroke with even-odd winding
-            let path = state
-                .path_builder
-                .build(PaintMode::FillStroke, WindingOrder::EvenOdd);
-            if !path.subpaths.is_empty() {
-                out_ops.push(path_to_op(&path));
-            }
-            state.path_builder.clear();
-        }
-        "b" => {
-            // Close, fill, and stroke with non-zero winding
-            state.path_builder.close_path();
-            let path = state
-                .path_builder
-                .build(PaintMode::FillStroke, WindingOrder::NonZero);
-            if !path.subpaths.is_empty() {
-                out_ops.push(path_to_op(&path));
-            }
-            state.path_builder.clear();
-        }
-        "b*" => {
-            // Close, fill, and stroke with even-odd winding
-            state.path_builder.close_path();
-            let path = state
-                .path_builder
-                .build(PaintMode::FillStroke, WindingOrder::EvenOdd);
-            if !path.subpaths.is_empty() {
-                out_ops.push(path_to_op(&path));
-            }
-            state.path_builder.clear();
-        }
-        "s" => {
-            // Close and stroke
-            state.path_builder.close_path();
-            let path = state
-                .path_builder
-                .build(PaintMode::Stroke, WindingOrder::NonZero);
-            if !path.subpaths.is_empty() {
-                out_ops.push(path_to_op(&path));
-            }
-            state.path_builder.clear();
-        }
+        "S" => out_ops.extend(finish_path(
+            state,
+            PaintMode::Stroke,
+            WindingOrder::NonZero,
+            false,
+        )),
+        "s" => out_ops.extend(finish_path(
+            state,
+            PaintMode::Stroke,
+            WindingOrder::NonZero,
+            true,
+        )),
+        "f" => out_ops.extend(finish_path(
+            state,
+            PaintMode::Fill,
+            WindingOrder::NonZero,
+            false,
+        )),
+        "f*" => out_ops.extend(finish_path(
+            state,
+            PaintMode::Fill,
+            WindingOrder::EvenOdd,
+            false,
+        )),
+        "B" => out_ops.extend(finish_path(
+            state,
+            PaintMode::FillStroke,
+            WindingOrder::NonZero,
+            false,
+        )),
+        "B*" => out_ops.extend(finish_path(
+            state,
+            PaintMode::FillStroke,
+            WindingOrder::EvenOdd,
+            false,
+        )),
+        "b" => out_ops.extend(finish_path(
+            state,
+            PaintMode::FillStroke,
+            WindingOrder::NonZero,
+            true,
+        )),
+        "b*" => out_ops.extend(finish_path(
+            state,
+            PaintMode::FillStroke,
+            WindingOrder::EvenOdd,
+            true,
+        )),
         "n" => {
             // End path without filling or stroking (a preceding `W` / `W*`
             // already took it as the clip).
             state.path_builder.clear();
         }
-        "W" => {
-            // Set clip path using non-zero winding rule. `W` does not consume the path, so a
-            // second `W` on a growing path would emit the whole path again and the output would
-            // grow with the square of the input: a path is clipped once.
+        "W" | "W*" => {
+            // Clip path with the non-zero or even-odd rule. `W` does not consume the path, so
+            // clipping twice on a growing path would grow the output quadratically; a path is
+            // clipped once and the stored path is cleared by the painting operator or `n`.
+            let even_odd = op.operator == "W*";
+            let winding = if even_odd {
+                WindingOrder::EvenOdd
+            } else {
+                WindingOrder::NonZero
+            };
             if state.path_builder.clip_emitted {
                 warnings.push(PdfWarnMsg::warning(
                     page,
                     op_id,
-                    "'W' on a path that is already clipped; skipped".to_string(),
+                    format!("'{}' on a path that is already clipped; skipped", op.operator),
                 ));
             } else {
-                let path = state
-                    .path_builder
-                    .build(PaintMode::Clip, WindingOrder::NonZero);
+                let path = state.path_builder.build(PaintMode::Clip, winding);
                 if !path.subpaths.is_empty() {
                     out_ops.push(path_to_op(&path));
                     state.path_builder.clip_emitted = true;
                 }
             }
-            // Note: We don't clear the path here since clipping doesn't consume the path
-            state
-                .rectangle_builder
-                .set_winding_order(WindingOrder::NonZero);
-        }
-        "W*" => {
-            // Set clip path using even-odd winding rule; a path is clipped once (see `W`).
-            if state.path_builder.clip_emitted {
-                warnings.push(PdfWarnMsg::warning(
-                    page,
-                    op_id,
-                    "'W*' on a path that is already clipped; skipped".to_string(),
-                ));
-            } else {
-                let path = state
-                    .path_builder
-                    .build(PaintMode::Clip, WindingOrder::EvenOdd);
-                if !path.subpaths.is_empty()
-                    || out_ops.last().is_some_and(|last_op| match last_op {
-                        Op::DrawRectangle { .. } => true,
-                        _ => false,
-                    })
-                {
-                    out_ops.push(path_to_op(&path));
-                    state.path_builder.clip_emitted = true;
-                }
-            }
-            // Note: We don't clear the path here since clipping doesn't consume the path
-            state
-                .rectangle_builder
-                .set_winding_order(WindingOrder::EvenOdd);
+            state.rectangle_builder.set_winding_order(winding);
         }
 
         "w" => {
@@ -3933,28 +3767,18 @@ pub fn parse_op(
         "j" => {
             // "0 j" => miter join, "1 j" => round join, "2 j" => bevel
             if let Some(val) = op.operands.first() {
-                let style_num = to_f32(val).round() as i64;
-                let style = match style_num {
-                    0 => crate::graphics::LineJoinStyle::Miter,
-                    1 => crate::graphics::LineJoinStyle::Round,
-                    2 => crate::graphics::LineJoinStyle::Bevel,
-                    _ => crate::graphics::LineJoinStyle::Miter, // fallback
-                };
-                out_ops.push(Op::SetLineJoinStyle { join: style });
+                out_ops.push(Op::SetLineJoinStyle {
+                    join: line_join_style(to_f32(val)),
+                });
             }
         }
 
         "J" => {
             // "0 J" => butt cap, "1 J" => round cap, "2 J" => projecting square
             if let Some(val) = op.operands.first() {
-                let style_num = to_f32(val).round() as i64;
-                let style = match style_num {
-                    0 => crate::graphics::LineCapStyle::Butt,
-                    1 => crate::graphics::LineCapStyle::Round,
-                    2 => crate::graphics::LineCapStyle::ProjectingSquare,
-                    _ => crate::graphics::LineCapStyle::Butt, // fallback
-                };
-                out_ops.push(Op::SetLineCapStyle { cap: style });
+                out_ops.push(Op::SetLineCapStyle {
+                    cap: line_cap_style(to_f32(val)),
+                });
             }
         }
 
@@ -3981,37 +3805,24 @@ pub fn parse_op(
             };
             let id = crate::PatternId(String::from_utf8_lossy(name).into_owned());
             let floats = components.iter().map(to_f32).collect::<Vec<_>>();
-            let color = match floats.as_slice() {
-                [] => None,
-                [gray] => Some(Color::Greyscale(crate::Greyscale {
-                    percent: *gray,
-                    icc_profile: None,
-                })),
-                [r, g, b] => Some(Color::Rgb(crate::Rgb {
-                    r: *r,
-                    g: *g,
-                    b: *b,
-                    icc_profile: None,
-                })),
-                [c, m, y, k] => Some(Color::Cmyk(crate::Cmyk {
-                    c: *c,
-                    m: *m,
-                    y: *y,
-                    k: *k,
-                    icc_profile: None,
-                })),
-                other => {
-                    warnings.push(PdfWarnMsg::warning(
-                        page,
-                        op_id,
-                        format!(
-                            "{} sets a pattern with {} color components, which is not 1, 3 or 4; \
-                             the color is dropped",
-                            op.operator,
-                            other.len()
-                        ),
-                    ));
-                    None
+            let color = if floats.is_empty() {
+                None
+            } else {
+                match color_from_floats(&floats) {
+                    Some(color) => Some(color),
+                    None => {
+                        warnings.push(PdfWarnMsg::warning(
+                            page,
+                            op_id,
+                            format!(
+                                "{} sets a pattern with {} color components, which is not \
+                                 1, 3 or 4; the color is dropped",
+                                op.operator,
+                                floats.len()
+                            ),
+                        ));
+                        None
+                    }
                 }
             };
             out_ops.push(if stroke {
@@ -4021,91 +3832,15 @@ pub fn parse_op(
             });
         }
 
-        "sc" | "scn" => {
-            // The operand count picks the color space: 1 gray, 3 RGB, 4 CMYK.
-            let floats = op.operands.iter().map(to_f32).collect::<Vec<_>>();
-            match floats.as_slice() {
-                [gray] => {
-                    // grayscale
-                    out_ops.push(Op::SetFillColor {
-                        col: Color::Greyscale(crate::Greyscale {
-                            percent: *gray,
-                            icc_profile: None,
-                        }),
-                    });
-                }
-                [r, g, b] => {
-                    // rgb
-                    out_ops.push(Op::SetFillColor {
-                        col: Color::Rgb(crate::Rgb {
-                            r: *r,
-                            g: *g,
-                            b: *b,
-                            icc_profile: None,
-                        }),
-                    });
-                }
-                [c, m, y, k] => {
-                    // cmyk
-                    out_ops.push(Op::SetFillColor {
-                        col: Color::Cmyk(crate::Cmyk {
-                            c: *c,
-                            m: *m,
-                            y: *y,
-                            k: *k,
-                            icc_profile: None,
-                        }),
-                    });
-                }
-                _ => {
-                    // fallback
-                    out_ops.push(Op::Unknown {
-                        key: op.operator.clone(),
-                        value: op.operands.iter().map(DictItem::from_lopdf).collect(),
-                    });
-                }
-            }
-        }
-
-        // Stroke color; the operand count picks the color space as for `sc`.
-        "SC" | "SCN" => {
-            let floats = op.operands.iter().map(to_f32).collect::<Vec<_>>();
-            match floats.as_slice() {
-                [gray] => {
-                    out_ops.push(Op::SetOutlineColor {
-                        col: Color::Greyscale(crate::Greyscale {
-                            percent: *gray,
-                            icc_profile: None,
-                        }),
-                    });
-                }
-                [r, g, b] => {
-                    out_ops.push(Op::SetOutlineColor {
-                        col: Color::Rgb(crate::Rgb {
-                            r: *r,
-                            g: *g,
-                            b: *b,
-                            icc_profile: None,
-                        }),
-                    });
-                }
-                [c, m, y, k] => {
-                    out_ops.push(Op::SetOutlineColor {
-                        col: Color::Cmyk(crate::Cmyk {
-                            c: *c,
-                            m: *m,
-                            y: *y,
-                            k: *k,
-                            icc_profile: None,
-                        }),
-                    });
-                }
-                _ => {
-                    out_ops.push(Op::Unknown {
-                        key: op.operator.clone(),
-                        value: op.operands.iter().map(DictItem::from_lopdf).collect(),
-                    });
-                }
+        "sc" | "scn" | "SC" | "SCN" => {
+            let stroke = matches!(op.operator.as_str(), "SC" | "SCN");
+            if let Some(col) = color_from_operands(&op.operands) {
+                out_ops.push(set_color(stroke, col));
+            } else {
+                out_ops.push(Op::Unknown {
+                    key: op.operator.clone(),
+                    value: op.operands.iter().map(DictItem::from_lopdf).collect(),
+                });
             }
         }
 
@@ -4767,15 +4502,7 @@ mod layers {
                                 }
                                 _ => String::new(),
                             };
-                            let usage_subtype = match creator_info
-                                .get(b"Subtype")
-                                .ok()
-                                .and_then(|obj| crate::object::name(doc, obj))
-                            {
-                                Some(b"Artwork") => LayerSubtype::Artwork,
-                                _ => LayerSubtype::Artwork,
-                            };
-                            (creator, usage_subtype)
+                            (creator, LayerSubtype::Artwork)
                         } else {
                             (String::new(), LayerSubtype::Artwork)
                         }

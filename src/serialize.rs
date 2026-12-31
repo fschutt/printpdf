@@ -9,7 +9,8 @@
 //! 1.3, or 1.4 and 1.7 for PDF/A-1 and PDF/A-2; classic cross-reference table):
 //!
 //! - One resource dictionary with the fonts, XObjects, ExtGState dictionaries, shadings and patterns of the
-//!   document is shared by all pages. A form XObject ([`XObject::Form`]) is written as a form
+//!   document is shared by all pages. A form XObject ([`crate::XObject::Form`]) is written as a
+//!   form
 //!   stream of its own, with a `/Resources` dictionary built from its own fonts (subset to the
 //!   glyphs it uses), nested XObjects, graphics states, shadings and patterns.
 //! - A tiling pattern is written as a stream with resources of its own, like a form, and a
@@ -77,8 +78,7 @@ use crate::{
     form_walk::inheriting_streams,
     Actions, BuiltinFont, Color, ColorArray, Destination, FontId, IccProfileType,
     ImageOptimizationOptions, Line, LinkAnnotation, Op, PaintMode, PdfDocument,
-    PdfDocumentInfo, PdfResources, PdfWarnMsg, Polygon, TextItem, XObject,
-    XObjectId,
+    PdfDocumentInfo, PdfResources, PdfWarnMsg, Polygon, TextItem,
 };
 
 /// Options for [`PdfDocument::save`](crate::PdfDocument::save) and the other ways of writing a
@@ -508,7 +508,7 @@ pub fn to_lopdf_doc(
             let dest = Array(vec![Reference(*(*pageid)), "XYZ".into(), Null, Null, Null]);
             let mut dict = LoDictionary::from_iter(vec![
                 ("Parent", Reference(bookmarks_id)),
-                ("Title", encode_text_to_utf16be(name)),
+                ("Title", crate::text_string::object(name)),
                 ("Dest", dest),
             ]);
             if let Some(prev) = prev {
@@ -736,7 +736,7 @@ fn builtin_font_to_dict(font: &BuiltinFont) -> LoDictionary {
 /// kerned `TJ` (see the merger in [`translate_operations`]). `pen` is where the
 /// viewer's pen will be after the ops emitted so far, relative to the run
 /// origin, in thousandths of an em — advanced by the same `/W` integers
-/// ([`get_scaled_glyph_width`]) the viewer applies, so emitted kerns reproduce
+/// ([`crate::font::glyph_advance_1000`]) the viewer applies, so emitted kerns reproduce
 /// the absolute glyph positions exactly.
 struct PendingGlyphRun {
     matrix: [f32; 6],
@@ -793,7 +793,8 @@ pub(crate) fn translate_operations(
     // sliver at the line start. Each same-baseline sequence is merged into one `Tm` + one `TJ`
     // whose kerns reproduce the same pen positions: the viewer advances by the `/W` width after
     // each glyph, and the kerns are computed against that same integer
-    // (`get_scaled_glyph_width`). Anything that breaks the pattern (new baseline, font change,
+    // (`crate::font::glyph_advance_1000`). Anything that breaks the pattern (new baseline, font
+    // change,
     // Tc/Tz state, any other op) flushes the run and falls back to literal output.
     let mut pending_tm: Option<[f32; 6]> = None;
     let mut glyph_run: Option<PendingGlyphRun> = None;
@@ -925,7 +926,9 @@ pub(crate) fn translate_operations(
                                             let gid = glyph_in_font(cp.gid, current_builtin, fi);
                                             (
                                                 remap_gid(Some(fi), gid).to_be_bytes().to_vec(),
-                                                get_scaled_glyph_width(&fi.parsed_font, gid),
+                                                crate::font::glyph_advance_1000(
+                                                    &fi.parsed_font, gid,
+                                                ),
                                             )
                                         }
                                         RunFont::Standard(builtin) => {
@@ -1597,37 +1600,18 @@ fn collect_used_glyphs(
 
 const DEFAULT_CHARACTER_WIDTH: i64 = 1000;
 
-fn line_to_stream_ops(line: &Line) -> Vec<LoOp> {
-    /// Move to point
-    pub const OP_PATH_CONST_MOVE_TO: &str = "m";
-    /// Straight line to point
-    pub const OP_PATH_CONST_LINE_TO: &str = "l";
-    /// Cubic bezier with three control points
-    pub const OP_PATH_CONST_4BEZIER: &str = "c";
-    /// Stroke path
-    pub const OP_PATH_PAINT_STROKE: &str = "S";
-    /// Close path
-    pub const OP_PATH_CLOSE: &str = "h";
-
-    let mut operations = Vec::new();
-
-    let Some((first, mut rest)) = line.points.split_first() else {
-        return operations;
+/// Appends the path operators for `points`: a move to the first point, then cubic curves
+/// where two Bezier handles precede an end point and lines otherwise.
+fn push_path_ops(operations: &mut Vec<LoOp>, points: &[crate::graphics::LinePoint]) {
+    let Some((first, mut rest)) = points.split_first() else {
+        return;
     };
-
-    // Start with a move to the first point
-    operations.push(LoOp::new(
-        OP_PATH_CONST_MOVE_TO,
-        vec![first.p.x.into(), first.p.y.into()],
-    ));
-
-    // Process remaining points
+    operations.push(LoOp::new("m", vec![first.p.x.into(), first.p.y.into()]));
     while let Some((current, tail)) = rest.split_first() {
         match tail {
-            // A bezier handle followed by a second handle and an end point is a cubic curve
             [control2, end_point, after @ ..] if current.bezier && control2.bezier => {
                 operations.push(LoOp::new(
-                    OP_PATH_CONST_4BEZIER,
+                    "c",
                     vec![
                         current.p.x.into(),
                         current.p.y.into(),
@@ -1639,41 +1623,31 @@ fn line_to_stream_ops(line: &Line) -> Vec<LoOp> {
                 ));
                 rest = after;
             }
-            // A regular point, or a handle that has no second handle and end point after it:
-            // a straight line
             _ => {
                 operations.push(LoOp::new(
-                    OP_PATH_CONST_LINE_TO,
+                    "l",
                     vec![current.p.x.into(), current.p.y.into()],
                 ));
                 rest = tail;
             }
         }
     }
+}
 
-    // Add final operations
-    if line.is_closed {
-        // Close the path before stroking
-        operations.push(LoOp::new(OP_PATH_CLOSE, vec![]));
-        operations.push(LoOp::new(OP_PATH_PAINT_STROKE, vec![]));
-    } else {
-        // Just stroke without closing
-        operations.push(LoOp::new(OP_PATH_PAINT_STROKE, vec![]));
+fn line_to_stream_ops(line: &Line) -> Vec<LoOp> {
+    let mut operations = Vec::new();
+    push_path_ops(&mut operations, &line.points);
+    if operations.is_empty() {
+        return operations;
     }
-
+    if line.is_closed {
+        operations.push(LoOp::new("h", vec![]));
+    }
+    operations.push(LoOp::new("S", vec![]));
     operations
 }
 
 fn polygon_to_stream_ops(poly: &Polygon) -> Vec<LoOp> {
-    /// Move to point
-    pub const OP_PATH_CONST_MOVE_TO: &str = "m";
-    /// Straight line to point
-    pub const OP_PATH_CONST_LINE_TO: &str = "l";
-    /// Cubic bezier with three control points
-    pub const OP_PATH_CONST_4BEZIER: &str = "c";
-    /// End path without filling or stroking
-    pub const OP_PATH_PAINT_END: &str = "n";
-
     let mut operations = Vec::new();
 
     if poly.rings.is_empty() {
@@ -1681,45 +1655,7 @@ fn polygon_to_stream_ops(poly: &Polygon) -> Vec<LoOp> {
     }
 
     for ring in &poly.rings {
-        let Some((first, mut rest)) = ring.points.split_first() else {
-            continue;
-        };
-
-        // Start with a move to the first point
-        operations.push(LoOp::new(
-            OP_PATH_CONST_MOVE_TO,
-            vec![first.p.x.into(), first.p.y.into()],
-        ));
-
-        // Process remaining points
-        while let Some((current, tail)) = rest.split_first() {
-            match tail {
-                // A bezier handle followed by a second handle and an end point is a cubic curve
-                [control2, end_point, after @ ..] if current.bezier && control2.bezier => {
-                    operations.push(LoOp::new(
-                        OP_PATH_CONST_4BEZIER,
-                        vec![
-                            current.p.x.into(),
-                            current.p.y.into(),
-                            control2.p.x.into(),
-                            control2.p.y.into(),
-                            end_point.p.x.into(),
-                            end_point.p.y.into(),
-                        ],
-                    ));
-                    rest = after;
-                }
-                // A regular point, or a handle that has no second handle and end point after
-                // it: a straight line
-                _ => {
-                    operations.push(LoOp::new(
-                        OP_PATH_CONST_LINE_TO,
-                        vec![current.p.x.into(), current.p.y.into()],
-                    ));
-                    rest = tail;
-                }
-            }
-        }
+        push_path_ops(&mut operations, &ring.points);
     }
 
     // Explicitly close the path with 'h' before applying painting operations
@@ -1730,7 +1666,7 @@ fn polygon_to_stream_ops(poly: &Polygon) -> Vec<LoOp> {
         PaintMode::Clip => {
             operations.push(LoOp::new(poly.winding_order.get_clip_op(), vec![]));
             // End the path with 'n' only after clipping
-            operations.push(LoOp::new(OP_PATH_PAINT_END, vec![]));
+            operations.push(LoOp::new("n", vec![]));
         }
         PaintMode::Fill => {
             operations.push(LoOp::new(poly.winding_order.get_fill_op(), vec![]));
@@ -1901,37 +1837,15 @@ fn create_subset_runtime_info(
                     gid_remap.insert(*orig_gid, code);
                     coded_glyphs.push((code, *new_gid, ch.clone()));
                 }
-                // The /W run-length groups and ToUnicode bfranges need ascending codes.
-                // Subset gids ascend with original gids, but charset CIDs need not.
-                coded_glyphs.sort_by_key(|a| a.0);
-
-                let coded_unicode: Vec<(u16, String)> = coded_glyphs
-                    .iter()
-                    .map(|(code, _, ch)| (*code, ch.clone()))
-                    .collect();
-                let cid_to_unicode_map = crate::font::generate_cmap_string(
-                    &subset_font,
+                Some(finish_font_runtime_info(
                     font_id,
-                    &coded_unicode
-                );
-
-                let width_entries: Vec<(u16, u16)> = coded_glyphs
-                    .iter()
-                    .map(|(code, new_gid, _)| (*code, *new_gid))
-                    .collect();
-                let widths =
-                    crate::font::get_normalized_widths_codes(&subset_font, &width_entries);
-
-                Some(RuntimeSubsetInfo {
-                    original_font: pdf_font.parsed_font.clone(),
-                    subset_font_bytes: subset.bytes,
-                    cid_to_unicode_map,
-                    widths_list: widths,
-                    ascent: subset_font.font_metrics.ascent as i64,
-                    descent: subset_font.font_metrics.descent as i64,
+                    &pdf_font.parsed_font,
+                    &subset_font,
+                    subset.bytes,
+                    coded_glyphs,
                     gid_remap,
-                    was_subset: true,
-                })
+                    true,
+                ))
             } else {
                 warnings.push(PdfWarnMsg::error(0, 0, 
                     format!("Failed to parse subset font for {}", font_id.0)));
@@ -2016,114 +1930,63 @@ fn create_full_font_runtime_info(
     // Index 0: `font_bytes` is a single face at this point (see above).
     let gid_to_code = crate::font::cff_charset_gid_to_cid_map(&font_bytes, 0);
 
-    let coded_glyphs: Vec<(u16, u16, String)> = {
-        let mut v: Vec<(u16, u16, String)> = glyph_usage
-            .iter()
-            .map(|(gid, s)| {
-                let code = gid_to_code
-                    .as_ref()
-                    .and_then(|m| m.get(gid).copied())
-                    .unwrap_or(*gid);
-                (code, *gid, s.clone())
-            })
-            .collect();
-        // /W run groups and ToUnicode bfranges need ascending codes; charset CIDs
-        // need not ascend with gids.
-        v.sort_by_key(|a| a.0);
-        v
-    };
-
-    let coded_unicode: Vec<(u16, String)> = coded_glyphs
+    let coded_glyphs: Vec<(u16, u16, String)> = glyph_usage
         .iter()
-        .map(|(code, _, s)| (*code, s.clone()))
+        .map(|(gid, s)| {
+            let code = gid_to_code
+                .as_ref()
+                .and_then(|m| m.get(gid).copied())
+                .unwrap_or(*gid);
+            (code, *gid, s.clone())
+        })
         .collect();
-    let cid_to_unicode_map = crate::font::generate_cmap_string(
-        &pdf_font.parsed_font,
+
+    finish_font_runtime_info(
         font_id,
-        &coded_unicode
-    );
-
-    let width_entries: Vec<(u16, u16)> = coded_glyphs
-        .iter()
-        .map(|(code, gid, _)| (*code, *gid))
-        .collect();
-    let widths = get_normalized_widths(&pdf_font.parsed_font, &width_entries);
-
-    RuntimeSubsetInfo {
-        original_font: pdf_font.parsed_font.clone(),
-        subset_font_bytes: font_bytes,
-        cid_to_unicode_map,
-        widths_list: widths,
-        ascent: pdf_font.parsed_font.font_metrics.ascent as i64,
-        descent: pdf_font.parsed_font.font_metrics.descent as i64,
+        &pdf_font.parsed_font,
+        &pdf_font.parsed_font,
+        font_bytes,
+        coded_glyphs,
         // No renumbering happened, but for CID-keyed CFF the content stream must
         // still emit charset CIDs instead of gids — thread the full map through the
         // same remap mechanism. Empty (= codes stay original gids) otherwise.
-        gid_remap: gid_to_code.unwrap_or_default(),
-        was_subset: false,
-    }
+        gid_to_code.unwrap_or_default(),
+        false,
+    )
 }
 
-/// Look up the advance width for a glyph ID, normalized to 1000 units per em:
-/// the glyph's `/W` width, i.e. the advance a PDF viewer moves the pen by.
-pub(crate) fn get_scaled_glyph_width(font: &crate::font::ParsedFont, gid: u16) -> i64 {
-    // one definition for the /W array, the glyph-run merger and `show_placed_glyphs`
-    #[cfg(feature = "text_layout")]
-    return crate::text::glyph_pdf_width(font, gid);
+/// Builds the runtime font info for `embedded_font`, whose glyphs are `coded_glyphs`
+/// (`(code, gid, text)`): ToUnicode CMap, `/W` widths and the advance metrics.
+fn finish_font_runtime_info(
+    font_id: &FontId,
+    original_font: &crate::font::ParsedFont,
+    embedded_font: &crate::font::ParsedFont,
+    embedded_bytes: Vec<u8>,
+    mut coded_glyphs: Vec<(u16, u16, String)>,
+    gid_remap: BTreeMap<u16, u16>,
+    was_subset: bool,
+) -> RuntimeSubsetInfo {
+    // `/W` run groups and ToUnicode bfranges need ascending codes; charset CIDs need not
+    // ascend with gids.
+    coded_glyphs.sort_by_key(|entry| entry.0);
+    let (width_entries, coded_unicode): (Vec<_>, Vec<_>) = coded_glyphs
+        .into_iter()
+        .map(|(code, gid, text)| ((code, gid), (code, text)))
+        .unzip();
+    let cid_to_unicode_map =
+        crate::font::generate_cmap_string(embedded_font, font_id, &coded_unicode);
+    let widths = crate::font::get_normalized_widths_codes(embedded_font, &width_entries);
 
-    #[cfg(not(feature = "text_layout"))]
-    {
-        let raw_width = font.get_glyph_width(gid);
-        let units_per_em = font.pdf_font_metrics.units_per_em as f32;
-        raw_width
-            .map(|w| (w as f32 * 1000.0 / units_per_em) as i64)
-            .unwrap_or(0)
+    RuntimeSubsetInfo {
+        original_font: original_font.clone(),
+        subset_font_bytes: embedded_bytes,
+        cid_to_unicode_map,
+        widths_list: widths,
+        ascent: embedded_font.font_metrics.ascent as i64,
+        descent: embedded_font.font_metrics.descent as i64,
+        gid_remap,
+        was_subset,
     }
-}
-
-/// Generate the CID `/W` array with run-length encoding, from entries of
-/// `(Identity-H code, gid to fetch the width of)` sorted ascending by code.
-///
-/// Code == gid except for CID-keyed CFF fonts, where the code is the CID the embedded
-/// charset assigns to the glyph (see `font::cff_charset_gid_to_cid_map`).
-fn get_normalized_widths(
-    font: &crate::font::ParsedFont,
-    entries: &[(u16, u16)],
-) -> Vec<lopdf::Object> {
-    let mut widths_list = Vec::new();
-    let mut current_low_code = 0u16;
-    let mut current_high_code = 0u16;
-    let mut current_width_vec: Vec<i64> = Vec::new();
-
-    for &(code, gid) in entries {
-        let glyph_width = get_scaled_glyph_width(font, gid);
-
-        if current_width_vec.is_empty() {
-            current_low_code = code;
-            current_high_code = code;
-            current_width_vec.push(glyph_width);
-        } else if current_high_code.checked_add(1) == Some(code) {
-            current_high_code = code;
-            current_width_vec.push(glyph_width);
-        } else {
-            widths_list.push(lopdf::Object::Integer(current_low_code as i64));
-            widths_list.push(lopdf::Object::Array(
-                current_width_vec.iter().map(|w| lopdf::Object::Integer(*w)).collect(),
-            ));
-            current_low_code = code;
-            current_high_code = code;
-            current_width_vec = vec![glyph_width];
-        }
-    }
-
-    if !current_width_vec.is_empty() {
-        widths_list.push(lopdf::Object::Integer(current_low_code as i64));
-        widths_list.push(lopdf::Object::Array(
-            current_width_vec.iter().map(|w| lopdf::Object::Integer(*w)).collect(),
-        ));
-    }
-
-    widths_list
 }
 
 fn font_program_stream(
@@ -2387,13 +2250,13 @@ fn docinfo_to_dict(m: &PdfDocumentInfo) -> LoDictionary {
         ("Trapped", trapping.into()),
         ("CreationDate", creation_date),
         ("ModDate", LoString(info_mod_date.into_bytes(), Literal)),
-        ("Title", encode_text_to_utf16be(&m.document_title)),
-        ("Author", encode_text_to_utf16be(&m.author)),
-        ("Creator", encode_text_to_utf16be(&m.creator)),
-        ("Producer", encode_text_to_utf16be(&m.producer)),
-        ("Subject", encode_text_to_utf16be(&m.subject)),
+        ("Title", crate::text_string::object(&m.document_title)),
+        ("Author", crate::text_string::object(&m.author)),
+        ("Creator", crate::text_string::object(&m.creator)),
+        ("Producer", crate::text_string::object(&m.producer)),
+        ("Subject", crate::text_string::object(&m.subject)),
         ("Identifier", identifier),
-        ("Keywords", encode_text_to_utf16be(&m.keywords.join(","))),
+        ("Keywords", crate::text_string::object(&m.keywords.join(","))),
     ]);
     // `/GTS_PDFXVersion` names a PDF/X standard; a PDF/A file has no use for it.
     if !m.conformance.is_pdfa() {
@@ -2421,19 +2284,9 @@ fn icc_to_stream(val: &IccProfile) -> LoStream {
     }
 
     if val.has_range {
-        stream_dict.set(
-            "Range",
-            Array(vec![
-                Real(0.0),
-                Real(1.0),
-                Real(0.0),
-                Real(1.0),
-                Real(0.0),
-                Real(1.0),
-                Real(0.0),
-                Real(1.0),
-            ]),
-        );
+        // One [min, max] pair per component: 2 for Gray, 6 for RGB, 8 for CMYK.
+        let range = (0..num_icc_fields).flat_map(|_| [Real(0.0), Real(1.0)]).collect();
+        stream_dict.set("Range", Array(range));
     }
 
     LoStream::new(stream_dict, val.icc.clone())
@@ -2518,15 +2371,6 @@ fn color_array_to_f32(c: &ColorArray) -> Vec<f32> {
         ColorArray::Rgb(arr) => arr.to_vec(),
         ColorArray::Cmyk(arr) => arr.to_vec(),
     }
-}
-
-/// Encodes `text` as a PDF text string: UTF-16BE with a byte order mark, as a hex string.
-fn encode_text_to_utf16be(text: &str) -> lopdf::Object {
-    if text.is_empty() {
-        return lopdf::Object::string_literal("");
-    }
-
-    lopdf::Object::String(crate::text_string::utf16be(text), Hexadecimal)
 }
 
 #[cfg(test)]

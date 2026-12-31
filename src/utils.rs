@@ -2,6 +2,7 @@
 //!
 //! It holds pseudo-random ids for the PDF `/ID` entry and PDF date strings.
 
+use std::fmt::Write as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::date::OffsetDateTime;
@@ -31,6 +32,21 @@ pub(crate) fn random_number() -> usize {
     }
 }
 
+/// A name token for PDF/CMap/CSS contexts: ASCII letters and digits and `.`, `-`, `+`, `_` stay,
+/// every other character becomes `_` and its code point in hexadecimal. The result is safe in a
+/// PDF name or string, an XML attribute and a CSS string, and distinct names stay distinct.
+pub(crate) fn escape_name_token(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '+') {
+            out.push(c);
+        } else {
+            let _ = write!(out, "_{:x}", u32::from(c));
+        }
+    }
+    out
+}
+
 /// 32 pseudo-random characters from `A` to `J` (the digits of [`random_number`], mapped to letters).
 pub(crate) fn random_character_string_32() -> String {
     const MAX_CHARS: usize = 32;
@@ -55,13 +71,7 @@ pub(crate) fn random_character_string_32() -> String {
 }
 
 /// Formats `date` as a PDF date string such as `D:20170505150224+00'00'`. The time zone is always
-/// written as UTC. On wasm the result is the Unix epoch.
-#[cfg(target_family = "wasm")]
-pub(crate) fn to_pdf_time_stamp_metadata(_date: &OffsetDateTime) -> String {
-    "D:19700101000000+00'00'".to_string()
-}
-
-#[cfg(not(target_family = "wasm"))]
+/// written as UTC.
 pub(crate) fn to_pdf_time_stamp_metadata(date: &OffsetDateTime) -> String {
     format!(
         "D:{:04}{:02}{:02}{:02}{:02}{:02}+00'00'",
@@ -74,14 +84,8 @@ pub(crate) fn to_pdf_time_stamp_metadata(date: &OffsetDateTime) -> String {
     )
 }
 
-/// Formats `date` as an XMP date (ISO 8601) such as `2018-09-19T10:05:05+00:00`. On wasm the
-/// result is the Unix epoch. The XMP specification does not allow the `D:` prefix of PDF dates.
-#[cfg(target_family = "wasm")]
-pub(crate) fn to_pdf_xmp_date(_date: &OffsetDateTime) -> String {
-    "1970-01-01T00:00:00+00:00".to_string()
-}
-
-#[cfg(not(target_family = "wasm"))]
+/// Formats `date` as an XMP date (ISO 8601) such as `2018-09-19T10:05:05+00:00`. The XMP
+/// specification does not allow the `D:` prefix of PDF dates.
 pub(crate) fn to_pdf_xmp_date(date: &OffsetDateTime) -> String {
     // Since the time is in UTC, the offset is always +00:00.
     format!(

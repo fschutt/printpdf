@@ -440,6 +440,96 @@ fn signed_offset_part(
     }
 }
 
+/// Parses `HH:MM[:SS[.mmm]]`.
+fn parse_time_fields(s: &str) -> Result<Time, &'static str> {
+    let mut parts = s.split(':');
+    let (Some(hour), Some(minute)) = (parts.next(), parts.next()) else {
+        return Err("Invalid time format");
+    };
+    let hour = hour.parse::<u8>().map_err(|_| "Invalid hour")?;
+    let minute = minute.parse::<u8>().map_err(|_| "Invalid minute")?;
+    let (second, millisecond) = match parts.next() {
+        Some(seconds_and_millis) => {
+            let (second, millis) = match seconds_and_millis.split_once('.') {
+                Some((second, millis)) => (second, Some(millis)),
+                None => (seconds_and_millis, None),
+            };
+            let second = second.parse::<u8>().map_err(|_| "Invalid second")?;
+            let millisecond = match millis {
+                Some(millis) => millis.parse::<u16>().map_err(|_| "Invalid millisecond")?,
+                None => 0,
+            };
+            (second, millisecond)
+        }
+        None => (0, 0),
+    };
+    Ok(Time {
+        hour,
+        minute,
+        second,
+        millisecond,
+    })
+}
+
+/// Parses `+HH[:MM[:SS[.mmm]]]` or the same with `-`; every part carries the sign of the whole
+/// offset. A missing part is 0. Milliseconds are only accepted when `allow_milliseconds` is true.
+fn parse_offset_fields(s: &str, allow_milliseconds: bool) -> Result<Offset, &'static str> {
+    if s.len() < 2 {
+        return Err("Invalid offset format");
+    }
+    let sign: i8 = if s.starts_with('-') { -1 } else { 1 };
+    let Some(body) = s.get(1..) else {
+        return Err("Invalid offset format");
+    };
+    let mut parts = body.split(':');
+    let hours = signed_offset_part(sign, parts.next(), "Invalid offset hours")?;
+    let minutes = signed_offset_part(sign, parts.next(), "Invalid offset minutes")?;
+    let (seconds, milliseconds) = match parts.next() {
+        Some(seconds_and_millis) => {
+            let (seconds, millis) = match seconds_and_millis.split_once('.') {
+                Some((seconds, millis)) if allow_milliseconds => (seconds, Some(millis)),
+                Some(_) => return Err("Invalid offset seconds"),
+                None => (seconds_and_millis, None),
+            };
+            let seconds = signed_offset_part(sign, Some(seconds), "Invalid offset seconds")?;
+            let milliseconds = match millis {
+                Some(millis) => millis
+                    .parse::<i16>()
+                    .ok()
+                    .and_then(|value| i16::from(sign).checked_mul(value))
+                    .ok_or("Invalid offset milliseconds")?,
+                None => 0,
+            };
+            (seconds, milliseconds)
+        }
+        None => (0, 0),
+    };
+    Ok(Offset {
+        hours,
+        minutes,
+        seconds,
+        milliseconds,
+    })
+}
+
+/// Parses `HH:MM[:SS[.mmm]]`.
+impl std::str::FromStr for Time {
+    type Err = &'static str;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        parse_time_fields(s)
+    }
+}
+
+/// Parses `+HH[:MM[:SS]]` or the same with `-`; every part carries the sign of the whole offset.
+impl std::str::FromStr for Offset {
+    type Err = &'static str;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        parse_offset_fields(s, false)
+    }
+}
+
 /// Parses the format written by [`DateTime::format`]: `YYYY-MM-DD HH:MM[:SS[.mmm]] +HH[:MM[:SS]]`,
 /// separated by spaces. The offset needs a leading `+` or `-`.
 ///
@@ -464,62 +554,13 @@ impl std::str::FromStr for DateTime {
         let month = month.parse::<u8>().map_err(|_| "Invalid month")?;
         let day = day.parse::<u8>().map_err(|_| "Invalid day")?;
 
-        let time_parts: Vec<&str> = time_str.split(':').collect();
-        let [hour, minute, rest @ ..] = time_parts.as_slice() else {
-            return Err("Invalid time format".to_string());
-        };
-
-        let hour = hour.parse::<u8>().map_err(|_| "Invalid hour")?;
-        let minute = minute.parse::<u8>().map_err(|_| "Invalid minute")?;
-
-        let (second, millisecond) = match rest.first() {
-            Some(seconds_and_millis) => {
-                let mut pieces = seconds_and_millis.split('.');
-                let second = pieces
-                    .next()
-                    .unwrap_or_default()
-                    .parse::<u8>()
-                    .map_err(|_| "Invalid second")?;
-                let millisecond = match pieces.next() {
-                    Some(millis) => millis.parse::<u16>().map_err(|_| "Invalid millisecond")?,
-                    None => 0,
-                };
-                (second, millisecond)
-            }
-            None => (0, 0),
-        };
-
-        if offset_str.len() < 2 {
-            return Err("Invalid offset format".to_string());
-        }
-
-        let offset_sign: i8 = if offset_str.starts_with('-') { -1 } else { 1 };
-        let Some(offset_body) = offset_str.get(1..) else {
-            return Err("Invalid offset format".to_string());
-        };
-        let mut offset_parts = offset_body.split(':');
-
-        let offset_hours =
-            signed_offset_part(offset_sign, offset_parts.next(), "Invalid offset hours")?;
-        let offset_minutes =
-            signed_offset_part(offset_sign, offset_parts.next(), "Invalid offset minutes")?;
-        let offset_seconds =
-            signed_offset_part(offset_sign, offset_parts.next(), "Invalid offset seconds")?;
+        let time: Time = time_str.parse()?;
+        let offset: Offset = offset_str.parse()?;
 
         let dt = DateTime {
             date: Date { year, month, day },
-            time: Time {
-                hour,
-                minute,
-                second,
-                millisecond,
-            },
-            offset: Offset {
-                hours: offset_hours,
-                minutes: offset_minutes,
-                seconds: offset_seconds,
-                milliseconds: 0,
-            },
+            time,
+            offset,
         };
 
         if let Err(e) = check_date_valid(&dt) {
@@ -645,44 +686,7 @@ impl<'de> Deserialize<'de> for Time {
         D: serde::Deserializer<'de>,
     {
         let s = String::deserialize(deserializer)?;
-        let parts: Vec<&str> = s.split(':').collect();
-
-        let [hour, minute, rest @ ..] = parts.as_slice() else {
-            return Err(serde::de::Error::custom("Invalid time format"));
-        };
-
-        let hour = hour
-            .parse::<u8>()
-            .map_err(|_| serde::de::Error::custom("Invalid hour"))?;
-        let minute = minute
-            .parse::<u8>()
-            .map_err(|_| serde::de::Error::custom("Invalid minute"))?;
-
-        let (second, millisecond) = match rest.first() {
-            Some(seconds_and_millis) => {
-                let mut pieces = seconds_and_millis.split('.');
-                let second = pieces
-                    .next()
-                    .unwrap_or_default()
-                    .parse::<u8>()
-                    .map_err(|_| serde::de::Error::custom("Invalid second"))?;
-                let millisecond = match pieces.next() {
-                    Some(millis) => millis
-                        .parse::<u16>()
-                        .map_err(|_| serde::de::Error::custom("Invalid millisecond"))?,
-                    None => 0,
-                };
-                (second, millisecond)
-            }
-            None => (0, 0),
-        };
-
-        Ok(Time {
-            hour,
-            minute,
-            second,
-            millisecond,
-        })
+        s.parse().map_err(serde::de::Error::custom)
     }
 }
 
@@ -716,49 +720,7 @@ impl<'de> Deserialize<'de> for Offset {
         D: serde::Deserializer<'de>,
     {
         let s = String::deserialize(deserializer)?;
-
-        if s.len() < 2 {
-            return Err(serde::de::Error::custom("Invalid offset format"));
-        }
-
-        let offset_sign: i8 = if s.starts_with('-') { -1 } else { 1 };
-        let Some(body) = s.get(1..) else {
-            return Err(serde::de::Error::custom("Invalid offset format"));
-        };
-        let mut offset_parts = body.split(':');
-
-        let hours = signed_offset_part(offset_sign, offset_parts.next(), "Invalid offset hours")
-            .map_err(|msg| serde::de::Error::custom(msg))?;
-
-        let minutes =
-            signed_offset_part(offset_sign, offset_parts.next(), "Invalid offset minutes")
-                .map_err(|msg| serde::de::Error::custom(msg))?;
-
-        let (seconds, milliseconds) = match offset_parts.next() {
-            Some(seconds_and_millis) => {
-                let mut pieces = seconds_and_millis.split('.');
-                let seconds =
-                    signed_offset_part(offset_sign, pieces.next(), "Invalid offset seconds")
-                        .map_err(|msg| serde::de::Error::custom(msg))?;
-                let milliseconds = match pieces.next() {
-                    Some(millis) => millis
-                        .parse::<i16>()
-                        .ok()
-                        .and_then(|value| i16::from(offset_sign).checked_mul(value))
-                        .ok_or_else(|| serde::de::Error::custom("Invalid offset milliseconds"))?,
-                    None => 0,
-                };
-                (seconds, milliseconds)
-            }
-            None => (0, 0),
-        };
-
-        Ok(Offset {
-            hours,
-            minutes,
-            seconds,
-            milliseconds,
-        })
+        parse_offset_fields(&s, true).map_err(serde::de::Error::custom)
     }
 }
 
@@ -796,32 +758,11 @@ impl<'de> Deserialize<'de> for UtcOffset {
         D: serde::Deserializer<'de>,
     {
         let s = String::deserialize(deserializer)?;
-
-        if s.len() < 2 {
-            return Err(serde::de::Error::custom("Invalid offset format"));
-        }
-
-        let offset_sign: i8 = if s.starts_with('-') { -1 } else { 1 };
-        let Some(body) = s.get(1..) else {
-            return Err(serde::de::Error::custom("Invalid offset format"));
-        };
-        let mut offset_parts = body.split(':');
-
-        let hours = signed_offset_part(offset_sign, offset_parts.next(), "Invalid offset hours")
-            .map_err(|msg| serde::de::Error::custom(msg))?;
-
-        let minutes =
-            signed_offset_part(offset_sign, offset_parts.next(), "Invalid offset minutes")
-                .map_err(|msg| serde::de::Error::custom(msg))?;
-
-        let seconds =
-            signed_offset_part(offset_sign, offset_parts.next(), "Invalid offset seconds")
-                .map_err(|msg| serde::de::Error::custom(msg))?;
-
+        let offset = parse_offset_fields(&s, false).map_err(serde::de::Error::custom)?;
         Ok(UtcOffset {
-            hours,
-            minutes,
-            seconds,
+            hours: offset.hours,
+            minutes: offset.minutes,
+            seconds: offset.seconds,
         })
     }
 }

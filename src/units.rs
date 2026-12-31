@@ -22,6 +22,19 @@ use std::{cmp::Ordering, num::FpCategory};
 
 use serde_derive::{Deserialize, Serialize};
 
+/// Points per millimeter: `72 / 25.4`.
+pub(crate) const PT_PER_MM: f32 = 72.0 / 25.4;
+/// Millimeters per point: `25.4 / 72`.
+pub(crate) const MM_PER_PT: f32 = 25.4 / 72.0;
+/// PDF points per CSS pixel at the CSS resolution of 96 dpi: `72 / 96`.
+pub(crate) const CSS_PX_TO_PT: f32 = 72.0 / 96.0;
+/// CSS pixels at 96 dpi per PDF point: `96 / 72`.
+pub(crate) const PT_TO_CSS_PX: f32 = 96.0 / 72.0;
+/// A4 page width in millimeters.
+pub const A4_WIDTH_MM: f32 = 210.0;
+/// A4 page height in millimeters.
+pub const A4_HEIGHT_MM: f32 = 297.0;
+
 macro_rules! impl_partialeq {
     ($t:ty) => {
         impl PartialEq for $t {
@@ -78,7 +91,7 @@ impl Mm {
 
 impl From<Pt> for Mm {
     fn from(value: Pt) -> Mm {
-        Mm(value.0 * 0.352_778_f32)
+        Mm(value.0 * MM_PER_PT)
     }
 }
 
@@ -99,7 +112,7 @@ pub struct Pt(pub f32);
 impl Pt {
     /// Converts to pixels at `dpi` dots per inch, rounded to the nearest whole pixel.
     pub fn into_px(self, dpi: f32) -> Px {
-        let mm = self.0 / 2.834646_f32;
+        let mm = self.0 / PT_PER_MM;
         let px_f = mm * (dpi / 25.4_f32);
 
         Px(px_f.round() as usize)
@@ -108,7 +121,7 @@ impl Pt {
 
 impl From<Mm> for Pt {
     fn from(value: Mm) -> Pt {
-        Pt(value.0 * 2.834_646_f32)
+        Pt(value.0 * PT_PER_MM)
     }
 }
 

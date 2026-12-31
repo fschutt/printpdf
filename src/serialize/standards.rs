@@ -34,10 +34,7 @@ use crate::{
 /// version 2 profile, which [`srgb_v2_profile`] builds.
 const SRGB_PROFILE: &[u8] = include_bytes!("../res/sRGB-v4.icc");
 
-/// The most nesting that the scan follows in one object.
-const MAX_DEPTH: usize = 32;
-/// The most decoded bytes of one content stream that the scan reads.
-const MAX_CONTENT: usize = 256 * 1024 * 1024;
+use crate::limits::{MAX_STANDARD_CONTENT_BYTES, MAX_STANDARD_SCAN_DEPTH};
 
 /// What the written objects use, as far as the standards care.
 #[derive(Debug, Default)]
@@ -106,7 +103,7 @@ fn scan(doc: &Document) -> Usage {
 }
 
 fn scan_object(doc: &Document, object: &Object, key: Option<&[u8]>, usage: &mut Usage, depth: usize) {
-    if depth > MAX_DEPTH {
+    if depth > MAX_STANDARD_SCAN_DEPTH {
         return;
     }
     match object {
@@ -190,7 +187,7 @@ fn scan_name(name: &[u8], key: Option<&[u8]>, usage: &mut Usage) {
 
 /// The colour operators and the colour space names of a content stream.
 fn scan_content(stream: &LoStream, usage: &mut Usage) {
-    let Ok(bytes) = stream.decompressed_content_with_limit(MAX_CONTENT) else {
+    let Ok(bytes) = stream.decompressed_content_with_limit(MAX_STANDARD_CONTENT_BYTES) else {
         return;
     };
     let Ok(content) = Content::decode(&bytes) else {
@@ -238,7 +235,8 @@ pub(super) fn apply(
         || !conformance.is_transparency_allowed()
         || !conformance.is_layering_allowed();
     let usage = if needs_scan { scan(doc) } else { Usage::default() };
-    doc.version = conformance.header_version().to_string();
+    let (major, minor) = conformance.header_version();
+    doc.version = format!("{major}.{minor}");
     // XMP extensions need a metadata stream in any PDF, such as TDMRep in a plain PDF. Metadata
     // streams are PDF 1.4; PDF/X-1a:2001 and X-3:2002 keep their 1.3.
     let has_extensions = pdf.metadata.xmp.as_ref().is_some_and(|x| !x.extensions.is_empty());
@@ -298,6 +296,7 @@ pub(super) fn apply(
         }
     }
 
+    let claimed_level = conformance.claimed_pdfa_level(!pdf.structure.is_empty());
     if conformance.must_have_xmp_metadata() || has_extensions || pdf_ua {
         let mut metadata = std::borrow::Cow::Borrowed(&pdf.metadata);
         if pdf_ua {
@@ -310,7 +309,7 @@ pub(super) fn apply(
         }
         let xmp = Stream(LoStream::new(
             LoDictionary::from_iter(vec![("Type", "Metadata".into()), ("Subtype", "XML".into())]),
-            crate::xmp::packet(&metadata, warnings).into_bytes(),
+            crate::xmp::packet(&metadata, claimed_level, warnings).into_bytes(),
         )
         // PDF/A: the metadata stream has no filter.
         .with_compression(false));
@@ -669,9 +668,9 @@ fn warn(
     let mut push = |text: String| warnings.push(PdfWarnMsg::warning(0, 0, format!("{label}: {text}")));
 
     match conformance.pdfa_level() {
-        Some('A') => push(
-            "level a needs tagged document structure (/StructTreeRoot and /MarkInfo), which \
-             printpdf does not write. The file claims level b (pdfaid:conformance B)."
+        Some('A') if pdf.structure.is_empty() => push(
+            "level a needs tagged document structure (/StructTreeRoot and /MarkInfo), but the \
+             document has no structure elements. The file claims level b (pdfaid:conformance B)."
                 .to_string(),
         ),
         Some('U') => push(
