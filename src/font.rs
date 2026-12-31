@@ -1925,7 +1925,6 @@ pub fn get_normalized_widths_ttf(font: &ParsedFont, glyph_ids: &[(u16, String)])
 /// `entries` must be sorted ascending by code. Under `Identity-H` the code is the CID: the
 /// glyph id for TrueType and name-keyed CFF fonts, the charset CID for CID-keyed CFF fonts
 /// (see [`cff_charset_gid_to_cid_map`]).
-///
 pub fn get_normalized_widths_codes(
     font: &ParsedFont,
     entries: &[(u16, u16)],
@@ -1965,7 +1964,6 @@ pub fn get_normalized_widths_codes(
 
     widths_list
 }
-
 
 #[cfg(all(test, feature = "text_layout"))]
 mod bare_cff_wrap_test {

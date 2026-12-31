@@ -9,7 +9,8 @@
 //! 1.3, or 1.4 and 1.7 for PDF/A-1 and PDF/A-2; classic cross-reference table):
 //!
 //! - One resource dictionary with the fonts, XObjects, ExtGState dictionaries, shadings and patterns of the
-//!   document is shared by all pages. A form XObject ([`crate::XObject::Form`]) is written as a form
+//!   document is shared by all pages. A form XObject ([`crate::XObject::Form`]) is written as a
+//!   form
 //!   stream of its own, with a `/Resources` dictionary built from its own fonts (subset to the
 //!   glyphs it uses), nested XObjects, graphics states, shadings and patterns.
 //! - A tiling pattern is written as a stream with resources of its own, like a form, and a
@@ -735,7 +736,7 @@ fn builtin_font_to_dict(font: &BuiltinFont) -> LoDictionary {
 /// kerned `TJ` (see the merger in [`translate_operations`]). `pen` is where the
 /// viewer's pen will be after the ops emitted so far, relative to the run
 /// origin, in thousandths of an em — advanced by the same `/W` integers
-/// ([`get_scaled_glyph_width`]) the viewer applies, so emitted kerns reproduce
+/// ([`crate::font::glyph_advance_1000`]) the viewer applies, so emitted kerns reproduce
 /// the absolute glyph positions exactly.
 struct PendingGlyphRun {
     matrix: [f32; 6],
@@ -792,7 +793,8 @@ pub(crate) fn translate_operations(
     // sliver at the line start. Each same-baseline sequence is merged into one `Tm` + one `TJ`
     // whose kerns reproduce the same pen positions: the viewer advances by the `/W` width after
     // each glyph, and the kerns are computed against that same integer
-    // (`get_scaled_glyph_width`). Anything that breaks the pattern (new baseline, font change,
+    // (`crate::font::glyph_advance_1000`). Anything that breaks the pattern (new baseline, font
+    // change,
     // Tc/Tz state, any other op) flushes the run and falls back to literal output.
     let mut pending_tm: Option<[f32; 6]> = None;
     let mut glyph_run: Option<PendingGlyphRun> = None;
@@ -924,7 +926,9 @@ pub(crate) fn translate_operations(
                                             let gid = glyph_in_font(cp.gid, current_builtin, fi);
                                             (
                                                 remap_gid(Some(fi), gid).to_be_bytes().to_vec(),
-                                                get_scaled_glyph_width(&fi.parsed_font, gid),
+                                                crate::font::glyph_advance_1000(
+                                                    &fi.parsed_font, gid,
+                                                ),
                                             )
                                         }
                                         RunFont::Standard(builtin) => {
@@ -1965,16 +1969,12 @@ fn finish_font_runtime_info(
     // `/W` run groups and ToUnicode bfranges need ascending codes; charset CIDs need not
     // ascend with gids.
     coded_glyphs.sort_by_key(|entry| entry.0);
-    let coded_unicode: Vec<(u16, String)> = coded_glyphs
-        .iter()
-        .map(|(code, _, text)| (*code, text.clone()))
-        .collect();
+    let (width_entries, coded_unicode): (Vec<_>, Vec<_>) = coded_glyphs
+        .into_iter()
+        .map(|(code, gid, text)| ((code, gid), (code, text)))
+        .unzip();
     let cid_to_unicode_map =
         crate::font::generate_cmap_string(embedded_font, font_id, &coded_unicode);
-    let width_entries: Vec<(u16, u16)> = coded_glyphs
-        .iter()
-        .map(|(code, gid, _)| (*code, *gid))
-        .collect();
     let widths = crate::font::get_normalized_widths_codes(embedded_font, &width_entries);
 
     RuntimeSubsetInfo {
@@ -1987,13 +1987,6 @@ fn finish_font_runtime_info(
         gid_remap,
         was_subset,
     }
-}
-
-/// Look up the advance width for a glyph ID, normalized to 1000 units per em:
-/// the glyph's `/W` width, i.e. the advance a PDF viewer moves the pen by.
-pub(crate) fn get_scaled_glyph_width(font: &crate::font::ParsedFont, gid: u16) -> i64 {
-    // one definition for the /W array, the glyph-run merger and `show_placed_glyphs`
-    crate::font::glyph_advance_1000(font, gid)
 }
 
 fn font_program_stream(

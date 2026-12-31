@@ -101,9 +101,7 @@ impl PdfToSvgOptions {
 // at 28. A page that nests deeper is cut off, as every `q` copies the whole state.
 const MAX_GRAPHICS_STATE_DEPTH: usize = 256;
 
-// The most SVG, in bytes, a page is rendered to. Every `Do` writes the whole image again as a data
-// URL, so a page that draws one image many times would grow without a bound.
-use crate::limits::MAX_STREAM_BYTES as MAX_SVG_BYTES;
+use crate::limits::MAX_SVG_BYTES;
 
 // The graphics state of the page while it is rendered, pushed and popped by `q` and `Q`.
 #[derive(Debug, Clone, Default)]
@@ -1542,7 +1540,7 @@ fn render_glyph_outlines(
                     } else if g.cid.as_deref().is_some_and(|t| !t.trim().is_empty()) {
                         unpaintable = true;
                     }
-                    let width = crate::serialize::get_scaled_glyph_width(font, g.gid) as f32;
+                    let width = crate::font::glyph_advance_1000(font, g.gid) as f32;
                     pen += (width - g.offset) / 1000.0 * font_size + char_spacing;
                 }
             }
@@ -1783,7 +1781,10 @@ fn render_polygon_to_svg(w: &mut XmlWriter, polygon: &Polygon, gst: &GraphicsSta
     let (fill, stroke) = match polygon.mode {
         PaintMode::Fill => (gst.get_fill_color().get_svg_id(), "none".to_string()),
         PaintMode::Stroke => ("none".to_string(), gst.get_stroke_color().get_svg_id()),
-        PaintMode::FillStroke => (gst.get_fill_color().get_svg_id(), gst.get_stroke_color().get_svg_id()),
+        PaintMode::FillStroke => (
+            gst.get_fill_color().get_svg_id(),
+            gst.get_stroke_color().get_svg_id(),
+        ),
         // A clip path draws nothing.
         PaintMode::Clip => ("none".to_string(), "none".to_string()),
     };
