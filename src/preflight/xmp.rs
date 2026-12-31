@@ -10,11 +10,9 @@
 
 use xmlparser::{ElementEnd, Token, Tokenizer};
 
+use super::MAX_NESTING_DEPTH;
 use crate::xml::is_xml_char;
 use crate::xmp::{DC_XMP_NAMESPACE, PDFA_XMP_NAMESPACE, PDFUA_XMP_NAMESPACE};
-
-/// The deepest element nesting that is accepted.
-use super::MAX_NESTING_DEPTH as MAX_DEPTH;
 
 /// One piece of an XML document, as [`Reader::next`] gives it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,9 +34,8 @@ pub(crate) enum Event<'a> {
 /// checking nesting, root count and depth. Comments, processing instructions, declarations and
 /// DTD tokens are skipped without expanding entities.
 pub(crate) struct Reader<'a> {
-    text: &'a str,
     tokens: Tokenizer<'a>,
-    open: Vec<String>,
+    open: Vec<&'a str>,
     roots: usize,
     /// The end of an empty-element tag, given by the next call.
     pending_end: Option<&'a str>,
@@ -49,7 +46,6 @@ impl<'a> Reader<'a> {
     pub(crate) fn new(text: &'a str) -> Self {
         let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
         Reader {
-            text,
             tokens: Tokenizer::from(text),
             open: Vec::new(),
             roots: 0,
@@ -92,10 +88,7 @@ impl<'a> Reader<'a> {
             match token {
                 Token::ElementStart { span, .. } => {
                     // The tokenizer has read `<name`; the qname is the slice after `<`.
-                    let name = self
-                        .text
-                        .get(span.start().saturating_add(1)..span.end())
-                        .unwrap_or("");
+                    let name = span.as_str().strip_prefix('<').unwrap_or("");
                     if name.is_empty() {
                         return Err("a tag has no name".to_string());
                     }
@@ -103,9 +96,9 @@ impl<'a> Reader<'a> {
                     let empty = loop {
                         match self.tokens.next() {
                             Some(Ok(Token::Attribute { local, value, span, .. })) => {
-                                let attr = self
-                                    .text
-                                    .get(span.start()..local.end())
+                                let attr = span
+                                    .as_str()
+                                    .get(..local.end().saturating_sub(span.start()))
                                     .unwrap_or("");
                                 if attributes.iter().any(|(n, _)| *n == attr) {
                                     return Err(format!("the attribute {attr} is given twice"));
@@ -113,8 +106,14 @@ impl<'a> Reader<'a> {
                                 let decoded = unescape(value.as_str(), value.start(), true)?;
                                 attributes.push((attr, decoded));
                             }
-                            Some(Ok(Token::ElementEnd { end: ElementEnd::Open, .. })) => break false,
-                            Some(Ok(Token::ElementEnd { end: ElementEnd::Empty, .. })) => break true,
+                            Some(Ok(Token::ElementEnd {
+                                end: ElementEnd::Open,
+                                ..
+                            })) => break false,
+                            Some(Ok(Token::ElementEnd {
+                                end: ElementEnd::Empty,
+                                ..
+                            })) => break true,
                             Some(Ok(_)) => {
                                 return Err("unexpected token inside a tag".to_string());
                             }
@@ -131,20 +130,20 @@ impl<'a> Reader<'a> {
                     if empty {
                         self.pending_end = Some(name);
                     } else {
-                        if self.open.len() >= MAX_DEPTH {
+                        if self.open.len() >= MAX_NESTING_DEPTH {
                             return Err(format!(
-                                "the elements are nested more than {MAX_DEPTH} levels deep"
+                                "the elements are nested more than {MAX_NESTING_DEPTH} levels deep"
                             ));
                         }
-                        self.open.push(name.to_string());
+                        self.open.push(name);
                     }
                     return Ok(Some(Event::Start { name, attributes }));
                 }
                 Token::ElementEnd { end: ElementEnd::Close(..), span } => {
-                    let tag_start = span.start().saturating_add(2);
-                    let tag = self
-                        .text
-                        .get(tag_start..span.end().saturating_sub(1))
+                    let tag = span
+                        .as_str()
+                        .strip_prefix("</")
+                        .and_then(|tag| tag.strip_suffix('>'))
                         .unwrap_or("");
                     let name = tag.trim_end_matches(is_xml_space);
                     match self.open.pop() {
@@ -156,10 +155,6 @@ impl<'a> Reader<'a> {
                         }
                         None => return Err(format!("the closing tag </{name}> has no opening tag")),
                     }
-                    let name = self
-                        .text
-                        .get(tag_start..tag_start.saturating_add(name.len()))
-                        .unwrap_or("");
                     return Ok(Some(Event::End { name }));
                 }
                 Token::Text { text } => {
@@ -188,7 +183,9 @@ impl<'a> Reader<'a> {
                 | Token::EmptyDtd { .. }
                 | Token::EntityDeclaration { .. }
                 | Token::DtdEnd { .. } => continue,
-                Token::Attribute { .. } => return Err("an attribute is outside of a tag".to_string()),
+                Token::Attribute { .. } => {
+                    return Err("an attribute is outside of a tag".to_string());
+                }
                 Token::ElementEnd { end: ElementEnd::Open | ElementEnd::Empty, .. } => {
                     return Err("an element end is outside of a tag".to_string());
                 }
