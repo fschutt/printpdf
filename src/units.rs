@@ -23,13 +23,13 @@ use std::{cmp::Ordering, num::FpCategory};
 use serde_derive::{Deserialize, Serialize};
 
 /// Points per millimeter: `72 / 25.4`.
-pub const PT_PER_MM: f32 = 72.0 / 25.4;
+pub(crate) const PT_PER_MM: f32 = 72.0 / 25.4;
 /// Millimeters per point: `25.4 / 72`.
-pub const MM_PER_PT: f32 = 25.4 / 72.0;
+pub(crate) const MM_PER_PT: f32 = 25.4 / 72.0;
 /// PDF points per CSS pixel at the CSS resolution of 96 dpi: `72 / 96`.
-pub const CSS_PX_TO_PT: f32 = 72.0 / 96.0;
+pub(crate) const CSS_PX_TO_PT: f32 = 72.0 / 96.0;
 /// CSS pixels at 96 dpi per PDF point: `96 / 72`.
-pub const PT_TO_CSS_PX: f32 = 96.0 / 72.0;
+pub(crate) const PT_TO_CSS_PX: f32 = 96.0 / 72.0;
 /// A4 page width in millimeters.
 pub const A4_WIDTH_MM: f32 = 210.0;
 /// A4 page height in millimeters.

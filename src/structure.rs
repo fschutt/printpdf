@@ -237,7 +237,7 @@ pub enum StructRole {
 
 impl StructRole {
     /// Every standard structure type of ISO 32000-1, 14.8.4, in declaration order.
-    pub const ALL: [StructRole; 49] = [
+    pub const ALL: &'static [StructRole] = &[
         StructRole::Document,
         StructRole::Part,
         StructRole::Art,
@@ -288,11 +288,6 @@ impl StructRole {
         StructRole::Formula,
         StructRole::Form,
     ];
-
-    /// Looks up a standard structure type by its [`name`](Self::name).
-    pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|role| role.name() == name)
-    }
 
     /// Whether `name` is the name of a standard structure type.
     pub(crate) fn is_standard_name(name: &[u8]) -> bool {
@@ -1095,5 +1090,27 @@ mod tests {
             .collect();
         assert_eq!(roles, vec![b"P".to_vec(), b"H1".to_vec()]);
         assert!(warnings.iter().any(|w| w.msg.contains("own ancestor")));
+    }
+
+    #[test]
+    fn all_contains_every_standard_role() {
+        use StructRole::*;
+        let expected = [
+            Document, Part, Art, Sect, Div, BlockQuote, Caption, TOC, TOCI, Index, NonStruct,
+            Private, P, H, H1, H2, H3, H4, H5, H6, L, LI, Lbl, LBody, Table, TR, TH, TD, THead,
+            TBody, TFoot, Span, Quote, Note, Reference, BibEntry, Code, Link, Annot, Ruby, RB,
+            RT, RP, Warichu, WT, WP, Figure, Formula, Form,
+        ];
+        assert_eq!(StructRole::ALL, &expected);
+        // Adding an enum variant makes this match fail to compile until it is covered here.
+        for &role in StructRole::ALL {
+            match role {
+                Document | Part | Art | Sect | Div | BlockQuote | Caption | TOC | TOCI
+                | Index | NonStruct | Private | P | H | H1 | H2 | H3 | H4 | H5 | H6 | L | LI
+                | Lbl | LBody | Table | TR | TH | TD | THead | TBody | TFoot | Span | Quote
+                | Note | Reference | BibEntry | Code | Link | Annot | Ruby | RB | RT | RP
+                | Warichu | WT | WP | Figure | Formula | Form => {}
+            }
+        }
     }
 }
