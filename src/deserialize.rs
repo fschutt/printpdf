@@ -101,6 +101,9 @@ mod form_xobject;
 use form_xobject::{parse_form, PendingForm, XObjectCtx};
 mod pattern;
 
+use crate::limits::{
+    MAX_INLINED_BYTES, MAX_INLINED_NODES, MAX_STREAM_BYTES,
+};
 use crate::{
     cmap::ToUnicodeCMap,
     conformance::PdfConformance,
@@ -110,8 +113,9 @@ use crate::{
     xobject::{ExternalStream, ExternalXObject},
     BuiltinFont, BuiltinOrExternalFontId, Color, DictItem, ExtendedGraphicsState,
     ExtendedGraphicsStateId, ExtendedGraphicsStateMap, FontId, LayerInternalId, Line,
-    LineCapStyle, LineDashPattern, LineJoinStyle, LinePoint, LinkAnnotation, Op, PageAnnotId, PageAnnotMap, PaintMode,
-    PdfDocument, PdfDocumentInfo, PdfFontMap, PdfLayerMap, PdfMetadata, PdfPage, PdfResources,
+    LineCapStyle, LineDashPattern, LineJoinStyle, LinePoint, LinkAnnotation, Op, PageAnnotId,
+    PageAnnotMap, PaintMode, PdfDocument, PdfDocumentInfo, PdfFontMap, PdfLayerMap, PdfMetadata,
+    PdfPage, PdfResources,
     Point, Polygon, PolygonRing, Pt, RawImage, Rect, RenderingIntent, TextMatrix,
     TextRenderingMode, WindingOrder, XObject, XObjectId, XObjectMap,
 };
@@ -755,7 +759,7 @@ fn apply_smask_to_rawimage(mut img: RawImage, smask: SMaskData) -> RawImage {
 }
 
 fn finish_decoded_image(
-    xobject_id: XObjectId,
+    xobject_id: &XObjectId,
     decoded: Result<RawImage, String>,
     smask: Option<SMaskData>,
     interpolate: bool,
@@ -807,7 +811,7 @@ fn process_xobjects(
                 let bytes_len = bytes.len();
                 let decoded = RawImage::decode(&bytes, warnings, ExifOrientation::AsStored);
                 let xobject = finish_decoded_image(
-                    xobject_id.clone(),
+                    &xobject_id,
                     decoded,
                     smask,
                     interpolate,
@@ -1115,9 +1119,10 @@ async fn process_xobjects_async(
                 fallback,
             } => {
                 let bytes_len = bytes.len();
-                let decoded = RawImage::decode_async(&bytes, warnings, ExifOrientation::AsStored).await;
+                let decoded =
+                    RawImage::decode_async(&bytes, warnings, ExifOrientation::AsStored).await;
                 let xobject = finish_decoded_image(
-                    xobject_id.clone(),
+                    &xobject_id,
                     decoded,
                     smask,
                     interpolate,
@@ -1138,12 +1143,6 @@ async fn process_xobjects_async(
 /// ICC streams, so this must be generous; actual cycles are caught by the
 /// reference path stack, not the depth cap.
 const MAX_RESOLVE_DEPTH: usize = 96;
-
-/// Most objects that inlining references into the preserved XObjects of one document may copy.
-use crate::limits::{MAX_EXPANDED_ITEMS as MAX_INLINED_NODES, MAX_STREAM_BYTES};
-
-/// Most bytes of nested streams and strings that the same inlining may copy for one document.
-use crate::limits::MAX_STREAM_BYTES as MAX_INLINED_BYTES;
 
 /// What is left of the inlining budget of one document.
 ///
@@ -1385,9 +1384,6 @@ fn stream_filters(doc: &LopdfDocument, stream: &LopdfStream) -> Vec<Vec<u8>> {
         _ => Vec::new(),
     }
 }
-
-/// Most bytes one stream of the input document may decode to. A few kilobytes of Flate data can
-/// stand for gigabytes, so every stream that is decoded here is bounded.
 
 /// How [`decode_limited`] ended.
 enum Decoded {
@@ -3819,8 +3815,8 @@ pub fn parse_op(
                             page,
                             op_id,
                             format!(
-                                "{} sets a pattern with {} color components, which is not 1, 3 or 4; \
-                                 the color is dropped",
+                                "{} sets a pattern with {} color components, which is not \
+                                 1, 3 or 4; the color is dropped",
                                 op.operator,
                                 floats.len()
                             ),

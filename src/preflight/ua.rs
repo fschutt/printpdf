@@ -10,16 +10,13 @@ use lopdf::{Dictionary, Document, Object, ObjectId};
 
 use super::util::{look, name_text, resolve, text_string, Look};
 use super::{xmp, Loc, Run};
+use super::{MAX_ANNOTATIONS_PER_PAGE, MAX_NESTING_DEPTH};
 use crate::structure::StructRole;
 
 /// The most structure elements that are visited.
 const MAX_ELEMENTS: usize = 1_000_000;
-/// The deepest structure tree that is followed.
-use super::MAX_NESTING_DEPTH as MAX_DEPTH;
 /// The most steps through the role map for one type.
 const MAX_ROLE_HOPS: usize = 16;
-/// The most annotations of a page that are checked.
-use super::MAX_ANNOTATIONS_PER_PAGE as MAX_ANNOTATIONS;
 
 /// The XMP metadata: `pdfuaid:part` and `dc:title`.
 pub(super) fn check_xmp(run: &mut Run<'_>, text: &str, loc: Loc) {
@@ -118,7 +115,7 @@ fn check_structure(run: &mut Run<'_>, root_id: Option<ObjectId>, root: &Dictiona
     let role_map = look(doc, root, "RoleMap").dict();
     if let Some(map) = role_map {
         for (key, _) in map.iter() {
-            if StructRole::is_standard_name(&key) {
+            if StructRole::is_standard_name(key) {
                 run.sink.error(
                     "ua-standard-type-remapped",
                     Loc::at(None, root_id),
@@ -135,7 +132,7 @@ fn check_structure(run: &mut Run<'_>, root_id: Option<ObjectId>, root: &Dictiona
         stack.push((k, 0));
     }
     while let Some((object, depth)) = stack.pop() {
-        if depth > MAX_DEPTH {
+        if depth > MAX_NESTING_DEPTH {
             run.sink
                 .limit("the structure tree is deeper than 256 levels; deeper elements were not checked");
             continue;
@@ -250,7 +247,7 @@ pub(super) fn check_page(run: &mut Run<'_>, n: usize, id: Option<ObjectId>, page
     };
     let loc = Loc::at(Some(n), id);
     let mut any = false;
-    for annot in annots.iter().take(MAX_ANNOTATIONS) {
+    for annot in annots.iter().take(MAX_ANNOTATIONS_PER_PAGE) {
         let found = resolve(doc, annot);
         let Some(d) = found.dict() else { continue };
         let subtype = look(doc, d, "Subtype").name().unwrap_or(b"");

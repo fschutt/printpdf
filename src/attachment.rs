@@ -206,7 +206,6 @@ pub(crate) fn write(pdf: &PdfDocument, doc: &mut Document, catalog: &mut LoDicti
     catalog.set("Names", Object::Dictionary(name_dict));
 }
 
-/// Maximum `/Kids` depth of the name tree that [`read`] follows.
 use crate::limits::MAX_NAME_TREE_DEPTH;
 
 /// Reads the files of the `/EmbeddedFiles` name tree of `doc`.

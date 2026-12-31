@@ -18,8 +18,7 @@ pub(crate) const MAX_FORM_DEPTH: usize = 16;
 /// Most forms a consumer walks into for one page.
 pub(crate) const MAX_FORM_VISITS: usize = 10_000;
 
-/// Most ops a consumer walks through inside forms for one page.
-pub(crate) use crate::limits::MAX_EXPANDED_ITEMS as MAX_FORM_OPS;
+pub(crate) use crate::limits::MAX_FORM_OPS;
 
 /// Why a form is not walked into.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

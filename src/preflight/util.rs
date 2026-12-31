@@ -107,7 +107,7 @@ pub(crate) fn decode(run: &mut Run<'_>, s: &Stream, budget: Budget) -> Decoded {
         Budget::Content => run.content_left,
         Budget::Validation => run.validation_left,
     };
-    let cap = left.min(super::MAX_STREAM_BYTES);
+    let cap = left.min(super::MAX_PREFLIGHT_STREAM_BYTES);
     if names.is_empty() {
         if s.content.len() > cap {
             run.sink

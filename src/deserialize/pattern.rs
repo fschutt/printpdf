@@ -50,9 +50,8 @@ use crate::{
 };
 
 use crate::limits::{
-    MAX_DOCUMENT_ITEMS as MAX_COLOR_SPACES, MAX_DOCUMENT_ITEMS as MAX_PATTERNS,
-    MAX_EXPANDED_ITEMS as MAX_INLINED_NODES, MAX_STREAM_BYTES as MAX_INLINED_BYTES,
-    MAX_STREAM_BYTES as MAX_PATTERN_CONTENT_BYTES, MAX_STREAM_BYTES,
+    MAX_COLOR_SPACES, MAX_INLINED_BYTES, MAX_INLINED_NODES, MAX_PATTERN_CONTENT_BYTES,
+    MAX_PATTERNS, MAX_STREAM_BYTES,
 };
 
 /// The entries of a tiling pattern's dictionary that are modelled.
@@ -596,7 +595,11 @@ pub(super) fn extgstate_is_exact(source: &LopdfDictionary, state: &ExtendedGraph
 
 /// Whether writing `shading` gives what `source` says: no entries beyond the ones that are
 /// written, the color space DeviceRGB or DeviceGray, and functions that are read exactly.
-pub(super) fn shading_is_exact(doc: &LopdfDocument, source: &LopdfDictionary, shading: &Shading) -> bool {
+pub(super) fn shading_is_exact(
+    doc: &LopdfDocument,
+    source: &LopdfDictionary,
+    shading: &Shading,
+) -> bool {
     let written = shading.to_dict();
     if !source.iter().all(|(key, _)| written.has(key)) {
         return false;
@@ -670,7 +673,11 @@ pub(super) fn read_matrix(doc: &LopdfDocument, dict: &LopdfDictionary) -> Result
 }
 
 /// Whether every key of `dict` is in `allowed`.
-pub(super) fn check_keys(dict: &LopdfDictionary, allowed: &[&[u8]], what: &str) -> Result<(), String> {
+pub(super) fn check_keys(
+    dict: &LopdfDictionary,
+    allowed: &[&[u8]],
+    what: &str,
+) -> Result<(), String> {
     match dict
         .iter()
         .map(|(key, _)| key)

@@ -305,257 +305,194 @@ impl Default for CustomPdfConformance {
 }
 
 /// The fixed settings of one named standard variant.
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 struct Standard {
-    variant: PdfConformance,
     identifier: &'static str,
     pdfa_part: Option<u8>,
     pdfa_level: Option<char>,
     xmp: bool,
-    icc: bool,
     embed_fonts: bool,
-    transparency: bool,
-    layers: bool,
+    /// Transparency and optional content (layers) are allowed or forbidden together for every
+    /// standard in the table.
+    allows_transparency_and_layers: bool,
     three_d: bool,
 }
 
-/// The single metadata table of the named standards: identifier, PDF/A part and level, and
-/// what saving writes and checks for each variant.
-const STANDARDS: [Standard; 19] = [
-    Standard {
-        variant: PdfConformance::A1B_2005_PDF_1_4,
-        identifier: "PDF/A-1b:2005",
-        pdfa_part: Some(1),
-        pdfa_level: Some('B'),
-        xmp: true,
-        icc: true,
-        embed_fonts: true,
-        transparency: false,
-        layers: false,
-        three_d: false,
-    },
-    Standard {
-        variant: PdfConformance::A1A_2005_PDF_1_4,
-        identifier: "PDF/A-1a:2005",
-        pdfa_part: Some(1),
-        pdfa_level: Some('A'),
-        xmp: true,
-        icc: true,
-        embed_fonts: true,
-        transparency: false,
-        layers: false,
-        three_d: false,
-    },
-    Standard {
-        variant: PdfConformance::A2_2011_PDF_1_7,
-        identifier: "PDF/A-2:2011",
-        pdfa_part: Some(2),
-        pdfa_level: Some('B'),
-        xmp: true,
-        icc: true,
-        embed_fonts: true,
-        transparency: true,
-        layers: true,
-        three_d: false,
-    },
-    Standard {
-        variant: PdfConformance::A2A_2011_PDF_1_7,
-        identifier: "PDF/A-2a:2011",
-        pdfa_part: Some(2),
-        pdfa_level: Some('A'),
-        xmp: true,
-        icc: true,
-        embed_fonts: true,
-        transparency: true,
-        layers: true,
-        three_d: false,
-    },
-    Standard {
-        variant: PdfConformance::A2B_2011_PDF_1_7,
-        identifier: "PDF/A-2b:2011",
-        pdfa_part: Some(2),
-        pdfa_level: Some('B'),
-        xmp: true,
-        icc: true,
-        embed_fonts: true,
-        transparency: true,
-        layers: true,
-        three_d: false,
-    },
-    Standard {
-        variant: PdfConformance::A2U_2011_PDF_1_7,
-        identifier: "PDF/A-2u:2011",
-        pdfa_part: Some(2),
-        pdfa_level: Some('U'),
-        xmp: true,
-        icc: true,
-        embed_fonts: true,
-        transparency: true,
-        layers: true,
-        three_d: false,
-    },
-    Standard {
-        variant: PdfConformance::A3_2012_PDF_1_7,
-        identifier: "PDF/A-3:2012",
-        pdfa_part: Some(3),
-        pdfa_level: Some('B'),
-        xmp: true,
-        icc: true,
-        embed_fonts: true,
-        transparency: true,
-        layers: true,
-        three_d: false,
-    },
-    Standard {
-        variant: PdfConformance::UA_2014_PDF_1_6,
-        identifier: "PDF/UA",
-        pdfa_part: None,
-        pdfa_level: None,
-        xmp: false,
-        icc: true,
-        embed_fonts: false,
-        transparency: true,
-        layers: true,
-        three_d: false,
-    },
-    Standard {
-        variant: PdfConformance::X1A_2001_PDF_1_3,
-        identifier: "PDF/X-1a:2001",
-        pdfa_part: None,
-        pdfa_level: None,
-        xmp: true,
-        icc: true,
-        embed_fonts: true,
-        transparency: false,
-        layers: false,
-        three_d: false,
-    },
-    Standard {
-        variant: PdfConformance::X3_2002_PDF_1_3,
-        identifier: "PDF/X-3:2002",
-        pdfa_part: None,
-        pdfa_level: None,
-        xmp: true,
-        icc: true,
-        embed_fonts: true,
-        transparency: false,
-        layers: false,
-        three_d: false,
-    },
-    Standard {
-        variant: PdfConformance::X1A_2003_PDF_1_4,
-        identifier: "PDF/X-1a:2003",
-        pdfa_part: None,
-        pdfa_level: None,
-        xmp: true,
-        icc: true,
-        embed_fonts: true,
-        transparency: false,
-        layers: false,
-        three_d: false,
-    },
-    Standard {
-        variant: PdfConformance::X3_2003_PDF_1_4,
-        identifier: "PDF/X-3:2003",
-        pdfa_part: None,
-        pdfa_level: None,
-        xmp: true,
-        icc: true,
-        embed_fonts: true,
-        transparency: false,
-        layers: false,
-        three_d: false,
-    },
-    Standard {
-        variant: PdfConformance::X4_2010_PDF_1_4,
-        identifier: "PDF/X-4",
-        pdfa_part: None,
-        pdfa_level: None,
-        xmp: true,
-        icc: true,
-        embed_fonts: true,
-        transparency: true,
-        layers: true,
-        three_d: false,
-    },
-    Standard {
-        variant: PdfConformance::X4P_2010_PDF_1_6,
-        identifier: "PDF/X-4P",
-        pdfa_part: None,
-        pdfa_level: None,
-        xmp: true,
-        icc: true,
-        embed_fonts: true,
-        transparency: true,
-        layers: true,
-        three_d: false,
-    },
-    Standard {
-        variant: PdfConformance::X5G_2010_PDF_1_6,
-        identifier: "PDF/X-5G",
-        pdfa_part: None,
-        pdfa_level: None,
-        xmp: true,
-        icc: true,
-        embed_fonts: true,
-        transparency: true,
-        layers: true,
-        three_d: false,
-    },
-    Standard {
-        variant: PdfConformance::X5PG_2010_PDF_1_6,
-        identifier: "PDF/X-5PG",
-        pdfa_part: None,
-        pdfa_level: None,
-        xmp: true,
-        icc: true,
-        embed_fonts: true,
-        transparency: true,
-        layers: true,
-        three_d: false,
-    },
-    Standard {
-        variant: PdfConformance::X5N_2010_PDF_1_6,
-        identifier: "PDF/X-5N",
-        pdfa_part: None,
-        pdfa_level: None,
-        xmp: false,
-        icc: true,
-        embed_fonts: true,
-        transparency: true,
-        layers: true,
-        three_d: false,
-    },
-    Standard {
-        variant: PdfConformance::E1_2008_PDF_1_6,
-        identifier: "PDF/E-1",
-        pdfa_part: None,
-        pdfa_level: None,
-        xmp: false,
-        icc: true,
-        embed_fonts: false,
-        transparency: true,
-        layers: true,
-        three_d: true,
-    },
-    Standard {
-        variant: PdfConformance::VT_2010_PDF_1_4,
-        identifier: "PDF/VT",
-        pdfa_part: None,
-        pdfa_level: None,
-        xmp: false,
-        icc: true,
-        embed_fonts: false,
-        transparency: true,
-        layers: true,
-        three_d: false,
-    },
+const PDFA_1: Standard = Standard {
+    identifier: "",
+    pdfa_part: Some(1),
+    pdfa_level: Some('B'),
+    xmp: true,
+    embed_fonts: true,
+    allows_transparency_and_layers: false,
+    three_d: false,
+};
+
+const PDFA_2: Standard = Standard {
+    identifier: "",
+    pdfa_part: Some(2),
+    pdfa_level: Some('B'),
+    xmp: true,
+    embed_fonts: true,
+    allows_transparency_and_layers: true,
+    three_d: false,
+};
+
+const PDFA_3: Standard = Standard {
+    pdfa_part: Some(3),
+    ..PDFA_2
+};
+
+const PDF_UA: Standard = Standard {
+    identifier: "",
+    pdfa_part: None,
+    pdfa_level: None,
+    xmp: false,
+    embed_fonts: false,
+    allows_transparency_and_layers: true,
+    three_d: false,
+};
+
+const PDFX_NO_TRANSPARENCY: Standard = Standard {
+    identifier: "",
+    pdfa_part: None,
+    pdfa_level: None,
+    xmp: true,
+    embed_fonts: true,
+    allows_transparency_and_layers: false,
+    three_d: false,
+};
+
+const PDFX_TRANSPARENT: Standard = Standard {
+    allows_transparency_and_layers: true,
+    ..PDFX_NO_TRANSPARENCY
+};
+
+const PDFE_1: Standard = Standard {
+    identifier: "",
+    pdfa_part: None,
+    pdfa_level: None,
+    xmp: false,
+    embed_fonts: false,
+    allows_transparency_and_layers: true,
+    three_d: true,
+};
+
+const PDFVT: Standard = Standard {
+    three_d: false,
+    ..PDFE_1
+};
+
+/// Every named standard variant, for identifier lookups.
+const STANDARD_VARIANTS: [PdfConformance; 19] = [
+    PdfConformance::A1B_2005_PDF_1_4,
+    PdfConformance::A1A_2005_PDF_1_4,
+    PdfConformance::A2_2011_PDF_1_7,
+    PdfConformance::A2A_2011_PDF_1_7,
+    PdfConformance::A2B_2011_PDF_1_7,
+    PdfConformance::A2U_2011_PDF_1_7,
+    PdfConformance::A3_2012_PDF_1_7,
+    PdfConformance::UA_2014_PDF_1_6,
+    PdfConformance::X1A_2001_PDF_1_3,
+    PdfConformance::X3_2002_PDF_1_3,
+    PdfConformance::X1A_2003_PDF_1_4,
+    PdfConformance::X3_2003_PDF_1_4,
+    PdfConformance::X4_2010_PDF_1_4,
+    PdfConformance::X4P_2010_PDF_1_6,
+    PdfConformance::X5G_2010_PDF_1_6,
+    PdfConformance::X5PG_2010_PDF_1_6,
+    PdfConformance::X5N_2010_PDF_1_6,
+    PdfConformance::E1_2008_PDF_1_6,
+    PdfConformance::VT_2010_PDF_1_4,
 ];
 
 impl PdfConformance {
-    /// The row of [`STANDARDS`] for this named variant, if it is not [`PdfConformance::Custom`].
-    fn standard(&self) -> Option<&'static Standard> {
-        STANDARDS.iter().find(|standard| standard.variant == *self)
+    /// The fixed settings of a named variant, or `None` for [`PdfConformance::Custom`].
+    /// The match is exhaustive so a new variant cannot be added without a row here.
+    fn standard(&self) -> Option<Standard> {
+        Some(match self {
+            Self::A1B_2005_PDF_1_4 => Standard {
+                identifier: "PDF/A-1b:2005",
+                ..PDFA_1
+            },
+            Self::A1A_2005_PDF_1_4 => Standard {
+                identifier: "PDF/A-1a:2005",
+                pdfa_level: Some('A'),
+                ..PDFA_1
+            },
+            Self::A2_2011_PDF_1_7 => Standard {
+                identifier: "PDF/A-2:2011",
+                ..PDFA_2
+            },
+            Self::A2A_2011_PDF_1_7 => Standard {
+                identifier: "PDF/A-2a:2011",
+                pdfa_level: Some('A'),
+                ..PDFA_2
+            },
+            Self::A2B_2011_PDF_1_7 => Standard {
+                identifier: "PDF/A-2b:2011",
+                ..PDFA_2
+            },
+            Self::A2U_2011_PDF_1_7 => Standard {
+                identifier: "PDF/A-2u:2011",
+                pdfa_level: Some('U'),
+                ..PDFA_2
+            },
+            Self::A3_2012_PDF_1_7 => Standard {
+                identifier: "PDF/A-3:2012",
+                ..PDFA_3
+            },
+            Self::UA_2014_PDF_1_6 => Standard {
+                identifier: "PDF/UA",
+                ..PDF_UA
+            },
+            Self::X1A_2001_PDF_1_3 => Standard {
+                identifier: "PDF/X-1a:2001",
+                ..PDFX_NO_TRANSPARENCY
+            },
+            Self::X3_2002_PDF_1_3 => Standard {
+                identifier: "PDF/X-3:2002",
+                ..PDFX_NO_TRANSPARENCY
+            },
+            Self::X1A_2003_PDF_1_4 => Standard {
+                identifier: "PDF/X-1a:2003",
+                ..PDFX_NO_TRANSPARENCY
+            },
+            Self::X3_2003_PDF_1_4 => Standard {
+                identifier: "PDF/X-3:2003",
+                ..PDFX_NO_TRANSPARENCY
+            },
+            Self::X4_2010_PDF_1_4 => Standard {
+                identifier: "PDF/X-4",
+                ..PDFX_TRANSPARENT
+            },
+            Self::X4P_2010_PDF_1_6 => Standard {
+                identifier: "PDF/X-4P",
+                ..PDFX_TRANSPARENT
+            },
+            Self::X5G_2010_PDF_1_6 => Standard {
+                identifier: "PDF/X-5G",
+                ..PDFX_TRANSPARENT
+            },
+            Self::X5PG_2010_PDF_1_6 => Standard {
+                identifier: "PDF/X-5PG",
+                ..PDFX_TRANSPARENT
+            },
+            Self::X5N_2010_PDF_1_6 => Standard {
+                identifier: "PDF/X-5N",
+                xmp: false,
+                ..PDFX_TRANSPARENT
+            },
+            Self::E1_2008_PDF_1_6 => Standard {
+                identifier: "PDF/E-1",
+                ..PDFE_1
+            },
+            Self::VT_2010_PDF_1_4 => Standard {
+                identifier: "PDF/VT",
+                ..PDFVT
+            },
+            Self::Custom(_) => return None,
+        })
     }
 
     /// Parses an identifier such as `"PDF/A-2b:2011"` (see
@@ -564,10 +501,10 @@ impl PdfConformance {
     /// An unknown string gives a [`PdfConformance::Custom`] with that identifier. This is how
     /// the `/GTS_PDFXVersion` entry of a parsed PDF is read.
     pub fn from_identifier_string(i: &str) -> Self {
-        STANDARDS
+        STANDARD_VARIANTS
             .iter()
-            .find(|standard| standard.identifier == i)
-            .map(|standard| standard.variant.clone())
+            .find(|variant| variant.standard().is_some_and(|standard| standard.identifier == i))
+            .cloned()
             .unwrap_or_else(|| {
                 PdfConformance::Custom(CustomPdfConformance {
                     identifier: i.to_string(),
@@ -587,8 +524,7 @@ impl PdfConformance {
             PdfConformance::Custom(c) => c.identifier.clone(),
             other => other
                 .standard()
-                .map(|standard| standard.identifier.to_string())
-                .unwrap_or_default(),
+                .map_or_else(String::new, |standard| standard.identifier.to_string()),
         }
     }
 
@@ -649,7 +585,7 @@ impl PdfConformance {
     pub fn must_have_icc_profile(&self) -> bool {
         match self {
             PdfConformance::Custom(c) => c.requires_icc_profile,
-            other => other.standard().is_some_and(|standard| standard.icc),
+            _ => true,
         }
     }
 
@@ -698,17 +634,19 @@ impl PdfConformance {
     pub fn is_transparency_allowed(&self) -> bool {
         match self {
             PdfConformance::Custom(_) => true,
-            other => other.standard().is_none_or(|standard| standard.transparency),
+            other => other
+                .standard()
+                .is_some_and(|standard| standard.allows_transparency_and_layers),
         }
     }
 
-    /// The version in the file header: `1.4` for PDF/A-1, `1.7` for PDF/A-2 and PDF/A-3, `1.3`
-    /// for everything else.
-    pub(crate) fn header_version(&self) -> &'static str {
+    /// The version in the file header: `(1, 4)` for PDF/A-1, `(1, 7)` for PDF/A-2 and PDF/A-3,
+    /// `(1, 3)` for everything else.
+    pub(crate) fn header_version(&self) -> (u32, u32) {
         match self.pdfa_part() {
-            Some(1) => "1.4",
-            Some(_) => "1.7",
-            None => "1.3",
+            Some(1) => (1, 4),
+            Some(_) => (1, 7),
+            None => (1, 3),
         }
     }
 
@@ -718,7 +656,9 @@ impl PdfConformance {
     pub fn is_layering_allowed(&self) -> bool {
         match self {
             PdfConformance::Custom(c) => c.allows_pdf_layers,
-            other => other.standard().is_none_or(|standard| standard.layers),
+            other => other
+                .standard()
+                .is_some_and(|standard| standard.allows_transparency_and_layers),
         }
     }
 }
@@ -745,16 +685,22 @@ mod tests {
     #[test]
     fn every_standard_identifier_round_trips() {
         let mut seen = Vec::new();
-        for standard in &super::STANDARDS {
-            assert!(!seen.contains(&standard.identifier), "{:?}", standard.identifier);
+        for variant in &super::STANDARD_VARIANTS {
+            let standard = variant.standard().expect("a named standard");
+            assert!(
+                !seen.contains(&standard.identifier),
+                "{:?}",
+                standard.identifier
+            );
             seen.push(standard.identifier);
             let parsed = C::from_identifier_string(standard.identifier);
-            assert_eq!(parsed, standard.variant);
+            assert_eq!(parsed, *variant);
             assert_eq!(parsed.get_identifier_string(), standard.identifier);
             assert_eq!(parsed.pdfa_part(), standard.pdfa_part);
             assert_eq!(parsed.pdfa_level(), standard.pdfa_level);
         }
-        assert_eq!(seen.len(), 19);
+        assert_eq!(seen.len(), super::STANDARD_VARIANTS.len());
+        assert!(C::default().standard().is_none());
     }
 
     #[test]
@@ -779,9 +725,9 @@ mod tests {
         assert!(C::A2B_2011_PDF_1_7.is_transparency_allowed());
         assert!(!C::X1A_2001_PDF_1_3.is_transparency_allowed());
         assert!(C::X4_2010_PDF_1_4.is_transparency_allowed());
-        assert_eq!(C::A1B_2005_PDF_1_4.header_version(), "1.4");
-        assert_eq!(C::A2B_2011_PDF_1_7.header_version(), "1.7");
-        assert_eq!(C::X1A_2001_PDF_1_3.header_version(), "1.3");
-        assert_eq!(C::default().header_version(), "1.3");
+        assert_eq!(C::A1B_2005_PDF_1_4.header_version(), (1, 4));
+        assert_eq!(C::A2B_2011_PDF_1_7.header_version(), (1, 7));
+        assert_eq!(C::X1A_2001_PDF_1_3.header_version(), (1, 3));
+        assert_eq!(C::default().header_version(), (1, 3));
     }
 }

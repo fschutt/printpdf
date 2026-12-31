@@ -242,12 +242,9 @@ pub(crate) const MAX_FINDINGS: usize = 1_000;
 pub(crate) const MAX_CONTENT_BYTES: usize = 128 * 1024 * 1024;
 /// Decoded bytes of the streams that are decoded only to see that they decode.
 pub(crate) const MAX_VALIDATION_BYTES: usize = 128 * 1024 * 1024;
-/// The largest output of one stream.
-pub(crate) const MAX_STREAM_BYTES: usize = 64 * 1024 * 1024;
-/// The most annotations of one page that the preflight checks.
-pub(crate) const MAX_ANNOTATIONS_PER_PAGE: usize = crate::limits::MAX_ANNOTATIONS_PER_PAGE;
-/// The deepest structure tree or XML nesting that the preflight follows.
-pub(crate) const MAX_NESTING_DEPTH: usize = crate::limits::MAX_NESTING_DEPTH;
+pub(crate) use crate::limits::MAX_PREFLIGHT_STREAM_BYTES;
+pub(crate) use crate::limits::MAX_ANNOTATIONS_PER_PAGE;
+pub(crate) use crate::limits::MAX_NESTING_DEPTH;
 /// Content stream operators in all.
 pub(crate) const MAX_OPERATORS: usize = 20_000_000;
 
@@ -411,17 +408,14 @@ impl PreflightProfile {
 
     /// Profiles that forbid object streams and cross-reference streams (PDF 1.5).
     pub(crate) fn forbids_compressed_structure(self) -> bool {
-        self.is_standard() && self.base_version().is_some_and(|(major, minor)| (major, minor) < (1, 5))
+        self.base_version().is_some_and(|version| version < (1, 5))
     }
 
     /// The newest header version the standard is built on.
     pub(crate) fn base_version(self) -> Option<(u32, u32)> {
         match self {
             PreflightProfile::General | PreflightProfile::PdfUa1 => None,
-            _ => {
-                let (major, minor) = self.conformance().header_version().split_once('.')?;
-                Some((major.parse().ok()?, minor.parse().ok()?))
-            }
+            _ => Some(self.conformance().header_version()),
         }
     }
 

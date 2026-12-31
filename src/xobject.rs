@@ -75,9 +75,7 @@ impl XObject {
     }
 }
 
-// The most that `ExternalStream::decompressed_content` inflates a stream to: a few bytes of zlib
-// can expand to gigabytes.
-use crate::limits::MAX_STREAM_BYTES as MAX_DECODED_STREAM_BYTES;
+use crate::limits::MAX_DECODED_STREAM_BYTES;
 
 /// An XObject kept as a raw stream: a dictionary plus bytes, painted with `Do`.
 ///

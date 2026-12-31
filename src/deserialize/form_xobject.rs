@@ -46,9 +46,7 @@ use super::{
     read_extgstates, read_shadings, warn_if_budget_spent, FontTextDecodeKind, InlineBudget,
     ParsedOrBuiltinFont, PdfWarnMsg, PendingXObject,
 };
-use crate::limits::{
-    MAX_DOCUMENT_ITEMS as MAX_FORMS, MAX_STREAM_BYTES as MAX_FORM_CONTENT_BYTES, MAX_STREAM_BYTES,
-};
+use crate::limits::{MAX_FORM_CONTENT_BYTES, MAX_FORMS, MAX_STREAM_BYTES};
 use crate::{
     form_walk::MAX_FORM_DEPTH,
     matrix::CurTransMat,
@@ -539,7 +537,9 @@ fn keep_unmodelled_shadings(
         let name = String::from_utf8_lossy(key).into_owned();
         let lossy = match typed.get(&ShadingId(name.clone())) {
             None => true,
-            Some(shading) => get_dict_or_resolve_ref("form shading", doc, entry, &mut Vec::new(), None)
+            Some(shading) => {
+                get_dict_or_resolve_ref("form shading", doc, entry, &mut Vec::new(), None)
+            }
                 .is_none_or(|source| !shading_is_exact(doc, source, shading)),
         };
         if lossy {
