@@ -278,3 +278,34 @@ fn test_parse_pdf_date_multibyte_does_not_panic() {
     // Control: a normal date still parses.
     assert!(parse_pdf_date("D:20250319143045+02'30'").is_ok());
 }
+
+#[test]
+fn time_and_offset_from_str_and_offset_milliseconds() {
+    let time: Time = "14:30:45.123".parse().unwrap();
+    assert_eq!(
+        time,
+        Time {
+            hour: 14,
+            minute: 30,
+            second: 45,
+            millisecond: 123
+        }
+    );
+    let offset: Offset = "+02:30:15".parse().unwrap();
+    assert_eq!(
+        offset,
+        Offset {
+            hours: 2,
+            minutes: 30,
+            seconds: 15,
+            milliseconds: 0
+        }
+    );
+    assert!("+02:00:00.5".parse::<Offset>().is_err());
+    assert!("2025-03-19 14:30:45 +02:00:00.5"
+        .parse::<DateTime>()
+        .is_err());
+    assert!(serde_json::from_str::<UtcOffset>("\"+02:00:00.000\"").is_err());
+    let offset: Offset = serde_json::from_str("\"+02:00:00.500\"").unwrap();
+    assert_eq!(offset.milliseconds, 500);
+}

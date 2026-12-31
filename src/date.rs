@@ -441,7 +441,7 @@ fn signed_offset_part(
 }
 
 /// Parses `HH:MM[:SS[.mmm]]`.
-fn parse_time_fields(s: &str) -> Result<(u8, u8, u8, u16), &'static str> {
+fn parse_time_fields(s: &str) -> Result<Time, &'static str> {
     let mut parts = s.split(':');
     let (Some(hour), Some(minute)) = (parts.next(), parts.next()) else {
         return Err("Invalid time format");
@@ -463,12 +463,17 @@ fn parse_time_fields(s: &str) -> Result<(u8, u8, u8, u16), &'static str> {
         }
         None => (0, 0),
     };
-    Ok((hour, minute, second, millisecond))
+    Ok(Time {
+        hour,
+        minute,
+        second,
+        millisecond,
+    })
 }
 
 /// Parses `+HH[:MM[:SS[.mmm]]]` or the same with `-`; every part carries the sign of the whole
-/// offset. A missing part is 0.
-fn parse_offset_fields(s: &str) -> Result<Offset, &'static str> {
+/// offset. A missing part is 0. Milliseconds are only accepted when `allow_milliseconds` is true.
+fn parse_offset_fields(s: &str, allow_milliseconds: bool) -> Result<Offset, &'static str> {
     if s.len() < 2 {
         return Err("Invalid offset format");
     }
@@ -482,7 +487,8 @@ fn parse_offset_fields(s: &str) -> Result<Offset, &'static str> {
     let (seconds, milliseconds) = match parts.next() {
         Some(seconds_and_millis) => {
             let (seconds, millis) = match seconds_and_millis.split_once('.') {
-                Some((seconds, millis)) => (seconds, Some(millis)),
+                Some((seconds, millis)) if allow_milliseconds => (seconds, Some(millis)),
+                Some(_) => return Err("Invalid offset seconds"),
                 None => (seconds_and_millis, None),
             };
             let seconds = signed_offset_part(sign, Some(seconds), "Invalid offset seconds")?;
@@ -504,6 +510,24 @@ fn parse_offset_fields(s: &str) -> Result<Offset, &'static str> {
         seconds,
         milliseconds,
     })
+}
+
+/// Parses `HH:MM[:SS[.mmm]]`.
+impl std::str::FromStr for Time {
+    type Err = &'static str;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        parse_time_fields(s)
+    }
+}
+
+/// Parses `+HH[:MM[:SS]]` or the same with `-`; every part carries the sign of the whole offset.
+impl std::str::FromStr for Offset {
+    type Err = &'static str;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        parse_offset_fields(s, false)
+    }
 }
 
 /// Parses the format written by [`DateTime::format`]: `YYYY-MM-DD HH:MM[:SS[.mmm]] +HH[:MM[:SS]]`,
@@ -530,20 +554,12 @@ impl std::str::FromStr for DateTime {
         let month = month.parse::<u8>().map_err(|_| "Invalid month")?;
         let day = day.parse::<u8>().map_err(|_| "Invalid day")?;
 
-        let (hour, minute, second, millisecond) =
-            parse_time_fields(time_str).map_err(str::to_string)?;
-
-        let mut offset = parse_offset_fields(offset_str).map_err(str::to_string)?;
-        offset.milliseconds = 0;
+        let time: Time = time_str.parse()?;
+        let offset: Offset = offset_str.parse()?;
 
         let dt = DateTime {
             date: Date { year, month, day },
-            time: Time {
-                hour,
-                minute,
-                second,
-                millisecond,
-            },
+            time,
             offset,
         };
 
@@ -670,14 +686,7 @@ impl<'de> Deserialize<'de> for Time {
         D: serde::Deserializer<'de>,
     {
         let s = String::deserialize(deserializer)?;
-        let (hour, minute, second, millisecond) =
-            parse_time_fields(&s).map_err(serde::de::Error::custom)?;
-        Ok(Time {
-            hour,
-            minute,
-            second,
-            millisecond,
-        })
+        s.parse().map_err(serde::de::Error::custom)
     }
 }
 
@@ -711,7 +720,7 @@ impl<'de> Deserialize<'de> for Offset {
         D: serde::Deserializer<'de>,
     {
         let s = String::deserialize(deserializer)?;
-        parse_offset_fields(&s).map_err(serde::de::Error::custom)
+        parse_offset_fields(&s, true).map_err(serde::de::Error::custom)
     }
 }
 
@@ -749,7 +758,7 @@ impl<'de> Deserialize<'de> for UtcOffset {
         D: serde::Deserializer<'de>,
     {
         let s = String::deserialize(deserializer)?;
-        let offset = parse_offset_fields(&s).map_err(serde::de::Error::custom)?;
+        let offset = parse_offset_fields(&s, false).map_err(serde::de::Error::custom)?;
         Ok(UtcOffset {
             hours: offset.hours,
             minutes: offset.minutes,
